@@ -19,11 +19,24 @@
       <div class="hero-copy">
         <p class="eyebrow">Chess with a different instinct</p>
         <h1 id="hero-title">Same board.<br><span>A different game.</span></h1>
-        <p class="intro">Play a familiar opponent, try a fresh set of rules, or take a closer look at your last game. Everything runs in your browser — no account, no setup.</p>
+        <p class="intro">Challenge a friend, play against Stockfish, or take a closer look at your last game.</p>
         <div class="hero-actions">
           <a class="button primary" href="variants/classic/">Play Classic</a>
           <a class="button" href="#variants">Browse variants</a>
         </div>
+        <form class="duo-launch" id="duo-launch" action="variants/classic/" method="get">
+          <div>
+            <h2>Start a multiplayer game</h2>
+            <p>Choose a variant, then share the invite link. No account needed.</p>
+          </div>
+          <label for="duo-variant">Variant</label>
+          <div class="duo-launch-controls">
+            <select id="duo-variant" name="variant">
+              {{DUO_OPTIONS}}
+            </select>
+            <button class="button primary" type="submit">Play a friend</button>
+          </div>
+        </form>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="board-art"></div>
@@ -54,5 +67,11 @@
     </section>
   </main>
   <footer class="site-footer"><span>Powered by Stockfish. Played in your browser.</span><a href="{{SOURCE_URL}}">Source code &amp; credits</a></footer>
+  <script>
+    document.getElementById("duo-launch").addEventListener("submit", function (event) {
+      event.preventDefault();
+      location.href = "variants/" + document.getElementById("duo-variant").value + "/#duo-create";
+    });
+  </script>
 </body>
 </html>

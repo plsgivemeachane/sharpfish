@@ -58,6 +58,21 @@ h1 span {
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset, 0 8px 24px rgba(31, 163, 184, 0.3);
 }
 .button.primary:hover { background: linear-gradient(180deg, #47cde0, var(--accent-hi)); }
+.duo-launch {
+  display: grid; gap: 10px; max-width: 540px; margin-top: 28px; padding: 20px;
+  border: 1px solid var(--border-hi); border-radius: 14px;
+  background: linear-gradient(135deg, rgba(31, 163, 184, 0.2), rgba(12, 38, 66, 0.58));
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.2);
+}
+.duo-launch h2 { margin: 0; font-size: 21px; line-height: 1.2; letter-spacing: -0.02em; }
+.duo-launch p { margin: 0; color: var(--muted); }
+.duo-launch button { font: inherit; font-weight: 650; cursor: pointer; }
+.duo-launch label { color: var(--muted); font-size: 13px; font-weight: 650; }
+.duo-launch-controls { display: flex; gap: 10px; }
+.duo-launch select {
+  min-width: 0; flex: 1; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px;
+  color: var(--text); background: rgba(2, 10, 23, 0.55); font: inherit;
+}
 
 /* A tilted board in pure CSS, the knight mark resting above it. */
 .hero-art { position: relative; aspect-ratio: 1; max-width: 420px; width: 100%; justify-self: center; perspective: 900px; }
@@ -142,6 +157,8 @@ h3 { font-size: 23px; letter-spacing: -0.02em; line-height: 1.25; margin: 22px 0
   .intro { font-size: 17px; }
   .collection-card { padding: 22px; min-height: 0; }
   .hero-actions .button { flex: 1 1 auto; }
+  .duo-launch-controls { align-items: stretch; flex-direction: column; }
+  .duo-launch select { min-height: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

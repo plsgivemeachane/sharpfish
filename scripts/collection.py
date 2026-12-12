@@ -94,6 +94,8 @@ def export_page(path, title, source_url, commit):
 
 
 def homepage(site, data):
+    options = '\n'.join(f'<option value="{entry["slug"]}">{html.escape(entry["title"])}</option>'
+                        for entry in data['variants'])
     cards = []
     for number, entry in enumerate(data['variants'], 1):
         cards.append(f'<a class="collection-card variant" href="variants/{entry["slug"]}/">'
@@ -105,6 +107,7 @@ def homepage(site, data):
     template = (ROOT / 'collection-server/index.html').read_text()
     style_version = hashlib.sha256((ROOT / 'collection-server/collection.css').read_bytes()).hexdigest()[:16]
     (site / 'index.html').write_text(template.replace('{{CARDS}}', '\n'.join(cards))
+                                   .replace('{{DUO_OPTIONS}}', options)
                                    .replace('{{SOURCE_URL}}', data['source_url'])
                                    .replace('{{STYLE_VERSION}}', style_version))
     shutil.copy2(ROOT / 'collection-server/collection.css', site)
@@ -122,6 +125,14 @@ def build():
         site = staging / 'site'
         site.mkdir(parents=True)
         analysis_engines = {}
+        duo_assets = ('duo.css', 'duo-legacy.js', 'duo.js')
+        duo_version = hashlib.sha256(b''.join(
+            (ROOT / 'collection-server' / name).read_bytes() for name in duo_assets
+        )).hexdigest()[:16]
+        duo_dir = site / 'duo' / duo_version
+        duo_dir.mkdir(parents=True)
+        for name in duo_assets:
+            shutil.copy2(ROOT / 'collection-server' / name, duo_dir)
         for entry in entries:
             print(f'\n== Building {entry["slug"]} at {entry["commit"][:12]} ==', flush=True)
             snapshot = Path(temp) / 'snapshot'
@@ -182,6 +193,13 @@ def build():
                 if (target / page_name).exists():
                     export_page(target / page_name, entry['title'],
                                 data['source_url'] + '/tree/' + entry['commit'], entry['commit'])
+            play = target / 'index.html'
+            prefix = '/duo/' + duo_version
+            scripts = (f'<script src="{prefix}/duo-legacy.js"></script>\n'
+                       f'<script src="{prefix}/duo.js" data-variant="{entry["slug"]}"></script>\n')
+            play.write_text(play.read_text().replace(
+                '</head>', f'<link rel="stylesheet" href="{prefix}/duo.css">\n</head>', 1
+            ).replace('</body>', scripts + '</body>', 1))
             shutil.rmtree(snapshot)
             archive.unlink()
         for entry in entries:
@@ -193,7 +211,7 @@ def build():
         (site / 'build-info.json').write_text(json.dumps(dict(
             built_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
             source_url=data['source_url'], variants=entries), indent=2) + '\n')
-        for filename in ('Dockerfile', 'compose.yaml', 'nginx.conf'):
+        for filename in ('Dockerfile', 'Dockerfile.duo', 'duo.py', 'compose.yaml', 'nginx.conf'):
             shutil.copy2(ROOT / 'collection-server' / filename, staging)
         # Same-filesystem renames; rollback if promotion fails. Builds never touch live output.
         output = ROOT / 'deploy'

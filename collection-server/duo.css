@@ -1,0 +1,5 @@
+#duo-controls { margin-top: 10px; }
+#duo-controls [hidden] { display: none; }
+.duo-share:not([hidden]) { display: grid; gap: 4px; margin: 8px 0; font-size: 13px; }
+.duo-share input { width: 100%; min-width: 0; font: inherit; }
+.controls .mode-select[hidden] { display: none; }

@@ -1,0 +1,114 @@
+"use strict";
+
+window.installDuoVariant = function (variant) {
+  var boardStart = newGame, boardMove = playMove, boardRender = render;
+  var boardCanMove = canMove, boardCanPremove = canPremove, boardEngineTurn = maybeEngineTurn;
+  var boardResetClock = resetClock, boardTag = setTag, boardHistory = historyRecord;
+  var boardMode = syncGameMode;
+  var waiting;
+
+  function afterPosition(ply, action) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        waiting = null;
+        reject(new Error("The variant engine did not finish applying the position."));
+      }, 15000);
+      waiting = function () {
+        if (!pos || pos.pending || game.boards.length !== ply + 1) return;
+        clearTimeout(timer);
+        waiting = null;
+        resolve();
+      };
+      try { action(); } catch (error) {
+        clearTimeout(timer);
+        waiting = null;
+        reject(error);
+      }
+    });
+  }
+
+  render = function () {
+    boardRender();
+    if (game.duo && pos) {
+      $("btn-undo").disabled = true;
+      if (!game.duo.joined) $("status").textContent = "Waiting for a friend…";
+      else if (!game.over && game.view === null && pos.turn !== game.playerColor) {
+        $("status").textContent = "Friend's move";
+      }
+    }
+    if (waiting) waiting();
+  };
+  playMove = function (move) {
+    if (game.duo) return game.duo.submit(move);
+    return boardMove(move);
+  };
+  canMove = function () {
+    return boardCanMove() && (!game.duo || (game.duo.joined && game.duo.online && !game.duo.sending));
+  };
+  canPremove = function () { return !game.duo && boardCanPremove(); };
+  maybeEngineTurn = function () { if (!game.duo) return boardEngineTurn(); };
+  resetClock = function () {
+    boardResetClock();
+    if (game.duo) clock.base = clock.inc = clock.left = 0;
+  };
+  setTag = function (element, who, name, selectedBot) {
+    if (game.duo && who === "engine") {
+      boardTag(element, "you", name, selectedBot);
+      element.querySelector(".tag-name").textContent = "Friend";
+    } else boardTag(element, who, name, selectedBot);
+  };
+  historyRecord = function () {
+    var record = boardHistory();
+    if (!game.duo || !record) return record;
+    record.headers[game.playerColor === "w" ? "Black" : "White"] = "Friend";
+    record.headers.Event += " Duo";
+    record.meta.bot = null;
+    return record;
+  };
+  syncGameMode = function () {
+    boardMode();
+    if (!game.duo) return;
+    $("game-mode").closest("label").hidden = true;
+    $("bot-match-options").hidden = true;
+    $("btn-new-white").parentElement.hidden = true;
+  };
+  window.addEventListener("pageshow", syncGameMode);
+
+  return {
+    async start(state) {
+      var configured = Promise.resolve();
+      var ready = afterPosition(0, function () {
+        if (variant === "scp-096" || variant === "alternating-colors") {
+          var command = variant === "scp-096" ? "ucinewgame duoseed " + state.seed : "ucinewgame duo";
+          var confirmation = variant === "scp-096" ? "Duo seed " + state.seed : "Duo alternating colors";
+          var request = engine.request;
+          engine.request = function (commands, done, onLine) {
+            if (commands[0] !== "ucinewgame") return request(commands, done, onLine);
+            var result = request([command, ...commands.slice(1)], done, onLine);
+            configured = result.then(function (lines) {
+              if (!lines.includes("info string " + confirmation)) {
+                throw new Error("This variant needs a Duo-aware engine build.");
+              }
+            });
+            return result;
+          };
+          try { boardStart(state.color, false, true); } finally { engine.request = request; }
+        } else if (variant === "chess960") {
+          $("chess960-position").value = state.seed % 960;
+          $("chess960-position").disabled = true;
+          boardStart(state.color, false, true);
+        } else if (variant === "courier") {
+          var randomFen = randomCourierFen;
+          randomCourierFen = function () {
+            return START_FEN + " courier=" + FILES[state.seed & 7] + "2," + FILES[(state.seed >>> 3) & 7] + "7";
+          };
+          try { boardStart(state.color, false, true); } finally { randomCourierFen = randomFen; }
+        } else boardStart(state.color, false, true);
+      });
+      await Promise.all([ready, configured]);
+    },
+    move(move) {
+      return afterPosition(game.moves.length + 1, function () { boardMove(move); });
+    }
+  };
+};

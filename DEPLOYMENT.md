@@ -1,8 +1,13 @@
 # Sharpfish collection deployment
 
-The collection is a static site. Each variant's board and Stockfish WebAssembly
-engine run in the visitor's browser; the server only needs to serve files over
-HTTP. The generated archive is written to `deploy/`, which is intentionally
+Nginx serves the boards and WebAssembly engines and proxies `/api/duo` to
+a private Python container. Start multiplayer on the homepage by choosing a
+variant and clicking **Play a friend**. Share the generated link with a trusted
+friend. The relay checks seat tokens, turns and move counts. Each browser checks
+move legality. Rooms expire after six hours or when the relay restarts.
+Run one relay replica because rooms are held in memory.
+
+The generated archive is written to `deploy/`, which is intentionally
 ignored by Git. It can be recreated at any time from committed branch refs.
 
 ## Build the collection
