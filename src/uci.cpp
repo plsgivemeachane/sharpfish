@@ -44,6 +44,7 @@
 #include "types.h"
 #include "ucioption.h"
 #include "variant/config.h"
+#include "variant/hooks.h"
 
 #ifdef __EMSCRIPTEN__
     #include <emscripten.h>
@@ -167,7 +168,17 @@ std::string UCIEngine::process_cmd(const std::string& cmd) {
     else if (token == "position")
         position(is);
     else if (token == "ucinewgame")
+    {
+        if constexpr (Variant::AlternateSquareColors != 0)
+        {
+            std::string mode;
+            is >> mode;
+            Variant::DuoMode = mode == "duo";
+            if (Variant::DuoMode)
+                sync_cout << "info string Duo alternating colors" << sync_endl;
+        }
         engine.search_clear();
+    }
     else if (token == "isready")
         sync_cout << "readyok" << sync_endl;
 

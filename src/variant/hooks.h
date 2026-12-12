@@ -113,6 +113,7 @@ constexpr bool HasRuleFilter = !AllowCastling || !AllowEnPassant || !AllowUnderp
 // The alternating-colors rule only binds this side; the opponent plays normal
 // chess. During a search it is the side to move at the root.
 inline Color EngineSide = COLOR_NB;
+inline bool DuoMode = false;
 
 // a1 is dark, so a square is light when file + rank is odd.
 constexpr bool is_light(Square s) { return (int(file_of(s)) + int(rank_of(s))) & 1; }
@@ -173,8 +174,8 @@ inline bool move_allowed(const Position& pos, Move m) {
 
     if constexpr (AlternateSquareColors != 0)
         // Free in check: any legal move may answer a check.
-        if (int need = pos.side_to_move() == EngineSide && !pos.checkers()
-                       ? pos.need_color(EngineSide) : 0)
+        if (int need = (DuoMode || pos.side_to_move() == EngineSide) && !pos.checkers()
+                       ? pos.need_color(pos.side_to_move()) : 0)
         {
             Square to = m.type_of() == CASTLING
                         ? relative_square(pos.side_to_move(),
