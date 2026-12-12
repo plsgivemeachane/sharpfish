@@ -170,7 +170,17 @@ std::string UCIEngine::process_cmd(const std::string& cmd) {
     else if (token == "ucinewgame")
     {
         if constexpr (Variant::EnableScp096)
-            Variant::new_game_seed();
+        {
+            std::string mode;
+            u64 seed;
+            if (is >> mode >> seed && mode == "duoseed")
+            {
+                Variant::GameSeed = seed;
+                sync_cout << "info string Duo seed " << seed << sync_endl;
+            }
+            else
+                Variant::new_game_seed();
+        }
         engine.search_clear();
     }
     else if (token == "isready")
