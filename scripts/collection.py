@@ -181,7 +181,7 @@ def build():
                     path='/variants/' + entry['slug'] + '/',
                     badgePath='assets/' + entry['commit'] + '/badges/',
                     soundPath='assets/' + entry['commit'] + '/sounds/',
-                    supported=entry['slug'] in ('classic', 'elo-ladder', 'alternating-colors', 'scp-096', 'sufferfish', 'courier', 'chess960', 'atomic', 'remorse'),
+                    supported=entry['slug'] in ('classic', 'elo-ladder', 'alternating-colors', 'scp-096', 'sufferfish', 'stylefish', 'courier', 'chess960', 'atomic', 'remorse'),
                     analysisMode='atomic' if is_atomic else ('standard-snapshot' if entry['slug'] in ('alternating-colors', 'scp-096', 'courier', 'remorse') else 'standard-line'),
                     analysisEnginePath=('/variants/atomic/assets/' + entry['commit'] + '/engine/' + engine_name) if is_atomic else None,
                     analysisFeatures=({'evaluation': True, 'grading': True, 'alternatives': True,
@@ -189,7 +189,7 @@ def build():
                                        'estimatedElo': False} if is_atomic else None),
                     revision=entry['commit'])) + ';\n'
                 selector.write_text(content)
-            for page_name in ('index.html', 'analysis.html'):
+            for page_name in ('index.html', 'analysis.html', 'guide.html'):
                 if (target / page_name).exists():
                     export_page(target / page_name, entry['title'],
                                 data['source_url'] + '/tree/' + entry['commit'], entry['commit'])

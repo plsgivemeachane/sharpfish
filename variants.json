@@ -48,6 +48,12 @@
       "slug": "remorse",
       "title": "Remorse Chess",
       "description": "Capturing pieces become guilty: they cannot capture or give check until they recover beside a friendly bishop."
+    },
+    {
+      "branch": "stylefish",
+      "slug": "stylefish",
+      "title": "StyleFish",
+      "description": "Stockfish that hunts non-Objective style moves (Blorn, Tricky, Brilliant, and more) with variety while staying within a 1600 comeback budget."
     }
   ]
 }
