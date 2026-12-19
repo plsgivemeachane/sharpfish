@@ -24,7 +24,7 @@
     <div class="player-tag" id="tag-top"><span class="tag-side b"></span><span class="tag-name">Black</span><span id="eval-readout" class="eval-pill off" role="status" aria-live="polite"><span id="eval-label" class="eval-score"></span><span id="eval-detail" class="eval-detail"></span></span></div>
     <div class="board-row">
       <div id="evalbar" class="evalbar off" aria-hidden="true"><div id="evalbar-white" class="evalbar-white"></div></div>
-      <div id="board" class="board" role="grid" aria-label="Position"></div>
+      <div id="board" class="board grade-fx-on" role="grid" aria-label="Position"></div>
     </div>
     <div class="player-tag" id="tag-bottom"><span class="tag-side w"></span><span class="tag-name">White</span></div>
     <div class="row nav" aria-label="Replay">
@@ -37,15 +37,50 @@
     <div class="row board-tools" aria-label="Board tools">
       <button id="flip" class="btn" type="button" title="Flip board (F)" aria-pressed="false">Flip board</button>
       <button id="alternative-move" class="btn" type="button" aria-pressed="false" disabled>Alternative move</button>
+      <button id="trap-move" class="btn" type="button" aria-pressed="false" disabled hidden>See trap</button>
     </div>
     <p id="alternative-status" class="hint alternative-status" role="status" hidden></p>
+
+    <section id="puzzle-banner" class="card puzzle-banner" aria-live="polite" hidden>
+      <div class="puzzle-head">
+        <span id="puzzle-title" class="puzzle-title">Retry mistakes</span>
+        <span id="puzzle-counter" class="puzzle-counter">1 / 1</span>
+      </div>
+      <p id="puzzle-prompt" class="puzzle-prompt"></p>
+      <p id="puzzle-feedback" class="puzzle-feedback" role="status"></p>
+      <div class="row puzzle-actions">
+        <button id="puzzle-hint" class="btn" type="button">Hint</button>
+        <button id="puzzle-skip" class="btn" type="button">Skip</button>
+        <button id="puzzle-next" class="btn primary" type="button" hidden>Next puzzle</button>
+        <button id="puzzle-exit" class="btn" type="button">Exit puzzle</button>
+      </div>
+    </section>
   </section>
 
   <aside class="panel">
     <div class="card status-card">
       <h1 class="status">Game analysis</h1>
       <div id="game-title" class="engine-line">Paste a PGN or open a saved game</div>
+      <div id="opening-badge" class="opening-badge" hidden></div>
     </div>
+
+    <section class="card moves-card" aria-labelledby="moves-heading">
+      <div class="moves-head">
+        <span id="moves-heading">Moves</span>
+        <div class="moves-actions">
+          <button id="next-mistake" class="link-btn" type="button" disabled>Next issue</button>
+          <button id="next-critical" class="link-btn" type="button" disabled title="Jump to the next critical moment">Critical moment</button>
+          <button id="retry-mistakes" class="link-btn accent" type="button" disabled title="Practice finding better moves for your mistakes">Retry mistakes</button>
+        </div>
+      </div>
+      <div id="eval-graph-wrap" class="eval-graph-wrap" hidden>
+        <svg id="eval-graph" class="eval-graph" viewBox="0 0 320 84" role="img" aria-label="Evaluation graph across moves"></svg>
+      </div>
+      <ol id="moves" class="moves" aria-label="Analyzed moves"></ol>
+      <p id="moves-empty" class="moves-empty">No game loaded. The board shows the starting position.</p>
+      <div id="counts" class="counts"></div>
+      <div id="move-detail" class="detail">Select a move to see its analysis.</div>
+    </section>
 
     <section id="performance" class="card performance-card" aria-labelledby="performance-heading" hidden>
       <h2 id="performance-heading" class="card-title">Game performance</h2>
@@ -57,23 +92,56 @@
         </tbody>
       </table>
       <p id="performance-progress" class="hint" role="status"></p>
-    </section>
 
-    <section class="card moves-card" aria-labelledby="moves-heading">
-      <div class="moves-head"><span id="moves-heading">Moves</span><button id="next-mistake" class="link-btn" type="button" disabled>Next issue</button></div>
-      <ol id="moves" class="moves" aria-label="Analyzed moves"></ol>
-      <p id="moves-empty" class="moves-empty">No game loaded. The board shows the starting position.</p>
-      <div id="counts" class="counts"></div>
-      <p id="move-detail" class="detail">Select a move to see its analysis.</p>
+      <div id="insights-panel" class="insights-panel" hidden>
+        <div class="insights-section">
+          <h3 class="insights-subtitle">Phase breakdown</h3>
+          <div id="phase-breakdown" class="phase-breakdown"></div>
+        </div>
+        <div class="insights-section">
+          <h3 class="insights-subtitle">Streaks &amp; Chaos</h3>
+          <div id="streak-summary" class="streak-summary"></div>
+          <div id="chaos-meter" class="chaos-meter"></div>
+        </div>
+        <div class="insights-section">
+          <h3 class="insights-subtitle">Playstyle</h3>
+          <div id="playstyle-cards" class="playstyle-cards"></div>
+        </div>
+        <div id="awards-section" class="insights-section" hidden>
+          <h3 class="insights-subtitle">Game awards</h3>
+          <div id="awards-list" class="awards-list"></div>
+        </div>
+      </div>
     </section>
 
     <section class="card controls" aria-labelledby="settings-heading">
-      <h2 id="settings-heading" class="card-title">Settings</h2>
+      <div class="card-head">
+        <h2 id="settings-heading" class="card-title">Settings</h2>
+        <button id="grades-guide-btn" class="link-btn guide-trigger" type="button" title="Browse all 36 move grades">? Grades guide</button>
+      </div>
       <p id="analysis-context" class="hint" hidden>Ordinary chess analysis: SCP and custom move restrictions are ignored.</p>
       <label class="field" for="analysis-time">Thinking time / move <select id="analysis-time"><option value="1000">1 second</option><option value="2000" selected>2 seconds</option><option value="5000">5 seconds</option><option value="10000">10 seconds</option><option value="30000">30 seconds</option></select></label>
       <div class="hint">More time lets Stockfish search deeper.</div>
       <label class="field switch">Real-time move grading <input id="grade-toggle" type="checkbox" checked></label>
-      <label class="field switch sub" title="Look for Great and Brilliant moves. Off keeps ordinary grades and skips that extra check.">Great / Brilliant moves <input id="special-toggle" type="checkbox" checked></label>
+      <label class="field sub" for="grading-style">Grading Style
+        <select id="grading-style">
+          <option value="classic">Classic</option>
+          <option value="expressive">Expressive</option>
+          <option value="spicy" selected>Spicy</option>
+        </select>
+      </label>
+      <label class="field sub" for="target-elo">Grade as Rating
+        <select id="target-elo">
+          <option value="800">800</option>
+          <option value="1200">1200</option>
+          <option value="1600">1600</option>
+          <option value="2000">2000</option>
+          <option value="engine" selected>Engine</option>
+        </select>
+      </label>
+      <label class="field switch sub" title="Run extra tactical probes for special move grades (Brilliant, Blorn, Tricky, Oracle, etc.).">Special move probes <input id="special-toggle" type="checkbox" checked></label>
+      <label class="field switch sub">Board Micro-FX <input id="grade-fx-toggle" type="checkbox" checked></label>
+      <label class="field switch sub">Tactical arrows <input id="tactical-arrows-toggle" type="checkbox" checked></label>
       <label class="field switch">Eval bar <span class="field-note">stock Stockfish</span> <input id="eval-toggle" type="checkbox" checked></label>
       <label class="field switch">Sound effects <input id="sound-toggle" type="checkbox" checked></label>
       <div id="progress" class="hint" role="status"></div>
@@ -97,7 +165,31 @@
   </aside>
 </main>
 
+<div id="grades-guide-modal" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title" hidden>
+  <div class="guide-backdrop" data-close-guide></div>
+  <div class="guide-dialog">
+    <div class="guide-header">
+      <div class="guide-title-wrap">
+        <h2 id="guide-modal-title" class="guide-title">Move Grades Guide</h2>
+        <span id="guide-count" class="guide-count">36 grades</span>
+      </div>
+      <button id="guide-modal-close" class="guide-close" type="button" aria-label="Close grades guide">&times;</button>
+    </div>
+    <div class="guide-toolbar">
+      <input id="guide-search" class="guide-search" type="search" placeholder="Search grades (e.g. Blorn, Tricky, Swindle, Oracle…)" aria-label="Search move grades">
+      <div class="guide-filters" role="group" aria-label="Filter by grading style">
+        <button class="guide-filter active" type="button" data-style="all" aria-pressed="true">All</button>
+        <button class="guide-filter" type="button" data-style="classic" aria-pressed="false">Classic</button>
+        <button class="guide-filter" type="button" data-style="expressive" aria-pressed="false">Expressive</button>
+        <button class="guide-filter" type="button" data-style="spicy" aria-pressed="false">Spicy</button>
+      </div>
+    </div>
+    <div id="guide-body" class="guide-body"></div>
+  </div>
+</div>
+
 <footer class="foot"><p id="elo-estimate-note">Estimated Elo is always a rough estimate for this single match only.</p><a id="source-link" href="https://github.com/plsgivemeachane/sharpfish">Source code</a> · Stockfish analysis runs locally in your browser. Sounds: <a href="https://kenney.nl/assets/casino-audio">Kenney</a> (<a href="sounds/License.txt">CC0</a>).</footer>
+<script src="opening-book.js"></script>
 <script src="analysis-core.js"></script>
 <script src="game-history.js"></script>
 <script src="sound.js"></script>

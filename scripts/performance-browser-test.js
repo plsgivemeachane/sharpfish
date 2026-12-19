@@ -39,6 +39,14 @@ const origin = (process.argv[3] || "http://localhost:8096/variants/classic").rep
     assert.equal(await page.locator("#performance-white-name").innerText(), "Player <one>");
     assert.equal(await page.locator("#performance-white-name one").count(), 0);
     assert.equal(await page.evaluate(() => __gradeAttempts.filter(a => a.index === 8).length), 2, "review retries the failed move automatically");
+
+    // Grading v2 insights panel: opening badge, phase breakdown, streaks, chaos rating, playstyles
+    assert.equal(await page.locator("#opening-badge").isVisible(), true, "opening book badge displays for Italian Game");
+    assert.equal(await page.locator("#insights-panel").isVisible(), true, "insights panel is visible");
+    assert(await page.locator("#phase-breakdown .phase-row").count() >= 1, "phase breakdown shows phase rows");
+    assert.equal(await page.locator("#playstyle-cards .playstyle-card").count(), 2, "playstyle tags shown for both sides");
+    assert.match(await page.locator("#chaos-meter").innerText(), /\/ 100/);
+
     const original = await page.evaluate(async () => (await SFHistory.list())[0]);
     await page.locator("#grade-toggle").uncheck();
     assert.equal(await page.locator("#performance-white-accuracy").innerText(), "90.5%", "pausing grading retains completed metrics");
@@ -67,7 +75,7 @@ const origin = (process.argv[3] || "http://localhost:8096/variants/classic").rep
     await page.locator("#eval-toggle").uncheck();
     for (const width of [1366, 320]) {
       await page.setViewportSize({ width, height: 900 });
-      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "summary and settings fit at " + width);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "summary, insights and settings fit at " + width);
       if (process.argv[4]) await page.screenshot({ path: path.join(process.argv[4], "performance-" + width + ".png"), fullPage: true });
     }
     await page.locator("#analysis-time").selectOption("1000");
@@ -86,6 +94,6 @@ const origin = (process.argv[3] || "http://localhost:8096/variants/classic").rep
     assert(await page.locator("#performance").isHidden());
     assert(await page.locator("#analysis-time").isDisabled());
     assert.deepEqual(errors, []);
-    console.log("PASS accuracy/Elo, partial coverage, score independence, automatic review retry, thinking-time propagation/cache/persistence, history immutability, mobile layout and unsupported variants");
+    console.log("PASS accuracy/Elo, insights/phases/playstyles/chaos, partial coverage, automatic review retry, thinking-time persistence, immutability, mobile layout and unsupported variants");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
