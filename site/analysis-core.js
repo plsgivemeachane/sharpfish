@@ -1,12 +1,12 @@
-/* Sharpfish analysis core. Browser UMD module with no dependencies. */
+/* Sharpfish analysis core v2. Browser/Node UMD module with optional SFOpeningBook support. */
 (function (root, factory) {
-  var api = factory();
+  var api = factory(root);
   if (typeof module === "object" && module.exports) module.exports = api;
   if (root) root.SFAnalysis = api;
-}(typeof self !== "undefined" ? self : typeof globalThis !== "undefined" ? globalThis : this, function () {
+}(typeof self !== "undefined" ? self : typeof globalThis !== "undefined" ? globalThis : this, function (root) {
   "use strict";
 
-  var VERSION = "1.5.1";
+  var VERSION = "2.0.0";
   var GRADE_TIME_MS = 2000;
   function gradeTime(value) { return Number.isFinite(value) ? Math.max(1000, Math.min(30000, Math.floor(value))) : GRADE_TIME_MS; }
   function now() { return typeof performance === "object" ? performance.now() : Date.now(); }
@@ -14,6 +14,105 @@
   var RESULT = { "1-0": true, "0-1": true, "1/2-1/2": true, "*": true };
   var FILES = "abcdefgh";
   var PIECES = "pnbrqkPNBRQK";
+  var VALUE = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000 };
+
+  var STYLES = ["classic", "expressive", "spicy"];
+  var TARGET_ELOS = [800, 1200, 1600, 2000, "engine"];
+  var STYLE_RANK = { classic: 0, expressive: 1, spicy: 2 };
+
+  // Canonical 36 grade definitions (exact lowercase snake_case keys).
+  var GRADE_LIST = [
+    // Special Positive (10)
+    { key: "galaxy_brain",   label: "Galaxy Brain",       category: "positive",  color: "#c026d3", style: "spicy",      priority: 100, shortDesc: "Only-move tactical sacrifice hidden past shallow calculation." },
+    { key: "brilliant",      label: "Brilliant",          category: "positive",  color: "#8f5cf2", style: "classic",    priority: 95,  shortDesc: "Sound tactical sacrifice that maintains or wins the position." },
+    { key: "oracle",         label: "Oracle",             category: "positive",  color: "#06b6d4", style: "expressive", priority: 90,  shortDesc: "Deep best move that looks bad to shallow search." },
+    { key: "quiet_genius",   label: "Quiet Genius",       category: "positive",  color: "#0ea5e9", style: "expressive", priority: 88,  shortDesc: "Quiet only-move whose tactical payoff arrives moves later." },
+    { key: "underpromotion", label: "Underpromotion",     category: "positive",  color: "#a855f7", style: "expressive", priority: 86,  shortDesc: "Promotes to a knight, rook, or bishop when queening fails." },
+    { key: "zwischenzug",    label: "Zwischenzug",        category: "positive",  color: "#14b8a6", style: "expressive", priority: 85,  shortDesc: "Forcing in-between move instead of the expected recapture or retreat." },
+    { key: "desperado",      label: "Desperado",          category: "positive",  color: "#f59e0b", style: "expressive", priority: 84,  shortDesc: "Doomed piece grabs maximum value before falling." },
+    { key: "lifeline",       label: "Lifeline",           category: "positive",  color: "#10b981", style: "expressive", priority: 83,  shortDesc: "Defensive only-move that saves a position on the brink of collapse." },
+    { key: "great",          label: "Great",              category: "positive",  color: "#18b58f", style: "classic",    priority: 82,  shortDesc: "Critical only-move that uniquely preserves or seizes advantage." },
+    { key: "flex",           label: "Style Points",       category: "positive",  color: "#ec4899", style: "expressive", priority: 80,  shortDesc: "Flashy sound sacrifice while already far ahead in material." },
+    // Clock & Premove (3)
+    { key: "bullet_reflex",  label: "Bullet Reflex",      category: "clock",     color: "#38bdf8", style: "spicy",      priority: 96,  shortDesc: "Critical Great, Brilliant, or Lifeline move played under time pressure." },
+    { key: "premonition",    label: "Premonition",        category: "clock",     color: "#6366f1", style: "spicy",      priority: 84,  shortDesc: "Best or Great move predicted ahead of time via premove." },
+    { key: "think_tank",     label: "Think-Tank Blunder", category: "clock",     color: "#991b1b", style: "spicy",      priority: 86,  shortDesc: "Spent a large chunk of clock only to play a major blunder." },
+    // Trap & Chaos (5)
+    { key: "swindle",        label: "Swindle",            category: "trap",      color: "#f97316", style: "spicy",      priority: 92,  shortDesc: "Sharp practical try from a lost position that flips the game." },
+    { key: "double_blorn",   label: "Double Blorn",       category: "trap",      color: "#e11d48", style: "spicy",      priority: 91,  shortDesc: "Back-to-back unsound tactical sacrifices in a wild mutual melee." },
+    { key: "stalemate_trap", label: "Stalemate Trap",     category: "trap",      color: "#8b5cf6", style: "spicy",      priority: 87,  shortDesc: "Down heavy material, sacrifices pieces to force or bait stalemate." },
+    { key: "blorn",          label: "Blorn",              category: "trap",      color: "#fb7185", style: "spicy",      priority: 81,  shortDesc: "Unsound sacrifice that looks brilliant and requires a sharp refutation." },
+    { key: "tricky",         label: "Tricky",             category: "trap",      color: "#eab308", style: "expressive", priority: 75,  shortDesc: "Not objectively top, yet sets a dangerous practical trap." },
+    // Special Negative (7)
+    { key: "reverse_uno",    label: "Reverse Uno",        category: "negative",  color: "#dc2626", style: "spicy",      priority: 94,  shortDesc: "Had a forced mate and instead walked into being mated." },
+    { key: "botez_gambit",   label: "Botez Gambit",       category: "negative",  color: "#e11d48", style: "spicy",      priority: 89,  shortDesc: "Hangs the queen outright to an obvious one-move capture." },
+    { key: "mouse_slip",     label: "Mouse Slip",         category: "negative",  color: "#f43f5e", style: "spicy",      priority: 88,  shortDesc: "Stops one square short of a capture or misses castling." },
+    { key: "poisoned",       label: "Poisoned",           category: "negative",  color: "#84cc16", style: "spicy",      priority: 76,  shortDesc: "Tempting capture that turns out to be a toxic blunder." },
+    { key: "cheap_shot",     label: "Cheap Shot",         category: "negative",  color: "#ea580c", style: "spicy",      priority: 74,  shortDesc: "Desperate mate-in-1 threat in a lost position with an easy refutation." },
+    { key: "miss",           label: "Miss",               category: "negative",  color: "#f59e0b", style: "expressive", priority: 72,  shortDesc: "Missed a clearly winning blow while remaining roughly equal." },
+    { key: "rollercoaster",  label: "Rollercoaster",      category: "negative",  color: "#d946ef", style: "spicy",      priority: 70,  shortDesc: "Part of a wild multi-move evaluation swing across 0.0." },
+    // Context / Neutral (2)
+    { key: "book",           label: "Book",               category: "context",   color: "#a78bfa", style: "expressive", priority: 65,  shortDesc: "Standard opening theory move." },
+    { key: "forced",         label: "Forced",             category: "context",   color: "#94a3b8", style: "expressive", priority: 64,  shortDesc: "The only legal move in the position." },
+    // Objective (9)
+    { key: "best",           label: "Best",               category: "objective", color: "#4cb84a", style: "classic",    priority: 50,  shortDesc: "Matches the engine's top choice." },
+    { key: "excellent",      label: "Excellent",          category: "objective", color: "#86b23a", style: "classic",    priority: 45,  shortDesc: "Nearly optimal move with minimal evaluation loss." },
+    { key: "good",           label: "Good",               category: "objective", color: "#6f9468", style: "classic",    priority: 40,  shortDesc: "Solid move that keeps the position on track." },
+    { key: "ok",             label: "OK",                 category: "objective", color: "#6d7d97", style: "classic",    priority: 35,  shortDesc: "Playable move with a modest inaccuracy." },
+    { key: "inaccuracy",     label: "Inaccuracy",         category: "objective", color: "#e3aa1c", style: "classic",    priority: 30,  shortDesc: "Slight slip that concedes some advantage." },
+    { key: "mistake",        label: "Mistake",            category: "objective", color: "#e8781d", style: "classic",    priority: 25,  shortDesc: "Clear error that noticeably worsens the position." },
+    { key: "blunder",        label: "Blunder",            category: "objective", color: "#d8343f", style: "classic",    priority: 20,  shortDesc: "Serious error that drops major material or advantage." },
+    { key: "disaster",       label: "Disaster",           category: "objective", color: "#b0123a", style: "classic",    priority: 15,  shortDesc: "Collapses the position into a decisive loss." },
+    { key: "catastrophe",    label: "Catastrophe",        category: "objective", color: "#741020", style: "classic",    priority: 10,  shortDesc: "Allows or accelerates a verified short forced mate (M1-M5)." }
+  ];
+
+  var GRADE_META = Object.create(null);
+  var ALL_LABELS = [];
+  GRADE_LIST.forEach(function (entry) {
+    GRADE_META[entry.key] = entry;
+    ALL_LABELS.push(entry.key);
+  });
+
+  var LABELS = ["Best", "Excellent", "Good", "OK", "Inaccuracy", "Mistake", "Blunder", "Disaster", "Catastrophe"];
+  var OBJECTIVE_KEYS = ["best", "excellent", "good", "ok", "inaccuracy", "mistake", "blunder", "disaster", "catastrophe"];
+  var ERROR_KEYS = { inaccuracy: true, mistake: true, blunder: true, disaster: true, catastrophe: true };
+  var SEVERE_ERROR_KEYS = { blunder: true, disaster: true, catastrophe: true };
+  var POSITIVE_SPECIAL_KEYS = {
+    galaxy_brain: true, brilliant: true, oracle: true, quiet_genius: true,
+    underpromotion: true, zwischenzug: true, desperado: true, lifeline: true,
+    great: true, flex: true, bullet_reflex: true, premonition: true
+  };
+
+  var ELO_THRESHOLDS = {
+    engine: [10, 25, 50, 75, 125, 250, 500],
+    2000:   [12, 30, 60, 90, 150, 280, 520],
+    1600:   [15, 40, 80, 120, 190, 320, 560],
+    1200:   [20, 55, 105, 160, 250, 380, 620],
+    800:    [25, 70, 140, 210, 320, 460, 700]
+  };
+
+  function getOpeningBook() {
+    if (root && root.SFOpeningBook) return root.SFOpeningBook;
+    if (typeof require === "function") {
+      try { return require("./opening-book.js"); } catch (_) {}
+    }
+    return null;
+  }
+
+  function normalizeStyle(style) {
+    return Object.prototype.hasOwnProperty.call(STYLE_RANK, style) ? style : "spicy";
+  }
+  function normalizeTargetElo(targetElo) {
+    if (targetElo === "engine" || targetElo == null) return "engine";
+    var num = Number(targetElo);
+    if (Object.prototype.hasOwnProperty.call(ELO_THRESHOLDS, num)) return num;
+    return "engine";
+  }
+  function styleAllows(key, style) {
+    var meta = GRADE_META[key];
+    if (!meta) return false;
+    return STYLE_RANK[meta.style] <= STYLE_RANK[normalizeStyle(style)];
+  }
 
   function fail(message, index) {
     var e = new Error(message + (index == null ? "" : " (at token " + index + ")"));
@@ -63,8 +162,8 @@
     p[4] = p[4] || "0"; p[5] = p[5] || "1";
     return { fen: p.join(" "), board: board, turn: p[1], halfmove: +(p[4] || 0), fullmove: +(p[5] || 1), castling: p[2], ep: p[3] };
   }
-  function boardFromFen(fen) { return parseBoard(fen).board; }
   function sanCore(pos, uci) {
+    if (!pos || !pos.board || !uci || uci.length < 4) return "";
     var from = uci.slice(0, 2), to = uci.slice(2, 4), promo = uci[4];
     var piece = pos.board[from];
     if (!piece) return "";
@@ -81,6 +180,21 @@
       san += !file ? from[0] : !rank ? from[1] : from;
     }
     return san + (capture ? "x" : "") + to;
+  }
+  function formatSan(pos, uci) {
+    if (!uci) return "";
+    var core = sanCore(pos, uci);
+    if (!core) return uci;
+    if (!pos || !pos.board) return core;
+    var next = applyBoard(pos.board, uci);
+    if (!next) return core;
+    var moverWhite = white(pos.board[uci.slice(0, 2)]);
+    var oppKing = findKing(next, !moverWhite);
+    if (oppKing && attacked(next, oppKing, moverWhite)) {
+      var oppLegal = generateLegalMoves(next, moverWhite ? "b" : "w", "-", "-");
+      return core + (oppLegal.length ? "+" : "#");
+    }
+    return core;
   }
   function tokenize(text) {
     text = String(text || "").replace(/\r/g, "");
@@ -135,15 +249,215 @@
     return { headers: data.tags, tokens: main, result: result, variationCount: variations, startFen: start };
   }
 
+  // ------------------------------------------------------------ Board helpers & pure-JS legal moves
+  function white(piece) { return !!piece && piece === piece.toUpperCase(); }
+  function findKing(board, isWhite) {
+    var target = isWhite ? "K" : "k";
+    var squares = Object.keys(board);
+    for (var i = 0; i < squares.length; i++) if (board[squares[i]] === target) return squares[i];
+    return null;
+  }
+  function attacked(board, square, byWhite) {
+    if (!square || square.length < 2) return false;
+    var tx = FILES.indexOf(square[0]), ty = +square[1];
+    return Object.keys(board).some(function (from) {
+      var piece = board[from]; if (white(piece) !== byWhite) return false;
+      var x = FILES.indexOf(from[0]), y = +from[1], dx = tx - x, dy = ty - y, ax = Math.abs(dx), ay = Math.abs(dy), type = piece.toUpperCase();
+      if (!ax && !ay) return false;
+      if (type === "P") return ax === 1 && dy === (byWhite ? 1 : -1);
+      if (type === "N") return ax * ay === 2;
+      if (type === "K") return Math.max(ax, ay) === 1;
+      if (!(type === "B" && ax === ay || type === "R" && (!dx || !dy) || type === "Q" && (ax === ay || !dx || !dy))) return false;
+      var sx = Math.sign(dx), sy = Math.sign(dy); x += sx; y += sy;
+      while (x !== tx || y !== ty) { if (board[FILES[x] + y]) return false; x += sx; y += sy; }
+      return true;
+    });
+  }
+  function applyBoard(board, move) {
+    if (!board || !move || move.length < 4) return null;
+    var next = Object.assign({}, board), from = move.slice(0, 2), to = move.slice(2, 4), piece = next[from];
+    if (!piece) return null;
+    if (piece.toUpperCase() === "P" && from[0] !== to[0] && !next[to]) delete next[to[0] + from[1]];
+    delete next[from]; next[to] = move[4] ? (white(piece) ? move[4].toUpperCase() : move[4].toLowerCase()) : piece;
+    if (piece.toUpperCase() === "K" && Math.abs(FILES.indexOf(from[0]) - FILES.indexOf(to[0])) === 2) {
+      var rookFrom = (to[0] === "g" ? "h" : "a") + from[1], rookTo = (to[0] === "g" ? "f" : "d") + from[1];
+      next[rookTo] = next[rookFrom]; delete next[rookFrom];
+    }
+    return next;
+  }
+  function generateLegalMoves(board, turn, castling, ep) {
+    if (!board) return [];
+    var isW = turn === "w", moves = [];
+    castling = castling || "-"; ep = ep || "-";
+    function pushIfLegal(from, to, promo) {
+      var uci = from + to + (promo || "");
+      var next = applyBoard(board, uci);
+      if (!next) return;
+      var kSq = findKing(next, isW);
+      if (kSq && !attacked(next, kSq, !isW)) moves.push(uci);
+    }
+    var squares = Object.keys(board);
+    for (var si = 0; si < squares.length; si++) {
+      var from = squares[si], piece = board[from];
+      if (!piece || white(piece) !== isW) continue;
+      var x = FILES.indexOf(from[0]), y = +from[1], type = piece.toUpperCase();
+      if (type === "P") {
+        var dir = isW ? 1 : -1, startRank = isW ? 2 : 7, promoRank = isW ? 8 : 1;
+        var ny = y + dir;
+        if (ny >= 1 && ny <= 8) {
+          var fwd = FILES[x] + ny;
+          if (!board[fwd]) {
+            if (ny === promoRank) { ["q", "r", "b", "n"].forEach(function (pr) { pushIfLegal(from, fwd, pr); }); }
+            else {
+              pushIfLegal(from, fwd);
+              if (y === startRank) {
+                var fwd2 = FILES[x] + (y + 2 * dir);
+                if (!board[fwd2]) pushIfLegal(from, fwd2);
+              }
+            }
+          }
+          for (var dx = -1; dx <= 1; dx += 2) {
+            var nx = x + dx;
+            if (nx < 0 || nx > 7) continue;
+            var capSq = FILES[nx] + ny;
+            var target = board[capSq];
+            if ((target && white(target) !== isW) || capSq === ep) {
+              if (ny === promoRank) { ["q", "r", "b", "n"].forEach(function (pr) { pushIfLegal(from, capSq, pr); }); }
+              else pushIfLegal(from, capSq);
+            }
+          }
+        }
+      } else if (type === "N") {
+        var nd = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+        for (var ni = 0; ni < 8; ni++) {
+          var nnx = x + nd[ni][0], nny = y + nd[ni][1];
+          if (nnx < 0 || nnx > 7 || nny < 1 || nny > 8) continue;
+          var nsq = FILES[nnx] + nny;
+          if (!board[nsq] || white(board[nsq]) !== isW) pushIfLegal(from, nsq);
+        }
+      } else if (type === "K") {
+        for (var kx = -1; kx <= 1; kx++) for (var ky = -1; ky <= 1; ky++) {
+          if (!kx && !ky) continue;
+          var knx = x + kx, kny = y + ky;
+          if (knx < 0 || knx > 7 || kny < 1 || kny > 8) continue;
+          var ksq = FILES[knx] + kny;
+          if (!board[ksq] || white(board[ksq]) !== isW) pushIfLegal(from, ksq);
+        }
+        var rank = isW ? "1" : "8";
+        if (from === "e" + rank && !attacked(board, from, !isW)) {
+          if (castling.indexOf(isW ? "K" : "k") >= 0 && !board["f" + rank] && !board["g" + rank] &&
+              !attacked(board, "f" + rank, !isW) && !attacked(board, "g" + rank, !isW)) {
+            pushIfLegal(from, "g" + rank);
+          }
+          if (castling.indexOf(isW ? "Q" : "q") >= 0 && !board["d" + rank] && !board["c" + rank] && !board["b" + rank] &&
+              !attacked(board, "d" + rank, !isW) && !attacked(board, "c" + rank, !isW)) {
+            pushIfLegal(from, "c" + rank);
+          }
+        }
+      } else {
+        var dirs = type === "B" ? [[1,1],[1,-1],[-1,1],[-1,-1]] :
+                   type === "R" ? [[1,0],[-1,0],[0,1],[0,-1]] :
+                                  [[1,1],[1,-1],[-1,1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];
+        for (var di = 0; di < dirs.length; di++) {
+          var sx = x + dirs[di][0], sy = y + dirs[di][1];
+          while (sx >= 0 && sx <= 7 && sy >= 1 && sy <= 8) {
+            var ssq = FILES[sx] + sy;
+            if (!board[ssq]) { pushIfLegal(from, ssq); }
+            else { if (white(board[ssq]) !== isW) pushIfLegal(from, ssq); break; }
+            sx += dirs[di][0]; sy += dirs[di][1];
+          }
+        }
+      }
+    }
+    return moves;
+  }
+  function material(board, side) {
+    if (!board) return 0;
+    return Object.keys(board).reduce(function (sum, sq) {
+      var piece = board[sq], v = VALUE[piece.toUpperCase()] || 0;
+      return sum + (white(piece) === (side === "w") ? v : -v);
+    }, 0);
+  }
+  function nonPawnMaterial(board) {
+    if (!board) return 0;
+    return Object.keys(board).reduce(function (sum, sq) {
+      var t = board[sq].toUpperCase();
+      if (t === "P" || t === "K") return sum;
+      return sum + (VALUE[t] || 0);
+    }, 0);
+  }
+  function hasQueen(board, isW) {
+    if (!board) return false;
+    var q = isW ? "Q" : "q";
+    return Object.keys(board).some(function (sq) { return board[sq] === q; });
+  }
+  function ensureBoard(pos) {
+    if (!pos) return null;
+    if (pos.board && typeof pos.board === "object") return pos;
+    if (pos.fen) {
+      try {
+        var parsed = parseBoard(pos.fen);
+        return Object.assign({}, pos, parsed);
+      } catch (_) {}
+    }
+    return null;
+  }
+  function posFromRecord(record, ply) {
+    if (!record) return null;
+    var snap = record.boards && record.boards[ply];
+    var pos = ensureBoard(snap);
+    if (pos) {
+      if (!pos.legal && pos.board) pos = Object.assign({}, pos, { legal: generateLegalMoves(pos.board, pos.turn, pos.castling, pos.ep) });
+      return pos;
+    }
+    if (ply >= 0 && record.moves && ply <= record.moves.length) {
+      try {
+        var cur = parseBoard(record.startFen || START_FEN);
+        for (var i = 0; i < ply; i++) {
+          var nb = applyBoard(cur.board, record.moves[i]);
+          if (!nb) return null;
+          cur = { board: nb, turn: cur.turn === "w" ? "b" : "w", castling: "-", ep: "-" };
+        }
+        cur.legal = generateLegalMoves(cur.board, cur.turn, cur.castling, cur.ep);
+        var kSq = findKing(cur.board, cur.turn === "w");
+        cur.inCheck = !!kSq && attacked(cur.board, kSq, cur.turn !== "w");
+        return cur;
+      } catch (_) {}
+    }
+    return null;
+  }
+  function naturalness(pos, move) {
+    if (!pos || !pos.board || !move || move.length < 4) return { category: "unknown", check: false, obvious: false, capture: false, sacrifice: false, quiet: false };
+    var piece = pos.board[move.slice(0, 2)], target = pos.board[move.slice(2, 4)], next = applyBoard(pos.board, move);
+    if (!piece || !next) return { category: "unknown", check: false, obvious: false, capture: false, sacrifice: false, quiet: false };
+    var sideWhite = white(piece), king = findKing(next, !sideWhite);
+    var check = !!king && attacked(next, king, sideWhite), capture = !!target || piece.toUpperCase() === "P" && move[0] !== move[2];
+    var safe = !attacked(next, move.slice(2, 4), !sideWhite), sacrifice = !safe && (!target || VALUE[target.toUpperCase()] < VALUE[piece.toUpperCase()] - 150);
+    var obvious = capture && safe && target && VALUE[target.toUpperCase()] >= 300;
+    return { category: obvious ? "very-natural" : sacrifice ? "unnatural" : capture || check ? "natural" : "neutral",
+      check: check, obvious: !!obvious, capture: capture, sacrifice: sacrifice, quiet: !check && !capture && !move[4] };
+  }
+  function delayedPayoff(pos, pv) {
+    if (!pos || !pos.board || !pv || !pv.length) return false;
+    var board = pos.board, side = pos.turn, initial = material(board, side), first = pv[0] && naturalness(pos, pv[0]);
+    if (!first || !first.quiet) return false;
+    for (var i = 0; i < Math.min(8, pv.length); i++) {
+      board = applyBoard(board, pv[i]); if (!board) return false;
+      if (material(board, side) - initial >= 200) return i >= 4;
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------ Scoring & WDL-blended model
   function expectedScore(ev, side) {
     if (!ev) return null;
-    var white;
-    if (ev.mateWinner) white = ev.mateWinner === "w" ? 1 : 0;
-    else if (ev.mate != null) white = ev.mate > 0 ? 1 : 0;
-    else if (ev.wdl && ev.wdl.length === 3) white = (ev.wdl[0] + ev.wdl[1] / 2) / 1000;
-    else if (ev.cp != null && Number.isFinite(ev.cp)) white = 1 / (1 + Math.exp(-0.00368208 * ev.cp));
+    var whiteScore;
+    if (ev.mateWinner) whiteScore = ev.mateWinner === "w" ? 1 : 0;
+    else if (ev.mate != null) whiteScore = ev.mate > 0 ? 1 : 0;
+    else if (ev.wdl && ev.wdl.length === 3) whiteScore = (ev.wdl[0] + ev.wdl[1] / 2) / 1000;
+    else if (ev.cp != null && Number.isFinite(ev.cp)) whiteScore = 1 / (1 + Math.exp(-0.00368208 * ev.cp));
     else return null;
-    return side === "b" ? 1 - white : white;
+    return side === "b" ? 1 - whiteScore : whiteScore;
   }
   // CP scores are White-oriented. Mate remains a separate ordered outcome.
   function centipawnLoss(best, played, side) {
@@ -154,8 +468,32 @@
     if (ev && ev.mateWinner) return ev.mateWinner === (side || "w") ? Infinity : -Infinity;
     return ev && Number.isFinite(ev.cp) ? ev.cp * (side === "b" ? -1 : 1) : null;
   }
-  // Keep ordinary/lost positions linear; compress the surplus of a large win.
-  function qualityScore(cp) { return cp <= 300 ? cp : 300 + 100 * Math.log1p((cp - 300) / 100); }
+  function whiteNumericEval(ev) {
+    if (!ev) return null;
+    if (ev.mateWinner) return ev.mateWinner === "w" ? 2000 : -2000;
+    if (ev.mate != null) return ev.mate > 0 ? 2000 : -2000;
+    return Number.isFinite(ev.cp) ? ev.cp : null;
+  }
+  // Symmetric logarithmic saturation: linear within [-300, +300], compressed beyond
+  // so both winning surplus (+15 -> +6) and dead-lost drift (-8 -> -12) avoid over-penalization.
+  function qualityScore(cp) {
+    var sign = cp < 0 ? -1 : 1, abs = Math.abs(cp);
+    return sign * (abs <= 300 ? abs : 300 + 100 * Math.log1p((abs - 300) / 100));
+  }
+  // Blend Stockfish's WDL expected-score loss with symmetric centipawn quality loss.
+  // Derivative of logistic sigmoid at 0cp is 0.00368208/4 => 1086.34 cp per 1.0 expected score.
+  var WP_TO_CP = 1086.34;
+  function blendedQualityLoss(best, played, side) {
+    var rawLoss = centipawnLoss(best, played, side);
+    if (rawLoss == null) return null;
+    var clampedRaw = Math.max(0, rawLoss);
+    var symLoss = Math.max(0, qualityScore(moverScore(best, side)) - qualityScore(moverScore(played, side)));
+    var wpBefore = expectedScore(best, side), wpAfter = expectedScore(played, side);
+    if (wpBefore == null || wpAfter == null) return symLoss;
+    var wpLoss = Math.max(0, wpBefore - wpAfter);
+    var blended = 0.55 * (wpLoss * WP_TO_CP) + 0.45 * symLoss;
+    return Math.min(clampedRaw, Math.max(0, blended));
+  }
   function scoresConflict(best, played, side, tolerance) {
     var cp = centipawnLoss(best, played, side);
     if (cp != null) return cp < -(tolerance || 20);
@@ -165,17 +503,19 @@
     if (!best.mateWinner) return false;
     return best.mateWinner === (side || "w") ? Math.abs(played.mate) < Math.abs(best.mate) : Math.abs(played.mate) > Math.abs(best.mate);
   }
-  var LABELS = ["Best", "Excellent", "Good", "OK", "Inaccuracy", "Mistake", "Blunder", "Disaster", "Catastrophe"];
-  function objectiveLabel(loss) {
+  function objectiveLabelForThresholds(loss, thresholds) {
     if (!Number.isFinite(loss) || loss < 0) throw new Error("Invalid centipawn loss");
-    if (loss <= 10) return "Best";
-    if (loss <= 25) return "Excellent";
-    if (loss <= 50) return "Good";
-    if (loss <= 75) return "OK";
-    if (loss <= 125) return "Inaccuracy";
-    if (loss <= 250) return "Mistake";
-    if (loss <= 500) return "Blunder";
+    if (loss <= thresholds[0]) return "Best";
+    if (loss <= thresholds[1]) return "Excellent";
+    if (loss <= thresholds[2]) return "Good";
+    if (loss <= thresholds[3]) return "OK";
+    if (loss <= thresholds[4]) return "Inaccuracy";
+    if (loss <= thresholds[5]) return "Mistake";
+    if (loss <= thresholds[6]) return "Blunder";
     return "Disaster";
+  }
+  function objectiveLabel(loss) {
+    return objectiveLabelForThresholds(loss, ELO_THRESHOLDS.engine);
   }
   function worsensShortMate(best, played, side) {
     var opponent = side === "b" ? "w" : "b";
@@ -183,20 +523,367 @@
       Math.abs(played.mate) >= 1 && Math.abs(played.mate) <= 5 &&
       (best.mateWinner !== opponent || Math.abs(best.mate) > Math.abs(played.mate)));
   }
+
+  // ------------------------------------------------------------ Tactical & special detectors
+  function detectZwischenzug(prevPos, prevMove, pos, move, side) {
+    if (!prevPos || !prevPos.board || !prevMove || !pos || !pos.board || !move) return false;
+    var sideW = side === "w";
+    var prevTo = prevMove.slice(2, 4);
+    var movedTo = move.slice(2, 4), movedFrom = move.slice(0, 2);
+    // Must not simply be recapturing on the square opponent just moved to.
+    if (movedTo === prevTo) return false;
+    var prevCaptured = prevPos.board[prevTo];
+    var oppCapturedOurs = !!prevCaptured && white(prevCaptured) === sideW && VALUE[prevCaptured.toUpperCase()] >= 300;
+    // Or opponent's last move newly attacked one of our valuable pieces (equal/higher or undefended >= 300).
+    var oppPiece = pos.board[prevTo];
+    var oppVal = oppPiece ? (VALUE[oppPiece.toUpperCase()] || 0) : 0;
+    var threatenedSquare = null;
+    if (!oppCapturedOurs) {
+      var sqs = Object.keys(pos.board);
+      for (var i = 0; i < sqs.length; i++) {
+        var sq = sqs[i], p = pos.board[sq];
+        if (white(p) !== sideW || p.toUpperCase() === "K") continue;
+        var v = VALUE[p.toUpperCase()] || 0;
+        if (v < 300) continue;
+        var attackedNow = attacked(pos.board, sq, !sideW);
+        var attackedBefore = attacked(prevPos.board, sq, !sideW);
+        if (attackedNow && (!attackedBefore || v >= oppVal) && (!attacked(pos.board, sq, sideW) || v > oppVal)) {
+          threatenedSquare = sq;
+          break;
+        }
+      }
+    }
+    if (!oppCapturedOurs && !threatenedSquare) return false;
+    // If we simply retreated the threatened piece, not a zwischenzug.
+    if (threatenedSquare && movedFrom === threatenedSquare) return false;
+    var nat = naturalness(pos, move);
+    if (nat.check) return true;
+    // Or creates a higher-value threat (attacks opponent queen/rook or captures higher piece elsewhere).
+    var next = applyBoard(pos.board, move);
+    if (!next) return false;
+    var minThreatVal = threatenedSquare ? (VALUE[pos.board[threatenedSquare].toUpperCase()] || 300) : (prevCaptured ? VALUE[prevCaptured.toUpperCase()] : 300);
+    var targetNow = pos.board[movedTo];
+    if (targetNow && white(targetNow) !== sideW && VALUE[targetNow.toUpperCase()] >= minThreatVal) return true;
+    var nextSqs = Object.keys(next);
+    for (var j = 0; j < nextSqs.length; j++) {
+      var esq = nextSqs[j], ep = next[esq];
+      if (white(ep) === sideW || ep.toUpperCase() === "K") continue;
+      if ((VALUE[ep.toUpperCase()] || 0) >= Math.max(500, minThreatVal) &&
+          attacked(next, esq, sideW) && !attacked(pos.board, esq, sideW)) return true;
+    }
+    return false;
+  }
+
+  function detectDesperado(pos, move, side) {
+    if (!pos || !pos.board || !move) return false;
+    var from = move.slice(0, 2), to = move.slice(2, 4);
+    var piece = pos.board[from];
+    if (!piece) return false;
+    var type = piece.toUpperCase(), pieceVal = VALUE[type] || 0;
+    if (pieceVal < 300 || type === "K") return false;
+    var sideW = side === "w";
+    if (!attacked(pos.board, from, !sideW)) return false;
+    // Check if the piece is captured/disrupting rather than retreating safely.
+    var nat = naturalness(pos, move);
+    if (!nat.capture && !nat.check) return false;
+    var legal = pos.legal && pos.legal.length ? pos.legal : generateLegalMoves(pos.board, side, pos.castling, pos.ep);
+    var pieceMoves = legal.filter(function (m) { return m.slice(0, 2) === from; });
+    if (!pieceMoves.length) return false;
+    // Every quiet retreat must be unsafe (still attacked by opponent).
+    var hasSafeRetreat = pieceMoves.some(function (m) {
+      var dst = m.slice(2, 4);
+      if (pos.board[dst]) return false; // capture, not quiet retreat
+      var nb = applyBoard(pos.board, m);
+      return nb && !attacked(nb, dst, !sideW);
+    });
+    if (hasSafeRetreat) return false;
+    // And the destination itself is attacked (the piece is still doomed / selling itself).
+    var next = applyBoard(pos.board, move);
+    if (!next) return false;
+    return attacked(next, to, !sideW);
+  }
+
+  function detectStalemateTrap(pos, move, afterPos, side, played) {
+    if (!pos || !pos.board || !move) return false;
+    if (material(pos.board, side) > -500) return false;
+    var nextBoard = afterPos && afterPos.board ? afterPos.board : applyBoard(pos.board, move);
+    if (!nextBoard) return false;
+    var opp = side === "w" ? "b" : "w";
+    var oppLegal = afterPos && afterPos.legal ? afterPos.legal : generateLegalMoves(nextBoard, opp, "-", "-");
+    // Direct stalemate delivered or forced draw with zero legal replies for opponent? (Rare, usually opponent captures into stalemate)
+    if (!oppLegal.length) {
+      var oppKing = findKing(nextBoard, opp === "w");
+      if (oppKing && !attacked(nextBoard, oppKing, side === "w")) return true;
+    }
+    // Check if any legal opponent capture (especially of moved piece or offered piece) stalemates mover!
+    var movedTo = move.slice(2, 4);
+    var stalematingCaptures = oppLegal.filter(function (reply) {
+      var capSq = reply.slice(2, 4);
+      if (!nextBoard[capSq]) return false;
+      var afterCap = applyBoard(nextBoard, reply);
+      if (!afterCap) return false;
+      var moverKing = findKing(afterCap, side === "w");
+      if (!moverKing || attacked(afterCap, moverKing, opp === "w")) return false;
+      var moverReplies = generateLegalMoves(afterCap, side, "-", "-");
+      return moverReplies.length === 0 && (capSq === movedTo || VALUE[nextBoard[capSq].toUpperCase()] >= 300);
+    });
+    if (stalematingCaptures.length > 0) return true;
+    // Also check if played score is 0.00 draw while down >= 500cp and mover just offered a piece with check.
+    if (played && Number.isFinite(played.cp) && Math.abs(played.cp) <= 15 && naturalness(pos, move).sacrifice) {
+      return oppLegal.some(function (reply) {
+        var afterCap = applyBoard(nextBoard, reply);
+        if (!afterCap) return false;
+        var moverKing = findKing(afterCap, side === "w");
+        return moverKing && !attacked(afterCap, moverKing, opp === "w") && generateLegalMoves(afterCap, side, "-", "-").length === 0;
+      });
+    }
+    return false;
+  }
+
+  function threatensMateIn1(afterBoard, side) {
+    if (!afterBoard) return false;
+    var opp = side === "w" ? "b" : "w";
+    var oppKing = findKing(afterBoard, opp === "w");
+    // If opponent is already in check, it's not a "threatens mate-in-1" quiet cheap shot; skip unless legal moves check out.
+    if (oppKing && attacked(afterBoard, oppKing, side === "w")) return false;
+    var pseudoNext = generateLegalMoves(afterBoard, side, "-", "-");
+    for (var i = 0; i < pseudoNext.length; i++) {
+      var nb = applyBoard(afterBoard, pseudoNext[i]);
+      if (!nb) continue;
+      var k = findKing(nb, opp === "w");
+      if (k && attacked(nb, k, side === "w") && generateLegalMoves(nb, opp, "-", "-").length === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function detectMouseSlip(pos, move, bestMove, lossCp, qualityLossCp, played, side) {
+    if (!pos || !pos.board || !move) return false;
+    var opp = side === "w" ? "b" : "w";
+    var dropsBig = (lossCp != null && lossCp >= 300) || (qualityLossCp != null && qualityLossCp >= 250) || (played && played.mateWinner === opp);
+    if (!dropsBig) return false;
+    var from = move.slice(0, 2), to = move.slice(2, 4);
+    var piece = pos.board[from];
+    if (!piece) return false;
+    var type = piece.toUpperCase();
+    var legal = pos.legal && pos.legal.length ? pos.legal : generateLegalMoves(pos.board, side, pos.castling, pos.ep);
+    // Case 1: King moves 1 sq toward rook when castling in that direction was legal.
+    if (type === "K" && (from === "e1" || from === "e8")) {
+      var rank = from[1];
+      if (to === "f" + rank && legal.indexOf(from + "g" + rank) >= 0) return { reason: "castling", intended: from + "g" + rank };
+      if (to === "d" + rank && legal.indexOf(from + "c" + rank) >= 0) return { reason: "castling", intended: from + "c" + rank };
+    }
+    // Case 2: Sliding piece (B, R, Q) stops 1 square short along the exact same ray of a legal capture or bestMove.
+    if (type === "B" || type === "R" || type === "Q") {
+      var fx = FILES.indexOf(from[0]), fy = +from[1], tx = FILES.indexOf(to[0]), ty = +to[1];
+      var dx = tx - fx, dy = ty - fy;
+      var sx = Math.sign(dx), sy = Math.sign(dy);
+      var nx = tx + sx, ny = ty + sy;
+      if (nx >= 0 && nx <= 7 && ny >= 1 && ny <= 8) {
+        var oneFurther = from + FILES[nx] + ny;
+        if (legal.indexOf(oneFurther) >= 0) {
+          var targetFurther = pos.board[FILES[nx] + ny];
+          if (bestMove === oneFurther || (targetFurther && white(targetFurther) !== (side === "w"))) {
+            return { reason: "short_slide", intended: oneFurther };
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  function detectBotezGambit(pos, afterPos, move, side, objIdx, difficulty, afterReply1) {
+    if (!pos || !pos.board || !move || objIdx < 6) return false;
+    var sideW = side === "w", opp = sideW ? "b" : "w";
+    var nextBoard = afterPos && afterPos.board ? afterPos.board : applyBoard(pos.board, move);
+    if (!nextBoard) return false;
+    var queenChar = sideW ? "Q" : "q";
+    // Find mover's queen(s) on nextBoard.
+    var qSq = Object.keys(nextBoard).find(function (sq) { return nextBoard[sq] === queenChar; });
+    if (!qSq) return false;
+    var oppLegal = afterPos && afterPos.legal ? afterPos.legal : generateLegalMoves(nextBoard, opp, "-", "-");
+    var queenCaps = oppLegal.filter(function (m) { return m.slice(2, 4) === qSq; });
+    if (!queenCaps.length) return false;
+    // Verify at least one trivial queen capture loses >= 600 material after best recapture (not a queen trade!).
+    var bestCap = null;
+    for (var i = 0; i < queenCaps.length; i++) {
+      var cap = queenCaps[i];
+      var afterCap = applyBoard(nextBoard, cap);
+      if (!afterCap) continue;
+      var capperVal = VALUE[nextBoard[cap.slice(0, 2)].toUpperCase()] || 0;
+      var offered = material(afterCap, side) - material(pos.board, side);
+      var moverReplies = generateLegalMoves(afterCap, side, "-", "-").filter(function (r) { return r.slice(2, 4) === qSq; });
+      var afterRecap = moverReplies.reduce(function (bestM, r) {
+        var nb = applyBoard(afterCap, r);
+        return nb ? Math.max(bestM, material(nb, side) - material(pos.board, side)) : bestM;
+      }, offered);
+      if (afterRecap <= -550 || (capperVal < 900 && offered <= -800 && afterRecap <= -500)) {
+        bestCap = { move: cap, afterRecap: afterRecap };
+        break;
+      }
+    }
+    if (!bestCap) return false;
+    // If afterReply1 exists, either it captures the queen or is an even bigger punishment while queen hangs trivially.
+    var easy = !difficulty || !difficulty.discoverability || difficulty.discoverability === "very-easy" || difficulty.discoverability === "normal" ||
+      (afterReply1 && afterReply1.pv && afterReply1.pv[0] && afterReply1.pv[0].slice(2, 4) === qSq);
+    if (!easy) return false;
+    return bestCap;
+  }
+
+  function detectMaterialOffer(pos, afterPos, move, side) {
+    if (!pos || !pos.board || !move) return null;
+    var nextBoard = afterPos && afterPos.board ? afterPos.board : applyBoard(pos.board, move);
+    if (!nextBoard) return null;
+    var opp = side === "w" ? "b" : "w";
+    var oppLegal = afterPos && afterPos.legal ? afterPos.legal : generateLegalMoves(nextBoard, opp, "-", "-");
+    var movedTo = move.slice(2, 4);
+    var bestOffer = null;
+    for (var i = 0; i < oppLegal.length; i++) {
+      var reply = oppLegal[i], sq = reply.slice(2, 4), offered = nextBoard[sq];
+      if (!offered || VALUE[offered.toUpperCase()] < 300) continue;
+      if (sq !== movedTo && attacked(pos.board, sq, side === "b")) continue;
+      var afterCap = applyBoard(nextBoard, reply);
+      if (!afterCap) continue;
+      var offeredDeficit = material(afterCap, side) - material(pos.board, side);
+      var moverReplies = generateLegalMoves(afterCap, side, "-", "-").filter(function (r) { return r.slice(2, 4) === sq; });
+      var recaptureDeficit = moverReplies.reduce(function (change, r) {
+        var nb = applyBoard(afterCap, r);
+        return nb ? Math.max(change, material(nb, side) - material(pos.board, side)) : change;
+      }, offeredDeficit);
+      if (offeredDeficit <= -150 && recaptureDeficit <= -150) {
+        if (!bestOffer || recaptureDeficit < bestOffer.recaptureDeficit) {
+          bestOffer = { reply: reply, offeredDeficit: offeredDeficit, recaptureDeficit: recaptureDeficit };
+        }
+      }
+    }
+    return bestOffer;
+  }
+
+  // ------------------------------------------------------------ Spice tags & human-readable SAN explanations
+  function addTag(tags, tag) {
+    if (tag && tags.indexOf(tag) < 0) tags.push(tag);
+  }
+  function buildExplanation(ctx) {
+    var key = ctx.key, san = ctx.playedSan || ctx.playedMove || "The move";
+    var bestSan = ctx.bestSan || ctx.bestMove || "";
+    var refSan = ctx.refutation && ctx.refutation.san || "";
+    var trap = ctx.trap;
+    switch (key) {
+      case "galaxy_brain":
+        return san + "! Only-move sacrifice hidden beyond shallow calculation.";
+      case "brilliant":
+        return san + "! A sound tactical sacrifice with full compensation.";
+      case "oracle":
+        return san + "! Looks dubious at low depth, yet deep search proves it best.";
+      case "quiet_genius":
+        return san + "! A quiet only-move whose tactical payoff arrives moves later.";
+      case "underpromotion":
+        return san + "! Underpromoting outperforms promoting to a queen here.";
+      case "zwischenzug":
+        return san + "! A sharp forcing in-between move instead of recapturing or retreating.";
+      case "desperado":
+        return san + "! The doomed piece sells itself for maximum value before falling.";
+      case "lifeline":
+        return san + "! The only defensive move that holds the position together.";
+      case "great":
+        return san + "! The only move that keeps the advantage.";
+      case "flex":
+        return san + "! Style points — a flashy sound sacrifice while already far ahead.";
+      case "premonition":
+        return san + "! Nailed the top move ahead of time on a premove.";
+      case "bullet_reflex":
+        return san + "! Found the critical move under intense time pressure.";
+      case "think_tank":
+        return san + "?? Spent heavy clock time before blundering" + (refSan ? " into " + refSan : "") + (bestSan && bestSan !== san ? " (" + bestSan + " was best)." : ".");
+      case "book":
+        return ctx.opening ? san + " is standard theory (" + ctx.opening.eco + " " + ctx.opening.name + ")." : san + " is a standard opening book move.";
+      case "forced":
+        return san + " is the only legal move.";
+      case "tricky":
+        return trap && trap.baitSan
+          ? san + " sets a practical trap — if the opponent plays " + trap.baitSan + ", " + (trap.punishSan || "a tactic") + " punishes it."
+          : san + " isn't top engine choice, yet sets a dangerous practical trap.";
+      case "blorn":
+        return san + "?! An unsound sacrifice" + (refSan ? " refuted by " + refSan : "") + (trap && trap.baitSan ? ", though " + trap.baitSan + " falls right into the trap." : " that looks brilliant at a glance.");
+      case "double_blorn":
+        return san + "?! Counter-sacrifice! Back-to-back unsound sacrifices in a wild melee.";
+      case "swindle":
+        return san + "! Swindled a lost position after the opponent tripped over the complications.";
+      case "stalemate_trap":
+        return san + "! Down heavy material, offers pieces to force or bait stalemate.";
+      case "miss":
+        return san + " misses a clearly winning chance" + (bestSan && bestSan !== san ? " (" + bestSan + ")" : "") + ", leaving the position roughly equal.";
+      case "poisoned":
+        return san + "? Taking that material is poisoned" + (refSan ? " — " + refSan + " punishes it." : ".");
+      case "cheap_shot":
+        return san + "? A desperate mate-in-1 threat easily met" + (refSan ? " by " + refSan : "") + ".";
+      case "botez_gambit":
+        return san + "?? Hangs the queen outright" + (refSan ? " to " + refSan : "") + ".";
+      case "mouse_slip":
+        return san + "?? Looks like a mouse slip" + (ctx.mouseSlipIntendedSan ? " instead of " + ctx.mouseSlipIntendedSan : "") + ".";
+      case "reverse_uno":
+        return san + "?? Threw away a forced mate and walked straight into being mated" + (refSan ? " (" + refSan + ")" : "") + ".";
+      case "rollercoaster":
+        return san + "?! Another wild evaluation swing across 0.0 in a chaotic sequence.";
+      case "best":
+        return san + " matches the engine's top choice.";
+      case "excellent":
+        return san + " is nearly as strong as " + (bestSan && bestSan !== san ? bestSan : "the best move") + ".";
+      case "good":
+        return san + " is a solid move" + (bestSan && bestSan !== san ? " (" + bestSan + " was slightly stronger)." : ".");
+      case "ok":
+        return san + " is playable" + (bestSan && bestSan !== san ? ", though " + bestSan + " was cleaner." : ".");
+      case "inaccuracy":
+        return san + " is a slight inaccuracy" + (bestSan && bestSan !== san ? "; " + bestSan + " kept more control." : ".");
+      case "mistake":
+        return san + " is a mistake" + (refSan ? " allowing " + refSan : "") + (bestSan && bestSan !== san ? " (" + bestSan + " was stronger)." : ".");
+      case "blunder":
+        return san + " is a blunder" + (refSan ? " — " + refSan + " punishes it" : "") + (bestSan && bestSan !== san ? " (best was " + bestSan + ")." : ".");
+      case "disaster":
+        return san + " collapses the position" + (refSan ? " after " + refSan : "") + (bestSan && bestSan !== san ? " (best was " + bestSan + ")." : ".");
+      case "catastrophe":
+        return san + "?? walks into a forced mate" + (refSan ? " starting with " + refSan : "") + (bestSan && bestSan !== san ? " (best was " + bestSan + ")." : ".");
+      default:
+        return san + " (" + (GRADE_META[key] ? GRADE_META[key].label : key) + ").";
+    }
+  }
+
+  // ------------------------------------------------------------ Core v2 Classifier
   function classify(input) {
     input = input || {};
-    var loss = centipawnLoss(input.best, input.played, input.side), qualityLoss = null, objective, mateChange = null;
+    var side = input.side || "w";
+    var opponent = side === "w" ? "b" : "w";
+    var style = normalizeStyle(input.style);
+    var targetElo = normalizeTargetElo(input.targetElo);
+    var allowSpecial = input.specialMoves !== false;
+
+    var loss = centipawnLoss(input.best, input.played, side);
+    var qualityLoss = null, objective, mateChange = null;
+    var winProbBefore = null, winProbAfter = null, winProbLoss = null;
+
+    if (input.best && input.played && (Number.isFinite(input.best.cp) || input.best.mateWinner) &&
+        (Number.isFinite(input.played.cp) || input.played.mateWinner)) {
+      winProbBefore = expectedScore(input.best, side);
+      winProbAfter = expectedScore(input.played, side);
+      if (winProbBefore != null && winProbAfter != null) {
+        winProbLoss = Math.max(0, winProbBefore - winProbAfter);
+      }
+    }
+
     if (loss == null && Number.isFinite(input.loss)) loss = input.loss;
     if (loss != null) {
       if (loss < -20) throw new Error("Played move score conflicts with best score; deeper analysis needed");
-      loss = Math.max(0, loss); qualityLoss = loss;
-      if (input.best && input.played && Number.isFinite(input.best.cp) && Number.isFinite(input.played.cp) && !input.best.mateWinner && !input.played.mateWinner) {
-        qualityLoss = Math.max(0, qualityScore(moverScore(input.best, input.side)) - qualityScore(moverScore(input.played, input.side)));
+      loss = Math.max(0, loss);
+      qualityLoss = loss;
+      if (input.best && input.played && Number.isFinite(input.best.cp) && Number.isFinite(input.played.cp) &&
+          !input.best.mateWinner && !input.played.mateWinner) {
+        qualityLoss = blendedQualityLoss(input.best, input.played, side);
       }
       objective = objectiveLabel(qualityLoss);
     } else {
-      var best = input.best, played = input.played, side = input.side || "w", opponent = side === "w" ? "b" : "w";
-      if (!best || !played || !best.mateWinner && !played.mateWinner) throw new Error("Cannot classify an incomplete engine score");
+      var best = input.best, played = input.played;
+      if (!best || !played || (!best.mateWinner && !played.mateWinner)) throw new Error("Cannot classify an incomplete engine score");
       if (scoresConflict(best, played, side)) throw new Error("Played move score conflicts with best score; deeper analysis needed");
       if (best.mateWinner && best.mateWinner === played.mateWinner) {
         var bestDistance = Math.abs(best.mate), playedDistance = Math.abs(played.mate);
@@ -209,28 +896,714 @@
         objective = remaining >= 300 ? "Inaccuracy" : remaining >= 0 ? "Mistake" : remaining >= -200 ? "Blunder" : "Disaster";
       }
     }
-    var opponent = input.side === "b" ? "w" : "b", mate = input.mateEvidence;
+
+    var mate = input.mateEvidence;
     // Only verified, newly allowed or accelerated M1-M5 can earn the last tier.
-    if (worsensShortMate(input.best, input.played, input.side) && mate && mate.winner === opponent &&
+    if (worsensShortMate(input.best, input.played, side) && mate && mate.winner === opponent &&
         Number.isInteger(mate.distance) && mate.distance >= 1 && mate.distance <= 5 &&
         (input.best.mateWinner !== opponent || Math.abs(input.best.mate) > mate.distance) &&
-        mate.confirmed === true && mate.depth > 0 && mate.bestDepth > 0) objective = "Catastrophe";
-    var idx = LABELS.indexOf(objective), d = input.difficulty || {};
+        mate.confirmed === true && mate.depth > 0 && mate.bestDepth > 0) {
+      objective = "Catastrophe";
+    }
+
+    var objIdx = LABELS.indexOf(objective);
+    var objectiveKey = OBJECTIVE_KEYS[objIdx];
+
+    // Elo-calibrated starting tier for displayed grade (objectiveLabel/objectiveKey stay engine-calibrated).
+    var eloIdx = objIdx;
+    if (targetElo !== "engine") {
+      if (qualityLoss != null) {
+        eloIdx = LABELS.indexOf(objectiveLabelForThresholds(qualityLoss, ELO_THRESHOLDS[targetElo]));
+      } else if (objective !== "Best") {
+        // For mate losses at lower Elo, grant 1 step forgiveness only on non-immediate mates (distance >= 4).
+        var dist = mate && mate.distance || (input.played && input.played.mate ? Math.abs(input.played.mate) : 99);
+        if (targetElo <= 1200 && dist >= 4 && !(input.difficulty && input.difficulty.immediate)) {
+          eloIdx = Math.max(1, objIdx - 1);
+        }
+      }
+    }
+
+    // Practical difficulty adjustment (same asymmetric rules as v1).
+    var d = input.difficulty || {};
     var discovery = d.discoverability === "very-hard" ? 2 : d.discoverability === "hard" ? 1 : 0;
-    var natural = d.naturalness === "very-unnatural" ? 2 : d.naturalness === "unnatural" ? 1 : 0;
-    var hard = discovery + natural + (d.delayed ? 1 : 0), adjustment = 0;
+    var naturalDiff = d.naturalness === "very-unnatural" ? 2 : d.naturalness === "unnatural" ? 1 : 0;
+    var hard = discovery + naturalDiff + (d.delayed ? 1 : 0), adjustment = 0;
     if (hard >= 1) adjustment = hard >= 4 ? 2 : 1;
-    if (!hard && d.discoverability === "very-easy" && d.naturalness === "very-natural" && d.immediate === true && (loss >= 25 || idx >= 6)) adjustment = -1;
+    if (!hard && d.discoverability === "very-easy" && d.naturalness === "very-natural" && d.immediate === true && ((loss != null && loss >= 25) || eloIdx >= 6)) {
+      adjustment = -1;
+    }
     var worst = objective === "Catastrophe" ? 8 : 7;
-    var finalIdx = objective === "Best" ? 0 : Math.max(1, Math.min(worst, idx - adjustment));
-    var label = LABELS[finalIdx];
-    if (input.brilliant === true && idx <= 1) label = "Brilliant";
-    else if (input.great === true && idx <= 1) label = "Great";
-    return { label: label, key: label.toLowerCase(), objectiveLabel: objective, adjustment: idx - finalIdx,
-      lossCp: loss, qualityLossCp: qualityLoss, lossPoints: loss == null ? null : loss / 100, mateChange: mateChange, model: "centipawn", difficulty: d,
-      mateEvidence: mate || null, version: VERSION };
+    var finalIdx = objective === "Best" ? 0 : Math.max(1, Math.min(worst, eloIdx - adjustment));
+    var baseKey = OBJECTIVE_KEYS[finalIdx];
+
+    // Gather board & probe context for 2-axis special classification.
+    var pos = ensureBoard(input.pos);
+    var afterPos = ensureBoard(input.afterPos);
+    var prevPos = ensureBoard(input.prevPos);
+    var move = input.move || input.playedMove || (input.played && input.played.pv && input.played.pv[0]) || null;
+    var bestMove = input.bestMove || (input.best && input.best.pv && input.best.pv[0]) || null;
+    if (pos && move && !afterPos) {
+      var nb = applyBoard(pos.board, move);
+      if (nb) afterPos = { board: nb, turn: opponent, legal: generateLegalMoves(nb, opponent, "-", "-") };
+    }
+    var legalCount = Number.isInteger(input.legalMoveCount) ? input.legalMoveCount : (pos && Array.isArray(pos.legal) ? pos.legal.length : null);
+    var nat = pos && move ? naturalness(pos, move) : (input.natural || null);
+    var se = input.specialEvidence || {};
+    var raw = input.raw || {};
+    var moveMeta = input.moveMeta || null;
+    var opening = input.opening || null;
+    if (!opening && input.record && Array.isArray(input.record.moves) && Number.isInteger(input.index)) {
+      var book = getOpeningBook();
+      if (book) opening = book.lookup(input.record.moves.slice(0, input.index + 1), input.record.startFen);
+    }
+
+    var vb = input.best ? moverScore(input.best, side) : null;
+    var vp = input.played ? moverScore(input.played, side) : null;
+
+    // Extract afterPos MultiPV & shallow reply info.
+    var afterDeep = raw.afterDeep || (raw.probes && raw.probes.deep) || raw.mateConfirmation || null;
+    var afterReply1 = raw.afterReply1 || (afterDeep && afterDeep.alternatives && afterDeep.alternatives[0]) || afterDeep || null;
+    var afterReply2 = raw.afterReply2 || (afterDeep && afterDeep.alternatives && afterDeep.alternatives[1]) || null;
+    var afterShallow = raw.probes && raw.probes.shallow || null;
+    var afterMedium = raw.probes && raw.probes.medium || null;
+    var shallowReplyEval = raw.probes && raw.probes.shallowReplyEval || null;
+
+    var refutation = null;
+    if (afterReply1 && afterReply1.pv && afterReply1.pv.length && objIdx >= 4) {
+      var refMove = afterReply1.pv[0];
+      refutation = {
+        move: refMove,
+        san: afterPos ? formatSan(afterPos, refMove) : refMove,
+        pv: afterReply1.pv.slice(0, 6)
+      };
+    }
+
+    // Evaluate each special condition independently so reclassifyMove & spiceTags are crystal clear.
+    var flags = Object.create(null);
+    var trap = input.trap || null;
+    var spiceTags = [];
+
+    // 1. Opening Book
+    if (input.book === true || (opening && opening.inBook && objIdx <= 5)) {
+      flags.book = true;
+      addTag(spiceTags, "Theory");
+    }
+
+    // 2. Forced Move
+    if (input.forced === true || legalCount === 1) {
+      flags.forced = true;
+      addTag(spiceTags, "Forced");
+    }
+
+    // 3. Only-move / Great / Lifeline
+    var altLine = raw.root && raw.root.alternatives && move
+      ? raw.root.alternatives.find(function (line) { return line && line.pv && line.pv[0] !== move; })
+      : null;
+    var rootPlayed = raw.root && raw.root.alternatives && move
+      ? raw.root.alternatives.find(function (line) { return line && line.pv && line.pv[0] === move; })
+      : null;
+    var altScore = se.onlyMove && se.onlyMove.altScore !== undefined ? se.onlyMove.altScore
+      : (altLine ? moverScore(altLine, side) : null);
+    var onlyMoveGap = se.onlyMove && se.onlyMove.gap !== undefined ? se.onlyMove.gap
+      : (vb != null && altScore != null ? vb - altScore : null);
+
+    var isOnlyMove = input.great === true || (
+      objIdx <= 1 && (legalCount == null || legalCount > 1) && (!raw.root || !!rootPlayed) &&
+      altScore != null && vb != null &&
+      ((vb - altScore >= 125 && ((vb >= -50 && altScore < -150) || (vb >= 200 && altScore < 100))) ||
+       (vb === Infinity && altScore < 200))
+    );
+    var isLifeline = input.lifeline === true || (
+      objIdx <= 1 && (legalCount == null || legalCount > 1) && (!raw.root || !!rootPlayed) &&
+      altScore != null && vb != null &&
+      ((altScore <= -200 && vb >= -80 && (vb - altScore >= 200 || altScore === -Infinity)))
+    );
+    if (isOnlyMove) { flags.great = true; addTag(spiceTags, "Only Move"); }
+    if (isLifeline) { flags.lifeline = true; addTag(spiceTags, "Only Move"); addTag(spiceTags, "Defense"); }
+
+    // 4. Brilliant & Flex (Style Points)
+    var matBalance = pos ? material(pos.board, side) : (se.materialBalance != null ? se.materialBalance : 0);
+    var verifiedSac = false;
+    if (Array.isArray(se.acceptances) && se.acceptances.length > 0 && objIdx <= 1) {
+      var allSound = se.acceptances.every(function (a) {
+        var comp = a.mateWinner ? (a.mateWinner === side ? Infinity : -Infinity) : a.scoreCp;
+        if (comp == null || comp < -50) return false;
+        if (vp === Infinity && comp !== Infinity) return false;
+        if (Number.isFinite(vp) && Number.isFinite(comp) && qualityScore(vp) - qualityScore(comp) > 50) return false;
+        return true;
+      });
+      var anyOffer = se.acceptances.some(function (a) { return a.offeredMaterialChange <= -150 && a.recaptureMaterialChange <= -150; });
+      verifiedSac = allSound && anyOffer;
+    }
+    var isBrilliant = (input.brilliant === true || (verifiedSac && matBalance <= 500 && (!pos || !pos.inCheck))) && objIdx <= 1;
+    var isFlex = (input.flex === true || (
+      objIdx <= 1 && (legalCount == null || legalCount > 1) && matBalance > 500 &&
+      (verifiedSac || (nat && nat.sacrifice && input.best && input.best.mateWinner === side))
+    ));
+    if (isBrilliant) { flags.brilliant = true; addTag(spiceTags, "Sacrifice"); }
+    if (isFlex) { flags.flex = true; addTag(spiceTags, "Sacrifice"); }
+
+    // 5. Oracle (Horizon): shallow probe thinks move is Mistake/Blunder (blended quality loss >= 150), yet deep says Best.
+    var isOracle = input.oracle === true;
+    if (!isOracle && objIdx === 0 && (legalCount == null || legalCount > 1)) {
+      var oracleInfo = se.oracle || null;
+      if (oracleInfo && (oracleInfo.shallowQualityLossCp != null ? oracleInfo.shallowQualityLossCp >= 150 : oracleInfo.shallowLossCp >= 150)) isOracle = true;
+      else if (raw.rootShallow && raw.rootShallow.best && raw.rootShallow.played) {
+        var sQLoss = blendedQualityLoss(raw.rootShallow.best, raw.rootShallow.played, side);
+        var sBest = moverScore(raw.rootShallow.best, side), sPlayed = moverScore(raw.rootShallow.played, side);
+        if ((sQLoss != null && sQLoss >= 150) || (sPlayed === -Infinity && sBest > -Infinity)) isOracle = true;
+      }
+    }
+    if (isOracle && objIdx === 0) { flags.oracle = true; addTag(spiceTags, "Horizon"); }
+
+    // 6. Galaxy Brain trifecta (Brilliant + Oracle + Only Move)
+    if (input.galaxy_brain === true || (flags.brilliant && flags.oracle && (flags.great || flags.lifeline))) {
+      flags.galaxy_brain = true;
+      addTag(spiceTags, "Sacrifice");
+      addTag(spiceTags, "Horizon");
+      addTag(spiceTags, "Only Move");
+    }
+
+    // 7. Quiet Genius (quiet non-capture/non-check/non-sac + Only Move + delayedPayoff 4+ plies)
+    var isQuietGenius = input.quiet_genius === true || (
+      objIdx <= 1 && (flags.great || flags.lifeline) && !flags.brilliant &&
+      nat && nat.quiet && !nat.sacrifice &&
+      (se.delayedPayoff === true || (pos && input.best && delayedPayoff(pos, input.best.pv)))
+    );
+    if (isQuietGenius) { flags.quiet_genius = true; addTag(spiceTags, "Quiet"); addTag(spiceTags, "Only Move"); }
+
+    // 8. Underpromotion
+    var isUnderpromo = input.underpromotion === true;
+    if (!isUnderpromo && objIdx <= 1 && move && move.length === 5 && /[nrb]/i.test(move[4])) {
+      var up = se.underpromotion;
+      if (up && up.betterThanQueen) isUnderpromo = true;
+      else if (pos && pos.board) {
+        // Pure-JS check: does =q cause stalemate while underpromotion avoids it?
+        var qBoard = applyBoard(pos.board, move.slice(0, 4) + "q");
+        if (qBoard) {
+          var oppK = findKing(qBoard, opponent === "w");
+          if (oppK && !attacked(qBoard, oppK, side === "w") && generateLegalMoves(qBoard, opponent, "-", "-").length === 0) {
+            isUnderpromo = true;
+          }
+        }
+      }
+    }
+    if (isUnderpromo) { flags.underpromotion = true; addTag(spiceTags, "Tactic"); }
+
+    // 9. Zwischenzug
+    if (input.zwischenzug === true || (objIdx <= 1 && (legalCount == null || legalCount > 1) && detectZwischenzug(prevPos, input.prevMove, pos, move, side))) {
+      flags.zwischenzug = true;
+      addTag(spiceTags, "Tactic");
+    }
+
+    // 10. Desperado
+    if (input.desperado === true || (objIdx <= 1 && (legalCount == null || legalCount > 1) && detectDesperado(pos, move, side))) {
+      flags.desperado = true;
+      addTag(spiceTags, "Tactic");
+    }
+
+    // 11. Tricky & Blorn (using afterPos MultiPV >= 2 & shallow reply probes)
+    var cliffGap = null;
+    if (afterReply1 && afterReply2) {
+      var r1 = moverScore(afterReply1, opponent), r2 = moverScore(afterReply2, opponent);
+      if (r1 != null && r2 != null) {
+        if (r1 === Infinity && r2 < 300) cliffGap = 500;
+        else if (Number.isFinite(r1) && Number.isFinite(r2)) cliffGap = r1 - r2;
+      }
+    }
+    // Determine best candidate bait move for trap metadata.
+    var baitMove = null, baitLossCp = null, baitReplyScore = null, punishMove = null;
+    if (afterReply1 && afterReply1.pv && afterReply1.pv.length) {
+      var r1Score = moverScore(afterReply1, opponent);
+      if (afterShallow && afterShallow.pv && afterShallow.pv[0] && afterShallow.pv[0] !== afterReply1.pv[0]) {
+        var shMv = afterShallow.pv[0];
+        var shEval = shallowReplyEval && shallowReplyEval.move === shMv ? shallowReplyEval.eval
+          : (afterReply2 && afterReply2.pv && afterReply2.pv[0] === shMv ? afterReply2 : null);
+        if (shEval) {
+          var shScore = moverScore(shEval, opponent);
+          var drop = (r1Score === Infinity && shScore < 300) ? 500 : (Number.isFinite(r1Score) && Number.isFinite(shScore) ? r1Score - shScore : null);
+          if (drop != null && drop >= 180) {
+            baitMove = shMv; baitLossCp = Math.round(drop); baitReplyScore = shScore;
+            punishMove = shEval.pv && shEval.pv[1] || null;
+          }
+        }
+      }
+      if (!baitMove && cliffGap != null && cliffGap >= 180 && afterReply2 && afterReply2.pv && afterReply2.pv[0]) {
+        var r2Nat = afterPos ? naturalness(afterPos, afterReply2.pv[0]) : null;
+        var r1Nat = afterPos ? naturalness(afterPos, afterReply1.pv[0]) : null;
+        var r1Hard = d.discoverability === "hard" || d.discoverability === "very-hard" || (r1Nat && (r1Nat.quiet || r1Nat.sacrifice));
+        var r2Natural = r2Nat && (r2Nat.capture || r2Nat.check || r2Nat.obvious);
+        if (r1Hard || r2Natural || (afterShallow && afterShallow.pv && afterShallow.pv[0] !== afterReply1.pv[0])) {
+          baitMove = afterReply2.pv[0];
+          baitLossCp = Math.round(cliffGap);
+          baitReplyScore = moverScore(afterReply2, opponent);
+          punishMove = afterReply2.pv[1] || null;
+        }
+      }
+    }
+
+    function buildTrapObject() {
+      if (trap) return trap;
+      if (!baitMove) return null;
+      var baitAfterBoard = afterPos && afterPos.board ? applyBoard(afterPos.board, baitMove) : null;
+      var baitAfterPos = baitAfterBoard ? { board: baitAfterBoard, turn: side } : null;
+      return {
+        baitMove: baitMove,
+        baitSan: afterPos ? formatSan(afterPos, baitMove) : baitMove,
+        punishMove: punishMove || null,
+        punishSan: punishMove && baitAfterPos ? formatSan(baitAfterPos, punishMove) : (punishMove || null),
+        baitLossCp: baitLossCp
+      };
+    }
+
+    // Tricky: Good/OK/Inaccuracy/mild Mistake (loss <= 220cp, objIdx 2..5) + cliff >= 180cp + natural/shallow reply fails badly
+    var isTricky = input.tricky === true || (
+      objIdx >= 2 && objIdx <= 5 &&
+      (qualityLoss != null ? qualityLoss <= 220 : (loss != null && loss <= 220)) &&
+      cliffGap != null && cliffGap >= 180 &&
+      baitMove != null && baitLossCp != null && baitLossCp >= 180
+    );
+    if (isTricky) {
+      flags.tricky = true;
+      trap = buildTrapObject();
+      addTag(spiceTags, "Trap");
+    }
+
+    // Blorn: Real material offer (offeredDeficit <= -150, recaptureDeficit <= -150) + Mistake/Blunder/Disaster + human illusion
+    var offerInfo = se.materialOffer || (pos && move && objIdx >= 5 && !pos.inCheck ? detectMaterialOffer(pos, afterPos, move, side) : null);
+    var blornObjective = objIdx >= 5 && objIdx <= 7 && ((qualityLoss != null && qualityLoss >= 180) || (winProbLoss != null && winProbLoss >= 0.14) || objIdx >= 6);
+    var shallowIllusion = false;
+    if (afterShallow) {
+      var shOpp = moverScore(afterShallow, opponent);
+      if (shOpp != null && shOpp <= 50) shallowIllusion = true; // shallow thinks opponent isn't winning -> mover looks fine/good!
+    }
+    if (!shallowIllusion && raw.rootShallow && raw.rootShallow.played) {
+      var rsPlayed = moverScore(raw.rootShallow.played, side);
+      if (rsPlayed != null && rsPlayed >= -50) shallowIllusion = true;
+    }
+    var singleHardRefutation = cliffGap != null && cliffGap >= 180 && (
+      (baitReplyScore != null && baitReplyScore <= 50) ||
+      (d.discoverability === "hard" || d.discoverability === "very-hard" || d.naturalness === "unnatural" || d.naturalness === "very-unnatural")
+    );
+    var isBlorn = input.blorn === true || (
+      blornObjective && offerInfo && offerInfo.offeredDeficit <= -150 && offerInfo.recaptureDeficit <= -150 &&
+      (shallowIllusion || singleHardRefutation)
+    );
+    if (isBlorn) {
+      flags.blorn = true;
+      trap = buildTrapObject() || (offerInfo ? {
+        baitMove: offerInfo.reply,
+        baitSan: afterPos ? formatSan(afterPos, offerInfo.reply) : offerInfo.reply,
+        punishMove: null,
+        punishSan: null,
+        baitLossCp: cliffGap != null ? Math.round(cliffGap) : null
+      } : null);
+      if (!refutation && afterReply1 && afterReply1.pv && afterReply1.pv[0]) {
+        refutation = { move: afterReply1.pv[0], san: afterPos ? formatSan(afterPos, afterReply1.pv[0]) : afterReply1.pv[0], pv: afterReply1.pv.slice(0, 6) };
+      }
+      addTag(spiceTags, "Sacrifice");
+      addTag(spiceTags, "Trap");
+      addTag(spiceTags, "Chaos");
+    }
+
+    // 12. Stalemate Trap
+    if (input.stalemate_trap === true || detectStalemateTrap(pos, move, afterPos, side, input.played)) {
+      flags.stalemate_trap = true;
+      addTag(spiceTags, "Trap");
+      addTag(spiceTags, "Endgame");
+    }
+
+    // 13. Reverse Uno (had forced mate FOR mover, played move hands forced mate AGAINST mover)
+    if (input.reverse_uno === true || (input.best && input.played && input.best.mateWinner === side && input.played.mateWinner === opponent)) {
+      flags.reverse_uno = true;
+      addTag(spiceTags, "Chaos");
+    }
+
+    // 14. Botez Gambit (hangs Queen outright to trivial 1-ply capture, Blunder/Disaster)
+    var botezInfo = input.botez_gambit === true ? true : (objIdx >= 6 && objIdx <= 7 ? detectBotezGambit(pos, afterPos, move, side, objIdx, d, afterReply1) : false);
+    if (botezInfo) {
+      flags.botez_gambit = true;
+      if (!refutation && botezInfo && botezInfo.move) {
+        refutation = { move: botezInfo.move, san: afterPos ? formatSan(afterPos, botezInfo.move) : botezInfo.move, pv: [botezInfo.move] };
+      }
+      addTag(spiceTags, "Chaos");
+    }
+
+    // 15. Mouse Slip
+    var mouseSlipInfo = input.mouse_slip === true ? { reason: "manual", intended: null } : detectMouseSlip(pos, move, bestMove, loss, qualityLoss, input.played, side);
+    if (mouseSlipInfo) {
+      flags.mouse_slip = true;
+      addTag(spiceTags, "Chaos");
+    }
+
+    // 16. Miss (had clearly winning >= +250 or mate, drops win with loss >= 150 / winProbLoss >= 0.14, yet remains >= -60 and not still crushing)
+    var isMiss = input.miss === true || (
+      objIdx >= 4 && objIdx <= 6 &&
+      vb != null && vp != null &&
+      (vb >= 250 || (input.best && input.best.mateWinner === side)) &&
+      vp >= -60 && vp < 250 &&
+      ((qualityLoss != null && qualityLoss >= 150) || (winProbLoss != null && winProbLoss >= 0.14) || (input.best && input.best.mateWinner === side && (!input.played || !input.played.mateWinner)))
+    );
+    if (isMiss) { flags.miss = true; }
+
+    // 17. Poisoned (tempting capture that turns out to be Blunder/Disaster)
+    if (input.poisoned === true || (objIdx >= 6 && objIdx <= 7 && nat && nat.capture && !flags.botez_gambit && !flags.blorn)) {
+      flags.poisoned = true;
+      addTag(spiceTags, "Greed");
+    }
+
+    // 18. Cheap Shot (while losing <= -150, threatens mate-in-1 where opponent has an easy natural refutation winning even more)
+    var isCheapShot = input.cheap_shot === true || (
+      vb != null && vb <= -150 && afterPos && afterPos.board &&
+      ((loss != null && loss >= 100) || objIdx >= 5 || (input.played && input.played.mateWinner === opponent)) &&
+      (!d.discoverability || d.discoverability === "very-easy" || d.discoverability === "normal") &&
+      threatensMateIn1(afterPos.board, side)
+    );
+    if (isCheapShot) {
+      flags.cheap_shot = true;
+      addTag(spiceTags, "Trap");
+    }
+
+    // 19. Clock & Premove (only when moveMeta is provided)
+    if (moveMeta) {
+      if (moveMeta.wasPremove === true) {
+        addTag(spiceTags, "Premove");
+        if (objIdx === 0 || flags.great) flags.premonition = true;
+      }
+      var fastMove = (Number.isFinite(moveMeta.movetimeMs) && moveMeta.movetimeMs < 2000) ||
+                     (Number.isFinite(moveMeta.clockRemainingMs) && moveMeta.clockRemainingMs < 10000);
+      if (fastMove && (flags.great || flags.brilliant || flags.lifeline)) {
+        flags.bullet_reflex = true;
+        addTag(spiceTags, "Clock");
+      }
+      var spent = Number.isFinite(moveMeta.movetimeMs) ? moveMeta.movetimeMs : null;
+      var rem = Number.isFinite(moveMeta.clockRemainingMs) ? moveMeta.clockRemainingMs : null;
+      var longThink = spent != null && (spent > 30000 || (rem != null && spent + rem > 0 && spent / (spent + rem) > 0.25));
+      if (longThink && objIdx >= 6) {
+        flags.think_tank = true;
+        addTag(spiceTags, "Clock");
+      }
+    }
+
+    // Select final grade key respecting `allowSpecial`, `style`, and `GRADE_META[k].priority`.
+    var finalKey = baseKey;
+    if (allowSpecial) {
+      var candidates = Object.keys(flags).filter(function (k) {
+        return flags[k] && styleAllows(k, style);
+      });
+      if (candidates.length) {
+        candidates.sort(function (a, b) {
+          return (GRADE_META[b] ? GRADE_META[b].priority : 0) - (GRADE_META[a] ? GRADE_META[a].priority : 0);
+        });
+        finalKey = candidates[0];
+      }
+    }
+
+    var finalMeta = GRADE_META[finalKey] || GRADE_META[baseKey];
+    var playedSan = pos && move ? formatSan(pos, move) : (input.playedSan || move || "");
+    var bestSan = pos && bestMove ? formatSan(pos, bestMove) : (input.bestSan || bestMove || "");
+    var mouseSlipIntendedSan = mouseSlipInfo && mouseSlipInfo.intended && pos ? formatSan(pos, mouseSlipInfo.intended) : null;
+
+    var explanation = buildExplanation({
+      key: finalKey,
+      playedSan: playedSan,
+      playedMove: move,
+      bestSan: bestSan,
+      bestMove: bestMove,
+      refutation: refutation,
+      trap: trap,
+      opening: opening,
+      mouseSlipIntendedSan: mouseSlipIntendedSan
+    });
+
+    return {
+      label: finalMeta.label,
+      key: finalKey,
+      objectiveLabel: objective,
+      objectiveKey: objectiveKey,
+      side: input.side || null,
+      adjustment: eloIdx - finalIdx,
+      lossCp: loss,
+      qualityLossCp: qualityLoss,
+      lossPoints: loss == null ? null : loss / 100,
+      winProbBefore: winProbBefore,
+      winProbAfter: winProbAfter,
+      winProbLoss: winProbLoss,
+      mateChange: mateChange,
+      model: "centipawn",
+      style: style,
+      targetElo: targetElo,
+      spiceTags: spiceTags,
+      trap: trap || null,
+      refutation: refutation || null,
+      explanation: explanation,
+      outcome: null,
+      opening: opening ? { eco: opening.eco, name: opening.name } : null,
+      difficulty: d,
+      mateEvidence: mate || null,
+      specialEvidence: input.specialEvidence || null,
+      specialFlags: flags,
+      version: VERSION
+    };
   }
 
+  // ------------------------------------------------------------ Instant Synchronous Reclassification
+  function reclassifyMove(grade, record, index, options) {
+    if (!grade || grade.unavailable) return grade;
+    options = options || {};
+    var style = normalizeStyle(options.style !== undefined ? options.style : grade.style);
+    var targetElo = normalizeTargetElo(options.targetElo !== undefined ? options.targetElo : grade.targetElo);
+    var specialMoves = options.specialMoves !== undefined
+      ? options.specialMoves
+      : (grade.config && grade.config.specialMoves !== undefined ? grade.config.specialMoves : true);
+
+    var pos = posFromRecord(record, index) || (grade.beforeFen ? ensureBoard({ fen: grade.beforeFen, legal: grade.analysisLegalMoves }) : null);
+    var afterPos = posFromRecord(record, index + 1);
+    var prevPos = index > 0 ? posFromRecord(record, index - 1) : null;
+    var prevMove = index > 0 && record && record.moves ? record.moves[index - 1] : null;
+    var move = grade.playedMove || (record && record.moves && record.moves[index]) || null;
+    var raw = grade.raw || {};
+    var best = raw.best || null;
+    var played = raw.played || null;
+    var side = grade.side || (pos && pos.turn) || (index % 2 ? "b" : "w");
+
+    var classified;
+    if (best && played) {
+      classified = classify({
+        best: best,
+        played: played,
+        side: side,
+        difficulty: grade.difficulty,
+        mateEvidence: grade.mateEvidence,
+        specialEvidence: grade.specialEvidence,
+        raw: raw,
+        pos: pos,
+        afterPos: afterPos,
+        prevPos: prevPos,
+        prevMove: prevMove,
+        move: move,
+        bestMove: grade.bestMove,
+        record: record,
+        index: index,
+        legalMoveCount: grade.legalMoveCount,
+        moveMeta: options.moveMeta !== undefined ? options.moveMeta : grade.moveMeta,
+        opening: grade.opening ? Object.assign({ inBook: true }, grade.opening) : null,
+        style: style,
+        targetElo: targetElo,
+        specialMoves: specialMoves
+      });
+    } else {
+      // Synthetic/partial grade without raw engine objects: re-run via numeric loss if present.
+      var lossVal = Number.isFinite(grade.lossCp) ? grade.lossCp : (Number.isFinite(grade.qualityLossCp) ? grade.qualityLossCp : 0);
+      var manualFlags = grade.specialFlags || {};
+      classified = classify(Object.assign({}, manualFlags, {
+        loss: lossVal,
+        side: side,
+        difficulty: grade.difficulty,
+        mateEvidence: grade.mateEvidence,
+        specialEvidence: grade.specialEvidence,
+        pos: pos,
+        afterPos: afterPos,
+        prevPos: prevPos,
+        prevMove: prevMove,
+        move: move,
+        bestMove: grade.bestMove,
+        record: record,
+        index: index,
+        legalMoveCount: grade.legalMoveCount,
+        moveMeta: options.moveMeta !== undefined ? options.moveMeta : grade.moveMeta,
+        opening: grade.opening ? Object.assign({ inBook: true }, grade.opening) : null,
+        style: style,
+        targetElo: targetElo,
+        specialMoves: specialMoves
+      }));
+    }
+
+    return Object.assign({}, grade, classified, {
+      bestMove: grade.bestMove,
+      playedMove: move,
+      pv: grade.pv,
+      depth: grade.depth,
+      elapsedMs: grade.elapsedMs,
+      raw: grade.raw,
+      side: side,
+      legalMoveCount: grade.legalMoveCount,
+      analysisLegalMoves: grade.analysisLegalMoves,
+      beforeFen: grade.beforeFen,
+      specialEvidence: grade.specialEvidence,
+      moveMeta: options.moveMeta !== undefined ? options.moveMeta : (grade.moveMeta || null),
+      historyKey: grade.historyKey,
+      config: grade.config,
+      configKey: grade.configKey
+    });
+  }
+
+  function reclassifyGame(record, grades, options) {
+    options = options || {};
+    var isArray = Array.isArray(grades);
+    var style = normalizeStyle(options.style);
+    var targetElo = normalizeTargetElo(options.targetElo);
+    var allowSpecial = options.specialMoves !== false;
+    var allowSpicy = allowSpecial && styleAllows("swindle", style);
+    var totalMoves = record && Array.isArray(record.moves) ? record.moves.length : (isArray ? grades.length : Object.keys(grades || {}).length);
+
+    var out = isArray ? new Array(grades.length) : {};
+    function getG(i) { return isArray ? out[i] : out[i]; }
+    function setG(i, v) { out[i] = v; }
+
+    for (var i = 0; i < totalMoves; i++) {
+      var orig = grades && grades[i];
+      if (!orig) { if (isArray && i < grades.length) out[i] = orig; continue; }
+      setG(i, reclassifyMove(orig, record, i, Object.assign({}, options, { style: style, targetElo: targetElo })));
+    }
+    if (isArray && grades.length > totalMoves) {
+      for (var extra = totalMoves; extra < grades.length; extra++) {
+        out[extra] = grades[extra] ? reclassifyMove(grades[extra], record, extra, Object.assign({}, options, { style: style, targetElo: targetElo })) : grades[extra];
+      }
+    }
+
+    var len = isArray ? out.length : totalMoves;
+
+    // 2-ply retrospective pass: Double Blorn, Swindle, and Outcome pills.
+    for (var k = 0; k < len; k++) {
+      var cur = getG(k);
+      if (!cur || cur.unavailable) continue;
+      var curObjIdx = LABELS.indexOf(cur.objectiveLabel);
+      var prev = k > 0 ? getG(k - 1) : null;
+      var next = k + 1 < len ? getG(k + 1) : null;
+
+      // Double Blorn: previous move was blorn and current move is ALSO blorn.
+      if (allowSpicy && prev && !prev.unavailable &&
+          (prev.key === "blorn" || prev.key === "double_blorn" || (prev.specialFlags && prev.specialFlags.blorn)) &&
+          (cur.key === "blorn" || (cur.specialFlags && cur.specialFlags.blorn))) {
+        var tagsDb = cur.spiceTags.slice();
+        addTag(tagsDb, "Chaos");
+        var posDb = posFromRecord(record, k);
+        cur = Object.assign({}, cur, {
+          key: "double_blorn",
+          label: GRADE_META.double_blorn.label,
+          spiceTags: tagsDb,
+          explanation: buildExplanation({
+            key: "double_blorn",
+            playedSan: posDb && cur.playedMove ? formatSan(posDb, cur.playedMove) : cur.playedMove,
+            playedMove: cur.playedMove
+          })
+        });
+        setG(k, cur);
+      }
+
+      if (!next || next.unavailable) continue;
+      var nextObjIdx = LABELS.indexOf(next.objectiveLabel);
+      var nextLoss = Number.isFinite(next.qualityLossCp) ? next.qualityLossCp : (Number.isFinite(next.lossCp) ? next.lossCp : 0);
+      var nextMove = next.playedMove || (record && record.moves && record.moves[k + 1]) || null;
+      var side = cur.side || (k % 2 ? "b" : "w");
+      var curBestScore = cur.raw && cur.raw.best ? moverScore(cur.raw.best, side) : null;
+      var nextPlayedScore = next.raw && next.raw.played ? moverScore(next.raw.played, side) : null;
+
+      // Swindle: dead lost (<= -300cp), played sharp/tricky/blorn move, opponent's reply flips eval to >= -50cp for mover!
+      var wasSharpTry = cur.key === "tricky" || cur.key === "blorn" || cur.key === "stalemate_trap" || cur.key === "cheap_shot" ||
+        !!cur.trap || (cur.specialFlags && (cur.specialFlags.tricky || cur.specialFlags.blorn || cur.specialFlags.stalemate_trap)) ||
+        (cur.spiceTags && (cur.spiceTags.indexOf("Trap") >= 0 || cur.spiceTags.indexOf("Sacrifice") >= 0));
+      if (allowSpicy && curBestScore != null && curBestScore <= -300 && wasSharpTry &&
+          nextPlayedScore != null && nextPlayedScore >= -50) {
+        var tagsSw = cur.spiceTags.slice();
+        addTag(tagsSw, "Trap"); addTag(tagsSw, "Chaos");
+        var posSw = posFromRecord(record, k);
+        cur = Object.assign({}, cur, {
+          key: "swindle",
+          label: GRADE_META.swindle.label,
+          spiceTags: tagsSw,
+          outcome: "Sprung!",
+          explanation: buildExplanation({
+            key: "swindle",
+            playedSan: posSw && cur.playedMove ? formatSan(posSw, cur.playedMove) : cur.playedMove,
+            playedMove: cur.playedMove
+          })
+        });
+        setG(k, cur);
+        continue;
+      }
+
+      // Outcome pills: "Sprung!", "Sidestepped", "Got away with it", "Punished", "Missed punishment"
+      var isTrapMove = cur.key === "tricky" || cur.key === "stalemate_trap" || cur.key === "cheap_shot" || !!cur.trap;
+      var isBlornMove = cur.key === "blorn" || cur.key === "double_blorn";
+      var outcome = null;
+
+      if (isTrapMove || isBlornMove) {
+        var fellForBait = (cur.trap && cur.trap.baitMove && nextMove === cur.trap.baitMove) || nextLoss >= 150 || nextObjIdx >= 5;
+        var foundRef = (cur.refutation && cur.refutation.move && nextMove === cur.refutation.move) || nextObjIdx <= 1;
+        if (fellForBait) outcome = "Sprung!";
+        else if (isBlornMove && foundRef) outcome = "Punished";
+        else if (foundRef) outcome = "Sidestepped";
+        else if (isBlornMove && nextLoss >= 100) outcome = "Got away with it";
+        else outcome = "Sidestepped";
+      } else if (curObjIdx >= 5) {
+        var exactRef = cur.refutation && cur.refutation.move && nextMove === cur.refutation.move;
+        if (exactRef || nextObjIdx <= 1) {
+          outcome = "Punished";
+        } else if (curObjIdx >= 6 && (nextLoss >= 200 || nextObjIdx >= 6 ||
+            (curBestScore != null && nextPlayedScore != null && nextPlayedScore >= curBestScore - 100))) {
+          outcome = "Got away with it";
+        } else if (nextLoss >= 100 || nextObjIdx >= 4) {
+          outcome = "Missed punishment";
+        }
+      }
+
+      if (outcome) {
+        cur = Object.assign({}, cur, { outcome: outcome });
+        setG(k, cur);
+      }
+    }
+
+    // 3-ply retrospective pass: Rollercoaster (3+ consecutive plies swinging >= 300cp back and forth across 0.0).
+    if (allowSpicy && len >= 3) {
+      var evals = [];
+      for (var ei = 0; ei < len; ei++) {
+        var g = getG(ei);
+        evals.push(g && !g.unavailable && g.raw && g.raw.played ? whiteNumericEval(g.raw.played) : null);
+      }
+      var rollerPlies = Object.create(null);
+      for (var ri = 0; ri + 2 < len; ri++) {
+        var e0 = evals[ri], e1 = evals[ri + 1], e2 = evals[ri + 2];
+        if (e0 == null || e1 == null || e2 == null) continue;
+        var cross1 = ((e0 > 0 && e1 < 0) || (e0 < 0 && e1 > 0)) && Math.abs(e1 - e0) >= 300;
+        var cross2 = ((e1 > 0 && e2 < 0) || (e1 < 0 && e2 > 0)) && Math.abs(e2 - e1) >= 300;
+        if (cross1 && cross2) {
+          rollerPlies[ri] = true;
+          rollerPlies[ri + 1] = true;
+          rollerPlies[ri + 2] = true;
+        }
+      }
+      Object.keys(rollerPlies).forEach(function (idxStr) {
+        var idx = +idxStr, g = getG(idx);
+        if (!g || g.unavailable) return;
+        var tagsRc = g.spiceTags.slice();
+        addTag(tagsRc, "Chaos");
+        var meta = GRADE_META[g.key];
+        // Don't overwrite higher-priority dramatic specials (like Reverse Uno, Swindle, Double Blorn, Brilliant, Catastrophe).
+        var keepKey = g.key === "catastrophe" || (meta && meta.priority > GRADE_META.rollercoaster.priority);
+        if (keepKey) {
+          setG(idx, Object.assign({}, g, { spiceTags: tagsRc }));
+        } else {
+          var posRc = posFromRecord(record, idx);
+          setG(idx, Object.assign({}, g, {
+            key: "rollercoaster",
+            label: GRADE_META.rollercoaster.label,
+            spiceTags: tagsRc,
+            explanation: buildExplanation({
+              key: "rollercoaster",
+              playedSan: posRc && g.playedMove ? formatSan(posRc, g.playedMove) : g.playedMove,
+              playedMove: g.playedMove
+            })
+          }));
+        }
+      });
+    }
+
+    return out;
+  }
+
+  // ------------------------------------------------------------ UCI Info Parser
   function parseInfo(lines, turn, count) {
     var depths = {};
     lines.forEach(function (line) {
@@ -259,11 +1632,10 @@
     return result;
   }
 
-  // Match performance v1: an explicit heuristic, independent of human labels.
-  // Mate transitions use the objective tier's loss proxy, never its adjusted label.
+  // ------------------------------------------------------------ Performance Summary & Game Insights
   var MATE_PERFORMANCE_LOSS = { Best: 0, Good: 40, Inaccuracy: 100, Mistake: 180, Blunder: 350, Disaster: 700, Catastrophe: 1000 };
   function performanceLoss(grade) {
-    if (!grade) return null;
+    if (!grade || grade.unavailable) return null;
     if (Number.isFinite(grade.qualityLossCp) && grade.qualityLossCp >= 0) return Math.min(1000, grade.qualityLossCp);
     if (Number.isFinite(grade.lossCp) && grade.lossCp >= 0) return Math.min(1000, grade.lossCp);
     var raw = grade.raw;
@@ -296,59 +1668,258 @@
     return result;
   }
 
-  var VALUE = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000 };
-  function white(piece) { return !!piece && piece === piece.toUpperCase(); }
-  function attacked(board, square, byWhite) {
-    var tx = FILES.indexOf(square[0]), ty = +square[1];
-    return Object.keys(board).some(function (from) {
-      var piece = board[from]; if (white(piece) !== byWhite) return false;
-      var x = FILES.indexOf(from[0]), y = +from[1], dx = tx - x, dy = ty - y, ax = Math.abs(dx), ay = Math.abs(dy), type = piece.toUpperCase();
-      if (!ax && !ay) return false;
-      if (type === "P") return ax === 1 && dy === (byWhite ? 1 : -1);
-      if (type === "N") return ax * ay === 2;
-      if (type === "K") return Math.max(ax, ay) === 1;
-      if (!(type === "B" && ax === ay || type === "R" && (!dx || !dy) || type === "Q" && (ax === ay || !dx || !dy))) return false;
-      var sx = Math.sign(dx), sy = Math.sign(dy); x += sx; y += sy;
-      while (x !== tx || y !== ty) { if (board[FILES[x] + y]) return false; x += sx; y += sy; }
-      return true;
+  function gameInsights(record, grades) {
+    var moves = (record && record.moves) || [];
+    var initial = record && record.startFen ? parseBoard(record.startFen).turn : "w";
+    var book = getOpeningBook();
+    var openingInfo = book ? book.identify(moves, record && record.startFen) : null;
+
+    function emptyPhase() { return { moves: 0, accuracy: null, averageLossCp: null, bestCount: 0, errorCount: 0, _accSum: 0, _lossSum: 0 }; }
+    var phases = {
+      w: { opening: emptyPhase(), middlegame: emptyPhase(), endgame: emptyPhase() },
+      b: { opening: emptyPhase(), middlegame: emptyPhase(), endgame: emptyPhase() }
+    };
+    var streaks = {
+      w: { maxBest: 0, currentBest: 0, machineModePlies: [] },
+      b: { maxBest: 0, currentBest: 0, machineModePlies: [] }
+    };
+    var tiltZones = { w: [], b: [] };
+    var criticalMoments = [];
+
+    var curStreakPlies = { w: [], b: [] };
+    var tiltState = { w: { armed: false, triggerPly: -1, startPly: -1, endPly: -1, count: 0 }, b: { armed: false, triggerPly: -1, startPly: -1, endPly: -1, count: 0 } };
+    var sideCounts = {
+      w: { total: 0, accSum: 0, blunders: 0, specials: 0, traps: 0, sacrifices: 0, lifelines: 0, speed: 0, blorns: 0 },
+      b: { total: 0, accSum: 0, blunders: 0, specials: 0, traps: 0, sacrifices: 0, lifelines: 0, speed: 0, blorns: 0 }
+    };
+
+    var leftOpening = false;
+    var inEndgame = false;
+    var bestMoveAward = null, bestMoveRank = -1;
+    var biggestBlorn = null, biggestBlornLoss = -1;
+    var sneakiestTrap = null, sneakiestTrapScore = -1;
+    var chaosPoints = 0, prevEval = null;
+
+    var DRAMATIC_KEYS = {
+      galaxy_brain: true, brilliant: true, oracle: true, quiet_genius: true, lifeline: true,
+      zwischenzug: true, underpromotion: true, desperado: true, flex: true,
+      swindle: true, double_blorn: true, blorn: true, stalemate_trap: true,
+      reverse_uno: true, botez_gambit: true, mouse_slip: true, think_tank: true,
+      catastrophe: true, premonition: true, bullet_reflex: true, rollercoaster: true
+    };
+
+    function flushStreak(side) {
+      if (curStreakPlies[side].length >= 5) {
+        streaks[side].machineModePlies = streaks[side].machineModePlies.concat(curStreakPlies[side]);
+      }
+      curStreakPlies[side] = [];
+    }
+    function flushTilt(side) {
+      var ts = tiltState[side];
+      if (ts.count >= 3) {
+        tiltZones[side].push({ startPly: ts.startPly, endPly: ts.endPly, count: ts.count });
+      }
+      ts.armed = false; ts.triggerPly = -1; ts.startPly = -1; ts.endPly = -1; ts.count = 0;
+    }
+
+    for (var i = 0; i < moves.length; i++) {
+      var grade = grades && grades[i];
+      var pos = posFromRecord(record, i);
+      var side = (grade && grade.side) || (pos && pos.turn) || (i % 2 ? (initial === "w" ? "b" : "w") : initial);
+
+      // Phase detection (monotonic Opening -> Middlegame -> Endgame).
+      var board = pos && pos.board;
+      var npm = board ? nonPawnMaterial(board) : null;
+      var queensPresent = board ? (hasQueen(board, true) || hasQueen(board, false)) : true;
+      var inBook = !!(grade && (grade.key === "book" || grade.opening)) || (openingInfo && i < openingInfo.ply);
+      if (!leftOpening && ((i >= 16 && !inBook) || (i >= 10 && !inBook && !queensPresent) || i >= 24)) {
+        leftOpening = true;
+      }
+      if (!inEndgame && npm != null && (npm <= 2600 || (!queensPresent && npm <= 3200))) {
+        inEndgame = true;
+        leftOpening = true;
+      }
+      var phaseName = inEndgame ? "endgame" : (!leftOpening ? "opening" : "middlegame");
+
+      if (!grade || grade.unavailable) continue;
+
+      var objKey = grade.objectiveKey || (grade.objectiveLabel ? grade.objectiveLabel.toLowerCase() : null) || "best";
+      var key = grade.key || objKey;
+      var label = grade.label || (GRADE_META[key] && GRADE_META[key].label) || grade.objectiveLabel || "Best";
+      var loss = performanceLoss(grade);
+      var san = (record.san && record.san[i]) || (pos && moves[i] ? formatSan(pos, moves[i]) : moves[i]);
+
+      // Phase accumulation
+      if (loss != null) {
+        var bucket = phases[side][phaseName];
+        bucket.moves++;
+        bucket._accSum += 100 * Math.exp(-loss / 200);
+        bucket._lossSum += loss;
+        if (objKey === "best" || POSITIVE_SPECIAL_KEYS[key]) bucket.bestCount++;
+        if (ERROR_KEYS[objKey]) bucket.errorCount++;
+
+        var sc = sideCounts[side];
+        sc.total++;
+        sc.accSum += 100 * Math.exp(-loss / 200);
+      }
+
+      // Playstyle counters
+      var scSide = sideCounts[side];
+      if (SEVERE_ERROR_KEYS[objKey]) scSide.blunders++;
+      if (POSITIVE_SPECIAL_KEYS[key]) scSide.specials++;
+      if (key === "tricky" || key === "swindle" || key === "stalemate_trap") scSide.traps++;
+      if (key === "brilliant" || key === "galaxy_brain" || key === "flex" || key === "blorn" || key === "double_blorn") scSide.sacrifices++;
+      if (key === "blorn" || key === "double_blorn") scSide.blorns++;
+      if (key === "lifeline") scSide.lifelines++;
+      if (key === "bullet_reflex" || key === "premonition") scSide.speed++;
+
+      // Streaks (consecutive Best moves per side)
+      var isBestStreak = objKey === "best";
+      if (isBestStreak) {
+        curStreakPlies[side].push(i);
+        streaks[side].currentBest = curStreakPlies[side].length;
+        if (streaks[side].currentBest > streaks[side].maxBest) streaks[side].maxBest = streaks[side].currentBest;
+      } else {
+        flushStreak(side);
+        streaks[side].currentBest = 0;
+      }
+
+      // Tilt zones: 3+ consecutive errors following a Blunder/Disaster/Catastrophe.
+      var ts = tiltState[side];
+      var isError = !!ERROR_KEYS[objKey];
+      var isSevere = !!SEVERE_ERROR_KEYS[objKey];
+      if (ts.armed) {
+        if (isError) {
+          if (ts.count === 0) ts.startPly = i;
+          ts.endPly = i;
+          ts.count++;
+        } else {
+          flushTilt(side);
+        }
+      } else if (isSevere) {
+        ts.armed = true;
+        ts.triggerPly = i;
+        ts.count = 0;
+      }
+
+      // Chaos & eval swings
+      var curEval = grade.raw && grade.raw.played ? whiteNumericEval(grade.raw.played) : null;
+      var crossedZero = false;
+      if (curEval != null && prevEval != null) {
+        var swing = Math.abs(curEval - prevEval);
+        if (((curEval > 0 && prevEval < 0) || (curEval < 0 && prevEval > 0)) && swing >= 250) {
+          crossedZero = true;
+          chaosPoints += 12;
+        } else if (swing >= 300) {
+          chaosPoints += 5;
+        }
+      }
+      if (curEval != null) prevEval = curEval;
+      if (key === "double_blorn" || key === "swindle" || key === "reverse_uno") chaosPoints += 18;
+      else if (key === "blorn" || key === "rollercoaster" || key === "galaxy_brain") chaosPoints += 12;
+      else if (key === "brilliant" || key === "tricky" || key === "stalemate_trap" || key === "botez_gambit") chaosPoints += 8;
+      else if (SEVERE_ERROR_KEYS[objKey]) chaosPoints += 4;
+
+      // Critical moments
+      var bigWpSwing = grade.winProbLoss != null && grade.winProbLoss >= 0.25;
+      if (DRAMATIC_KEYS[key] || bigWpSwing || (SEVERE_ERROR_KEYS[objKey] && crossedZero)) {
+        criticalMoments.push({
+          ply: i,
+          side: side,
+          key: key,
+          label: label,
+          san: san,
+          reason: grade.explanation || (san + " (" + label + ")")
+        });
+      }
+
+      // Awards: Move of the Game
+      var meta = GRADE_META[key];
+      if (POSITIVE_SPECIAL_KEYS[key] || key === "best") {
+        var rank = (meta ? meta.priority : 50) * 1000 + (grade.specialEvidence && grade.specialEvidence.onlyMove ? Math.min(500, grade.specialEvidence.onlyMove.gap || 0) : 0);
+        if (rank > bestMoveRank) {
+          bestMoveRank = rank;
+          bestMoveAward = { ply: i, side: side, key: key, label: label, san: san, reason: grade.explanation || label };
+        }
+      }
+
+      // Awards: Biggest Blorn
+      if (key === "blorn" || key === "double_blorn") {
+        var bScore = (key === "double_blorn" ? 10000 : 0) + (grade.lossCp || grade.qualityLossCp || 0);
+        if (bScore > biggestBlornLoss) {
+          biggestBlornLoss = bScore;
+          biggestBlorn = { ply: i, side: side, key: key, label: label, san: san, lossCp: grade.lossCp, reason: grade.explanation || label };
+        }
+      }
+
+      // Awards: Sneakiest Trap
+      if (key === "swindle" || key === "stalemate_trap" || key === "tricky" || (key === "blorn" && grade.trap)) {
+        var tScore = (key === "swindle" ? 5000 : key === "stalemate_trap" ? 4000 : 2000) +
+                     (grade.outcome === "Sprung!" ? 3000 : 0) +
+                     (grade.trap && grade.trap.baitLossCp ? grade.trap.baitLossCp : 0);
+        if (tScore > sneakiestTrapScore) {
+          sneakiestTrapScore = tScore;
+          sneakiestTrap = {
+            ply: i, side: side, key: key, label: label, san: san,
+            baitLossCp: grade.trap && grade.trap.baitLossCp || null,
+            outcome: grade.outcome || null,
+            reason: grade.explanation || label
+          };
+        }
+      }
+    }
+
+    ["w", "b"].forEach(function (side) {
+      flushStreak(side);
+      flushTilt(side);
+      ["opening", "middlegame", "endgame"].forEach(function (ph) {
+        var b = phases[side][ph];
+        if (b.moves > 0) {
+          b.accuracy = b._accSum / b.moves;
+          b.averageLossCp = b._lossSum / b.moves;
+        }
+        delete b._accSum;
+        delete b._lossSum;
+      });
     });
-  }
-  function applyBoard(board, move) {
-    var next = Object.assign({}, board), from = move.slice(0, 2), to = move.slice(2, 4), piece = next[from];
-    if (!piece) return null;
-    if (piece.toUpperCase() === "P" && from[0] !== to[0] && !next[to]) delete next[to[0] + from[1]];
-    delete next[from]; next[to] = move[4] ? (white(piece) ? move[4].toUpperCase() : move[4]) : piece;
-    if (piece.toUpperCase() === "K" && Math.abs(FILES.indexOf(from[0]) - FILES.indexOf(to[0])) === 2) {
-      var rookFrom = (to[0] === "g" ? "h" : "a") + from[1], rookTo = (to[0] === "g" ? "f" : "d") + from[1];
-      next[rookTo] = next[rookFrom]; delete next[rookFrom];
+
+    function pickPlaystyle(side) {
+      var sc = sideCounts[side];
+      var acc = sc.total > 0 ? sc.accSum / sc.total : null;
+      if (sc.total === 0) return { title: "Unrated", subtitle: "Not enough analyzed moves yet." };
+      if (acc >= 92 && sc.blunders === 0) return { title: "The Machine", subtitle: "Clinical, engine-like precision from start to finish." };
+      if (sc.blorns >= 1 && sc.sacrifices >= 2) return { title: "The Mad Scientist", subtitle: "Relentless sacrifices and chaotic tactical experiments." };
+      if (sc.traps >= 2) return { title: "The Trickster", subtitle: "Always setting practical traps and swindles." };
+      if (sc.specials >= 2 && sc.blunders >= 2) return { title: "The Glass Cannon", subtitle: "Brilliant flashes paired with wild, high-wire blunders." };
+      if (sc.lifelines >= 1 && acc >= 75) return { title: "The Escape Artist", subtitle: "Ice-cold defensive resources under relentless pressure." };
+      if (sc.speed >= 2) return { title: "The Speed Demon", subtitle: "Razor-sharp intuition under intense time pressure." };
+      if (sc.specials >= 2) return { title: "The Tactician", subtitle: "Sharp calculation and decisive forcing blows." };
+      if (acc >= 80 && sc.blunders <= 1) return { title: "The Solid Positionalist", subtitle: "Disciplined, low-error chess with steady control." };
+      return { title: "The Adventurer", subtitle: "Bold, double-edged fighting chess." };
     }
-    return next;
+
+    var chaosRating = Math.max(0, Math.min(100, Math.round(chaosPoints)));
+
+    return {
+      opening: openingInfo ? { eco: openingInfo.eco, name: openingInfo.name, ply: openingInfo.ply } : null,
+      phases: phases,
+      streaks: streaks,
+      tiltZones: tiltZones,
+      criticalMoments: criticalMoments,
+      awards: {
+        moveOfTheGame: bestMoveAward,
+        biggestBlorn: biggestBlorn,
+        sneakiestTrap: sneakiestTrap,
+        chaosRating: chaosRating,
+        playstyle: {
+          w: pickPlaystyle("w"),
+          b: pickPlaystyle("b")
+        }
+      }
+    };
   }
-  function material(board, side) {
-    return Object.keys(board).reduce(function (sum, sq) {
-      var piece = board[sq], v = VALUE[piece.toUpperCase()] || 0;
-      return sum + (white(piece) === (side === "w") ? v : -v);
-    }, 0);
-  }
-  function naturalness(pos, move) {
-    var piece = pos.board[move.slice(0, 2)], target = pos.board[move.slice(2, 4)], next = applyBoard(pos.board, move);
-    if (!piece || !next) return { category: "unknown", check: false, obvious: false, capture: false };
-    var sideWhite = white(piece), king = Object.keys(next).find(function (sq) { return next[sq] === (sideWhite ? "k" : "K"); });
-    var check = !!king && attacked(next, king, sideWhite), capture = !!target || piece.toUpperCase() === "P" && move[0] !== move[2];
-    var safe = !attacked(next, move.slice(2, 4), !sideWhite), sacrifice = !safe && (!target || VALUE[target.toUpperCase()] < VALUE[piece.toUpperCase()] - 150);
-    var obvious = capture && safe && target && VALUE[target.toUpperCase()] >= 300;
-    return { category: obvious ? "very-natural" : sacrifice ? "unnatural" : capture || check ? "natural" : "neutral",
-      check: check, obvious: !!obvious, capture: capture, sacrifice: sacrifice, quiet: !check && !capture };
-  }
-  function delayedPayoff(pos, pv) {
-    var board = pos.board, side = pos.turn, initial = material(board, side), first = pv[0] && naturalness(pos, pv[0]);
-    if (!first || !first.quiet) return false;
-    for (var i = 0; i < Math.min(8, pv.length); i++) {
-      board = applyBoard(board, pv[i]); if (!board) return false;
-      if (material(board, side) - initial >= 200) return i >= 4;
-    }
-    return false;
-  }
+
+  // ------------------------------------------------------------ Variant & Cache Helpers
   function supportsRecord(record) {
     var variant = record && record.variant;
     return !!record && (!variant || ["classic", "elo-ladder", "alternating-colors", "scp-096", "sufferfish"].includes(variant.slug) || variant.supported !== false);
@@ -360,8 +1931,6 @@
   function unavailable(message) {
     var error = new Error(message); error.name = "AnalysisUnavailableError"; return error;
   }
-  // Replay owns the original variant snapshots. Only this validated projection
-  // reaches ordinary Stockfish; automatic SCP captures are never replayed as moves.
   function analysisFen(record, ply) {
     var snapshot = record.boards && record.boards[ply], fen = snapshot && snapshot.fen;
     if (!fen) throw unavailable("This position has no saved board for ordinary chess analysis.");
@@ -394,6 +1963,8 @@
     if (snapshotAnalysis(record)) key += "|standard-snapshot-v1|" + ((record.boards && record.boards[ply - 1] || {}).fen || "missing");
     return key;
   }
+  // Cache identity covers engine probes only; changing `style` or `targetElo`
+  // NEVER invalidates cached grades and reclassifies synchronously via reclassifyMove/reclassifyGame.
   function isValidGrade(grade, record, index, engine, specialMoves, movetime) {
     return !!(grade && record && record.moves && index >= 0 && index < record.moves.length &&
       grade.version === VERSION && grade.model === "centipawn" && (grade.depth > 0 || grade.unavailable === true) &&
@@ -403,6 +1974,7 @@
   }
   function abortError() { var error = new Error("Analysis cancelled"); error.name = "AbortError"; return error; }
 
+  // ------------------------------------------------------------ Stockfish Worker Analyzer
   function Analyzer(workerFile) {
     var self = this, worker = null, active = null, ready = null, disposed = false, generation = 0, queue = Promise.resolve();
     function assertActive(token) { if (disposed || token !== generation) throw abortError(); }
@@ -459,12 +2031,12 @@
       });
       if (!fen) throw new Error("Engine did not return a position");
       var parsed = parseBoard(fen);
-      return { fen: fen, board: parsed.board, turn: parsed.turn, legal: legal, inCheck: check };
+      return { fen: fen, board: parsed.board, turn: parsed.turn, castling: parsed.castling, ep: parsed.ep, legal: legal, inCheck: check };
     }
     async function recordPosition(record, ply, token, timeout) {
       if (snapshotAnalysis(record)) return position(record, ply, token, null, timeout);
       var cached = record.boards && record.boards[ply];
-      if (cached && cached.fen && cached.legal) return cached;
+      if (cached && cached.fen && cached.legal) return ensureBoard(cached) || cached;
       return position(record, ply, token, null, timeout);
     }
     async function evaluate(record, ply, options, token) {
@@ -485,7 +2057,6 @@
         "go " + limit + (forced ? " searchmoves " + forced.join(" ") : ""));
       var onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
       var lines = await request(commands, function (line) {
-        // Stream each completed principal line so the UI can follow the search live.
         if (onProgress && /^info depth\b/.test(line) && generation === token) {
           var partial = null;
           try { partial = parseInfo([line], pos.turn, 1); } catch (_) {}
@@ -499,6 +2070,7 @@
       if (!timed && info.depth < depth) throw new Error("Search stopped before the requested depth");
       return info;
     }
+
     this.position = function (fen, moves) { return run(function (token) { return position({ startFen: fen, moves: moves || [] }, (moves || []).length, token); }); };
     this.recordPosition = function (record, ply) { return run(function (token) { return recordPosition(record, ply, token); }); };
     this.replay = function (text) {
@@ -523,9 +2095,15 @@
       });
     };
     this.evaluate = function (record, ply, options) { return run(function (token) { return evaluate(record, ply, options, token); }); };
+
     this.grade = function (record, index, options) {
       options = options || {};
       var originalRecord = record, originalIndex = index;
+      var style = normalizeStyle(options.style);
+      var targetElo = normalizeTargetElo(options.targetElo);
+      var specialEnabled = options.specialMoves !== false;
+      var moveMeta = options.moveMeta || null;
+
       return run(async function (token) {
         var budget = gradeTime(options.movetime), scale = budget / GRADE_TIME_MS;
         var started = now(), deadline = started + budget;
@@ -534,32 +2112,45 @@
           if (snapshotAnalysis(record)) throw unavailable("The recorded move is unavailable in ordinary chess when custom rules are ignored.");
           throw new Error("No legal move at requested index");
         }
+        var prevPos = originalIndex > 0 ? posFromRecord(originalRecord, originalIndex - 1) : null;
+        var prevMove = originalIndex > 0 ? originalRecord.moves[originalIndex - 1] : null;
         if (snapshotAnalysis(record)) {
           record = { startFen: pos.fen, moves: [move], boards: [pos] }; index = 0;
         }
         async function search(ply, quota, settings) {
           var remaining = Math.floor(deadline - now());
-          if (remaining < 10) return null;
-          return evaluate(record, ply, Object.assign({}, settings, { movetime: Math.min(quota, remaining), timeout: remaining + 200 }), token);
+          if (remaining < 15) return null;
+          return evaluate(record, ply, Object.assign({}, settings, { movetime: Math.min(Math.floor(quota), remaining), timeout: remaining + 200 }), token);
         }
+
+        // 1. Main root search (preserves exact 800 * scale budget scaling).
         var root = await search(index, 800 * scale, { multiPV: 2 });
         if (!root) throw new Error("Analysis budget expired before the position was evaluated");
         var best = root, played = root.alternatives.find(function (line) { return line.pv[0] === move; });
         if (!played) {
-          // Compare both candidates in the same completed MultiPV iteration.
-          // Separate forced searches can disagree even at the same depth.
-          best = await search(index, 600 * scale, { multiPV: 2, searchmoves: [root.pv[0], move], keepHash: true });
+          best = await search(index, 550 * scale, { multiPV: 2, searchmoves: [root.pv[0], move], keepHash: true });
           if (!best) throw new Error("Analysis budget expired before the played move was evaluated");
           played = best.alternatives.find(function (line) { return line.pv[0] === move; });
         }
         if (!played) throw new Error("Engine did not evaluate the played move");
+
         var raw = { best: best, played: played, root: root };
-        var provisional = classify({ best: best, played: played, side: pos.turn });
+        var provisional = classify({ best: best, played: played, side: pos.turn, specialMoves: false });
         var afterPos = await recordPosition(record, index + 1, token, Math.max(1, deadline - now()) + 200);
         var mateEvidence = null, difficulty = {}, opponent = pos.turn === "w" ? "b" : "w";
+
+        // 2. After-position probes: MultiPV >= 2 (unless short-mate confirmation needs focused MultiPV 1)
+        // plus shallow/medium difficulty & trap probes.
         if (provisional.objectiveLabel !== "Best" && afterPos.legal.length) {
-          var deep = await search(index + 1, 300 * scale, { multiPV: 1 });
-          if (deep && worsensShortMate(best, played, pos.turn)) {
+          var checkShortMate = worsensShortMate(best, played, pos.turn);
+          var replyMpv = checkShortMate ? 1 : Math.min(2, afterPos.legal.length);
+          var deep = await search(index + 1, 280 * scale, { multiPV: replyMpv });
+          if (deep) {
+            raw.afterDeep = deep;
+            raw.afterReply1 = deep.alternatives[0] || deep;
+            raw.afterReply2 = deep.alternatives[1] || null;
+          }
+          if (deep && checkShortMate) {
             raw.mateConfirmation = deep;
             if (deep.mateWinner === opponent && Number.isFinite(deep.mate)) {
               mateEvidence = { winner: opponent, distance: Math.abs(deep.mate),
@@ -567,10 +2158,8 @@
             }
           }
           if (deep && options.difficulty !== false) {
-            var shallow = await search(index + 1, 20, { depth: 4, multiPV: 1 });
-            var medium = await search(index + 1, 40, { depth: 7, multiPV: 1 });
-            // A diagnostic that did not finish below the main reply depth
-            // cannot establish that a reply is hard for a human to discover.
+            var shallow = await search(index + 1, 25, { depth: 4, multiPV: 1 });
+            var medium = await search(index + 1, 45, { depth: 7, multiPV: 1 });
             if (shallow && medium && deep.depth > medium.depth && medium.depth >= shallow.depth) {
               var unseen = centipawnLoss(deep, shallow, afterPos.turn);
               var mediumGap = centipawnLoss(deep, medium, afterPos.turn);
@@ -589,74 +2178,230 @@
               if (difficulty.immediate && natural.check && deep.mate != null) difficulty.naturalness = "very-natural";
               difficulty.evidence = { shallowDepth: shallow.depth, mediumDepth: medium.depth, deepDepth: deep.depth, shallowReply: shallow.pv[0], mediumReply: medium.pv[0], deepReply: deep.pv[0], unseenGain: unseen, mediumGap: mediumGap, natural: natural };
               raw.probes = { shallow: shallow, medium: medium, deep: deep };
+
+              // If shallow reply differs from both reply #1 and #2, probe it quickly to evaluate trap bait loss.
+              if (specialEnabled && shallow.pv[0] && shallow.pv[0] !== deep.pv[0] &&
+                  (!raw.afterReply2 || shallow.pv[0] !== raw.afterReply2.pv[0]) &&
+                  (deadline - now()) > 120) {
+                var baitProbe = await search(index + 1, Math.min(90 * scale, 120), { searchmoves: [shallow.pv[0]], multiPV: 1, keepHash: true });
+                if (baitProbe) raw.probes.shallowReplyEval = { move: shallow.pv[0], eval: baitProbe };
+              }
+            } else if (shallow) {
+              raw.probes = { shallow: shallow, medium: medium || null, deep: deep };
             }
           }
         }
-        var great = false, brilliant = false, specialEvidence = null;
-        // Special labels require an unrestricted root comparison, rather than
-        // treating a two-candidate recheck as the complete field of alternatives.
+
+        // 3. Special-move verification probes (Oracle shallow probe, Underpromotion =q probe, Sacrifice acceptances).
+        var specialEvidence = null;
         var alternative = root.alternatives.find(function (line) { return line.pv[0] !== move; });
         var rootPlayed = root.alternatives.find(function (line) { return line.pv[0] === move; });
-        if (options.specialMoves !== false && rootPlayed && ["Best", "Excellent"].includes(provisional.objectiveLabel) && pos.legal.length > 1) {
-          var vb = moverScore(best, pos.turn), vp = moverScore(played, pos.turn);
-          var altScore = alternative ? moverScore(alternative, pos.turn) : null;
-          great = !!alternative && vb - altScore >= 125 && (vb >= -50 && altScore < -150 || vb >= 200 && altScore < 100);
-          // A winning alternative does not make a sound tactical offer ordinary.
-          // Exclude surplus-material giveaways using the actual starting material.
-          var accepts = !pos.inCheck && vb >= -50 && material(pos.board, pos.turn) <= 500 ? afterPos.legal.filter(function (reply) {
-            var square = reply.slice(2, 4), offered = afterPos.board[square];
-            return offered && VALUE[offered.toUpperCase()] >= 300 &&
-              (square === move.slice(2, 4) || !attacked(pos.board, square, pos.turn === "b"));
-          }) : [];
-          if (accepts.length) {
-            var accepted = [], sound = true, meaningful = false;
-            for (var ai = 0; ai < accepts.length; ai++) {
-              var reply = accepts[ai], quota = Math.min(400 * scale, Math.floor((deadline - now()) / (accepts.length - ai)));
-              var acceptance = await search(index + 1, quota, { searchmoves: reply, multiPV: 1 });
-              if (!acceptance) { sound = false; break; }
-              var compensation = moverScore(acceptance, pos.turn);
-              var afterCapture = await position(record, index + 1, token, [reply], Math.max(1, deadline - now()) + 200);
-              // Measure what was offered before counting compensation such as
-              // winning a queen on the next move. Equal trades do not qualify;
-              // the 150cp floor includes rook-for-minor exchange sacrifices.
-              var offeredDeficit = material(afterCapture.board, pos.turn) - material(pos.board, pos.turn);
-              // A protected piece is not an offer if recapturing on its square
-              // already restores the material (e.g. Qxh4 Rxh4). Compensation
-              // elsewhere, such as Rxf2 Rxh2 winning a queen, remains eligible.
-              var recaptureDeficit = afterCapture.legal.reduce(function (change, candidate) {
-                if (candidate.slice(2, 4) !== reply.slice(2, 4)) return change;
-                return Math.max(change, material(applyBoard(afterCapture.board, candidate), pos.turn) - material(pos.board, pos.turn));
-              }, offeredDeficit);
-              var response = acceptance.pv[1], returned = response ? applyBoard(afterCapture.board, response) : afterCapture.board;
-              var deficit = returned ? material(returned, pos.turn) - material(pos.board, pos.turn) : 0;
-              accepted.push({ reply: reply, scoreCp: Number.isFinite(compensation) ? compensation : null, mateWinner: acceptance.mateWinner || null, offeredMaterialChange: offeredDeficit, recaptureMaterialChange: recaptureDeficit, materialChange: deficit, depth: acceptance.depth });
-              if (compensation == null || compensation < -50 || Number.isFinite(vp) && Number.isFinite(compensation) && qualityScore(vp) - qualityScore(compensation) > 50 || vp === Infinity && compensation !== Infinity) sound = false;
-              if (offeredDeficit <= -150 && recaptureDeficit <= -150) meaningful = true;
+        var matBal = material(pos.board, pos.turn);
+
+        if (specialEnabled && pos.legal.length > 1) {
+          var evData = { materialBalance: matBal };
+          var hasSpecialData = false;
+
+          // 3a. Root shallow probe for Oracle / Galaxy Brain (when move is Best and budget allows).
+          if (provisional.objectiveLabel === "Best" && rootPlayed && best.depth > 6 && (deadline - now()) > 100) {
+            var shRoot = await search(index, 30, { depth: 5, multiPV: 2 });
+            if (shRoot && shRoot.depth < best.depth) {
+              var shPlayed = shRoot.alternatives.find(function (l) { return l.pv[0] === move; });
+              if (!shPlayed && (deadline - now()) > 60) {
+                var shCheck = await search(index, 30, { depth: 5, multiPV: 2, searchmoves: [shRoot.pv[0], move] });
+                if (shCheck) {
+                  shRoot = shCheck;
+                  shPlayed = shCheck.alternatives.find(function (l) { return l.pv[0] === move; });
+                }
+              }
+              if (shPlayed) {
+                raw.rootShallow = { best: shRoot, played: shPlayed, depth: shRoot.depth };
+                var shLoss = centipawnLoss(shRoot, shPlayed, pos.turn);
+                var shQLoss = blendedQualityLoss(shRoot, shPlayed, pos.turn);
+                if (shQLoss != null && shQLoss >= 150) {
+                  evData.oracle = {
+                    shallowBest: shRoot.pv[0],
+                    shallowBestCp: shRoot.cp,
+                    shallowPlayedCp: shPlayed.cp,
+                    shallowLossCp: shLoss,
+                    shallowQualityLossCp: shQLoss,
+                    shallowDepth: shRoot.depth
+                  };
+                  hasSpecialData = true;
+                }
+              }
             }
-            brilliant = sound && meaningful && accepted.length === accepts.length;
-            specialEvidence = { verifiedDepth: best.depth, acceptances: accepted };
           }
+
+          // 3b. Underpromotion probe: compare against =q.
+          if (["Best", "Excellent"].includes(provisional.objectiveLabel) && move.length === 5 && /[nrb]/i.test(move[4])) {
+            var queenMove = move.slice(0, 4) + "q";
+            if (pos.legal.includes(queenMove) && (deadline - now()) > 100) {
+              var qProbe = await search(index, Math.min(140 * scale, 180), { searchmoves: [queenMove], multiPV: 1, keepHash: true });
+              if (qProbe) {
+                var pScore = moverScore(played, pos.turn), qScore = moverScore(qProbe, pos.turn);
+                var betterThanQ = (pScore === Infinity && qScore !== Infinity) ||
+                  (pScore === Infinity && qScore === Infinity && Math.abs(played.mate) < Math.abs(qProbe.mate)) ||
+                  (Number.isFinite(pScore) && Number.isFinite(qScore) && pScore - qScore >= 100);
+                evData.underpromotion = { promo: move[4], queenEval: qProbe, playedEval: played, betterThanQueen: betterThanQ };
+                hasSpecialData = true;
+              }
+            }
+          }
+
+          // 3c. Only-move & delayed payoff evidence.
+          if (rootPlayed && ["Best", "Excellent"].includes(provisional.objectiveLabel)) {
+            var vb = moverScore(best, pos.turn), vp = moverScore(played, pos.turn);
+            var altScore = alternative ? moverScore(alternative, pos.turn) : null;
+            if (alternative && vb != null && altScore != null) {
+              evData.onlyMove = { gap: vb - altScore, vb: vb, altScore: altScore };
+            }
+            if (delayedPayoff(pos, best.pv)) {
+              evData.delayedPayoff = true;
+              hasSpecialData = true;
+            }
+
+            // 3d. Sacrifice acceptance verification (Brilliant when matBal <= 500, Flex/Style Points when matBal > 500).
+            var checkSac = !pos.inCheck && vb >= -50 && (matBal <= 500 || vb >= 200);
+            var accepts = checkSac ? afterPos.legal.filter(function (reply) {
+              var square = reply.slice(2, 4), offered = afterPos.board[square];
+              return offered && VALUE[offered.toUpperCase()] >= 300 &&
+                (square === move.slice(2, 4) || !attacked(pos.board, square, pos.turn === "b"));
+            }) : [];
+            if (accepts.length) {
+              var accepted = [];
+              var perCapMax = matBal <= 500 ? 400 * scale : 200 * scale;
+              for (var ai = 0; ai < accepts.length; ai++) {
+                var reply = accepts[ai];
+                var quota = Math.min(perCapMax, Math.floor((deadline - now()) / (accepts.length - ai)));
+                var acceptance = await search(index + 1, quota, { searchmoves: reply, multiPV: 1 });
+                if (!acceptance) break;
+                var compensation = moverScore(acceptance, pos.turn);
+                var afterCapture = await position(record, index + 1, token, [reply], Math.max(1, deadline - now()) + 200);
+                var offeredDeficit = material(afterCapture.board, pos.turn) - matBal;
+                var recaptureDeficit = afterCapture.legal.reduce(function (change, candidate) {
+                  if (candidate.slice(2, 4) !== reply.slice(2, 4)) return change;
+                  return Math.max(change, material(applyBoard(afterCapture.board, candidate), pos.turn) - matBal);
+                }, offeredDeficit);
+                var response = acceptance.pv[1], returned = response ? applyBoard(afterCapture.board, response) : afterCapture.board;
+                var deficit = returned ? material(returned, pos.turn) - matBal : 0;
+                accepted.push({
+                  reply: reply,
+                  scoreCp: Number.isFinite(compensation) ? compensation : null,
+                  mateWinner: acceptance.mateWinner || null,
+                  offeredMaterialChange: offeredDeficit,
+                  recaptureMaterialChange: recaptureDeficit,
+                  materialChange: deficit,
+                  depth: acceptance.depth
+                });
+              }
+              if (accepted.length === accepts.length) {
+                evData.verifiedDepth = best.depth;
+                evData.acceptances = accepted;
+                hasSpecialData = true;
+              }
+            }
+          }
+
+          // 3e. Blorn material offer check (pure JS, 0ms).
+          var provIdx = LABELS.indexOf(provisional.objectiveLabel);
+          if (provIdx >= 5 && !pos.inCheck) {
+            var matOffer = detectMaterialOffer(pos, afterPos, move, pos.turn);
+            if (matOffer) {
+              evData.materialOffer = matOffer;
+              hasSpecialData = true;
+            }
+          }
+
+          if (hasSpecialData || evData.onlyMove) specialEvidence = evData;
         }
-        var result = classify({ best: best, played: played, side: pos.turn, difficulty: difficulty,
-          mateEvidence: mateEvidence, great: great, brilliant: brilliant });
-        return Object.assign(result, { bestMove: best.pv[0], playedMove: move, pv: best.pv,
-          depth: Math.min(best.depth, played.depth), elapsedMs: Math.round(now() - started), raw: raw,
-          side: pos.turn, legalMoveCount: pos.legal.length, analysisLegalMoves: pos.legal.slice(), beforeFen: pos.fen,
-          specialEvidence: specialEvidence, historyKey: historyKey(originalRecord, originalIndex + 1),
-          config: { model: "centipawn", movetime: budget, specialMoves: options.specialMoves !== false, engine: workerFile, version: VERSION },
-          configKey: VERSION + "|movetime=" + budget + "|specialMoves=" + (options.specialMoves !== false) + "|engine=" + workerFile });
+
+        var book = getOpeningBook();
+        var opening = book && !snapshotAnalysis(originalRecord)
+          ? book.lookup(originalRecord.moves.slice(0, originalIndex + 1), originalRecord.startFen)
+          : null;
+
+        var result = classify({
+          best: best,
+          played: played,
+          side: pos.turn,
+          difficulty: difficulty,
+          mateEvidence: mateEvidence,
+          specialEvidence: specialEvidence,
+          raw: raw,
+          pos: pos,
+          afterPos: afterPos,
+          prevPos: prevPos,
+          prevMove: prevMove,
+          move: move,
+          bestMove: best.pv[0],
+          record: originalRecord,
+          index: originalIndex,
+          legalMoveCount: pos.legal.length,
+          moveMeta: moveMeta,
+          opening: opening,
+          style: style,
+          targetElo: targetElo,
+          specialMoves: specialEnabled
+        });
+
+        return Object.assign(result, {
+          bestMove: best.pv[0],
+          playedMove: move,
+          pv: best.pv,
+          depth: Math.min(best.depth, played.depth),
+          elapsedMs: Math.round(now() - started),
+          raw: raw,
+          side: pos.turn,
+          legalMoveCount: pos.legal.length,
+          analysisLegalMoves: pos.legal.slice(),
+          beforeFen: pos.fen,
+          specialEvidence: specialEvidence,
+          moveMeta: moveMeta,
+          historyKey: historyKey(originalRecord, originalIndex + 1),
+          config: { model: "centipawn", movetime: budget, specialMoves: specialEnabled, engine: workerFile, version: VERSION },
+          configKey: VERSION + "|movetime=" + budget + "|specialMoves=" + specialEnabled + "|engine=" + workerFile
+        });
       }).catch(function (error) {
         if (error.name !== "AnalysisUnavailableError") throw error;
         return { unavailable: true, reason: error.message, version: VERSION, model: "centipawn", depth: 0,
           historyKey: historyKey(originalRecord, originalIndex + 1),
-          config: { model: "centipawn", movetime: gradeTime(options.movetime), specialMoves: options.specialMoves !== false, engine: workerFile, version: VERSION } };
+          config: { model: "centipawn", movetime: gradeTime(options.movetime), specialMoves: specialEnabled, engine: workerFile, version: VERSION } };
       });
     };
     this.cancel = function () { generation++; stopWorker(abortError()); queue = Promise.resolve(); };
     this.dispose = function () { disposed = true; self.cancel(); };
   }
-  return { VERSION: VERSION, START_FEN: START_FEN, parsePgn: parsePgn, parseBoard: parseBoard, classify: classify,
-    objectiveLabel: objectiveLabel, centipawnLoss: centipawnLoss, expectedScore: expectedScore, parseInfo: parseInfo, historyKey: historyKey, isValidGrade: isValidGrade,
-    attacked: attacked, naturalness: naturalness, delayedPayoff: delayedPayoff, sanCore: sanCore,
-    performanceSummary: performanceSummary, supportsRecord: supportsRecord, snapshotAnalysis: snapshotAnalysis, analysisFen: analysisFen, Analyzer: Analyzer };
+
+  return {
+    VERSION: VERSION,
+    START_FEN: START_FEN,
+    STYLES: STYLES,
+    TARGET_ELOS: TARGET_ELOS,
+    GRADE_META: GRADE_META,
+    ALL_LABELS: ALL_LABELS,
+    parsePgn: parsePgn,
+    parseBoard: parseBoard,
+    classify: classify,
+    reclassifyMove: reclassifyMove,
+    reclassifyGame: reclassifyGame,
+    gameInsights: gameInsights,
+    objectiveLabel: objectiveLabel,
+    centipawnLoss: centipawnLoss,
+    expectedScore: expectedScore,
+    parseInfo: parseInfo,
+    historyKey: historyKey,
+    isValidGrade: isValidGrade,
+    attacked: attacked,
+    applyBoard: applyBoard,
+    generateLegalMoves: generateLegalMoves,
+    naturalness: naturalness,
+    delayedPayoff: delayedPayoff,
+    sanCore: sanCore,
+    performanceSummary: performanceSummary,
+    supportsRecord: supportsRecord,
+    snapshotAnalysis: snapshotAnalysis,
+    analysisFen: analysisFen,
+    Analyzer: Analyzer
+  };
 }));
