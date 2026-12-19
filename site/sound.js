@@ -3,7 +3,7 @@
   "use strict";
   var KEY = "sharpfish-sound", GRADE_KEY = "sharpfish-grade-sound";
   var ROOT = (window.SHARPFISH_VARIANT || {}).soundPath || "sounds/";
-  var NAMES = ["move", "capture", "check", "castle", "promotion", "start", "end"];
+  var NAMES = ["move", "move-opponent", "capture", "check", "castle", "promotion", "premove", "start", "end"];
   var context = null, gain = null, files = {}, buffers = {}, active = [], activeGrade = [], generation = 0, toggles = [];
   var enabled = readPreference(KEY);
   var gradeEnabled = readPreference(GRADE_KEY);
@@ -53,9 +53,10 @@
     active = [];
     stopGrade();
   }
-  function play(name) {
+  // layer=true keeps the current sample ringing (checkmate = check + end).
+  function play(name, layer) {
     if (!enabled || !context || context.state !== "running" || NAMES.indexOf(name) < 0) return;
-    stop();
+    if (!layer) stop();
     var token = generation, started = performance.now();
     buffer(name).then(function (decoded) {
       if (!decoded || !enabled || token !== generation || context.state !== "running" || performance.now() - started > 400) return;
@@ -66,12 +67,15 @@
       } catch (_) { /* Missing audio hardware must not affect play. */ }
     });
   }
-  function move(before, uci, after, finished) {
+  // opponent=true plays the opponent's move sample for an ordinary move.
+  function move(before, uci, after, finished, opponent) {
     if (!before || !after || !before.board || !uci) return;
     var from = uci.slice(0, 2), to = uci.slice(2, 4), piece = (before.board[from] || "").toUpperCase();
+    var mate = after.inCheck && Array.isArray(after.legal) && !after.legal.length;
+    if (mate) { play("check"); play("end", true); return; }
     var name = finished ? "end" : after.inCheck ? "check" : uci.length === 5 ? "promotion" :
       piece === "K" && Math.abs(from.charCodeAt(0) - to.charCodeAt(0)) === 2 ? "castle" :
-      before.board[to] || (piece === "P" && from[0] !== to[0]) || (after.ate && after.ate.length) ? "capture" : "move";
+      before.board[to] || (piece === "P" && from[0] !== to[0]) || (after.ate && after.ate.length) ? "capture" : opponent ? "move-opponent" : "move";
     play(name);
   }
 

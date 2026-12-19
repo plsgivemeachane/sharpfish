@@ -98,8 +98,20 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
     s.api.move(before, move, after, finished); await flush();
     assert.equal(s.played.at(-1), `sounds/${name}.mp3`, move + " routing");
   }
+  // The opponent's ordinary move has its own sample; special moves keep theirs.
+  s.api.move(before, "e2e4", {}, false, true); await flush();
+  assert.equal(s.played.at(-1), "sounds/move-opponent.mp3", "opponent move routing");
+  s.api.move(before, "e2d5", {}, false, true); await flush();
+  assert.equal(s.played.at(-1), "sounds/capture.mp3", "opponent capture routing");
+  // Checkmate layers the check sample with the game-end sample.
+  const stoppedBeforeMate = s.stopped.length, playedBeforeMate = s.played.length;
+  s.api.move(before, "e2e4", { inCheck: true, legal: [] }, true); await flush();
+  assert.deepEqual(s.played.slice(playedBeforeMate), ["sounds/check.mp3", "sounds/end.mp3"], "checkmate plays check + end");
+  s.api.play("premove"); await flush();
+  assert.equal(s.played.at(-1), "sounds/premove.mp3", "premove sample");
+  assert(s.stopped.length >= stoppedBeforeMate);
   assert.equal(s.created, 1, "reuse one audio context");
-  assert.equal(s.fetched.length, 7, "fetch each sample only once");
+  assert.equal(s.fetched.length, 9, "fetch each sample only once");
 
   // Special grade cues synthesize Web Audio tones and return true.
   const specialGrades = [
