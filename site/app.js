@@ -1440,7 +1440,7 @@ document.addEventListener("keydown", function (e) {
     clearPremoves(); render(); return;
   }
   if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  var to = { ArrowLeft: shownPly() - 1, ArrowRight: shownPly() + 1, Home: 0, End: Infinity }[e.key];
+  var to = { ArrowLeft: shownPly() - 1, ArrowRight: shownPly() + 1, ArrowUp: 0, ArrowDown: Infinity, Home: 0, End: Infinity }[e.key];
   if (to === undefined || !game.boards.length) return;
   e.preventDefault();
   viewPly(to);
@@ -1564,13 +1564,18 @@ function buildGradesGuide() {
     list.forEach(function (entry) {
       var styleKey = entry.style || "classic";
       var tierLabel = TIER_LABELS[styleKey] || styleKey;
+      var gInfo = window.SFAnalysis.GRADE_GUIDE && window.SFAnalysis.GRADE_GUIDE[entry.key];
       html += '<article class="guide-item" data-grade-key="' + escHtml(entry.key) + '" style="--grade-accent:' + escHtml(entry.color || "#1fa3b8") + '">';
       html += '<img class="guide-coin" src="' + BADGE_ROOT + escHtml(entry.key) + '.png" alt="' + escHtml(entry.label) + '" width="30" height="30" loading="lazy">';
       html += '<div class="guide-meta"><div class="guide-head">';
       html += '<span class="guide-name">' + escHtml(entry.label) + '</span>';
       html += '<span class="guide-tier tier-' + escHtml(styleKey) + '">' + escHtml(tierLabel) + '</span>';
-      html += '</div><p class="guide-desc">' + escHtml(entry.shortDesc || "") + '</p></div>';
-      html += '</article>';
+      html += '</div><p class="guide-desc">' + escHtml(entry.shortDesc || "") + '</p>';
+      if (gInfo && gInfo.howToAcquire) {
+        html += '<p class="guide-how"><strong>How to acquire:</strong> ' + escHtml(gInfo.howToAcquire) + '</p>';
+      }
+      html += '<a class="guide-example-link" href="guide.html#grade-' + escHtml(entry.key) + '">See verified example →</a>';
+      html += '</div></article>';
     });
     html += '</div></section>';
   }

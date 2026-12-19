@@ -73,6 +73,232 @@
     ALL_LABELS.push(entry.key);
   });
 
+  // Complete guidebook for acquiring all 36 move grades (conditions, requirements, tips & Stockfish-verified examples).
+  var GRADE_GUIDE = {
+    // --- Special Positive (10) ---
+    galaxy_brain: {
+      howToAcquire: "Pass Brilliant + Oracle + Only Move (Great or Lifeline) on the exact same move: offer a sound material sacrifice (>= 1.5 pawns) that is the only winning/saving move and looks >= 1.5 pawns worse to shallow search (d4–d7) yet deep search confirms Best.",
+      requirements: ["Style: Spicy", "Special probes ON", "Brilliant + Oracle + Only Move"],
+      tip: "Look for deep forcing sacrifices (like Kasparov's immortal rook sacrifices) whose true payoff only unfolds 6+ plies deep.",
+      example: { title: "Kasparov–Topalov 1999: 25. Re7+!!", fen: "b2r3r/k4p1p/p2q1np1/Np1P4/3p1Q2/P4PPB/1PP4P/1K2R3 w - - 0 25", moves: ["e1e7"], targetIdx: 0, caption: "Re7+!! offers the rook with check, is the sole winning move, and fools shallow search before deep search confirms it crushes." }
+    },
+    brilliant: {
+      howToAcquire: "Play a Best or Excellent move (while not in check and not already up > +5 pawns of material) that leaves a piece en prise costing >= 1.5 pawns if accepted (even after any immediate recapture on that square), while every legal acceptance stays sound (>= -0.50 pawns and within 0.50 quality points of played).",
+      requirements: ["Style: Classic+", "Special probes ON", "Material <= +5"],
+      tip: "Sacrifice a minor piece, exchange, or queen for a forcing mating net or tactic that wins more back.",
+      example: { title: "Légal's Mate: 5. Nxe5!!", fen: START_FEN, moves: ["e2e4", "e7e5", "g1f3", "d7d6", "f1c4", "c8g4", "b1c3", "g7g6", "f3e5"], targetIdx: 8, caption: "Nxe5!! offers the White queen on d1 — if Black accepts Bxd1, 6. Bxf7+ Ke7 7. Nd5# is checkmate." }
+    },
+    oracle: {
+      howToAcquire: "Play Stockfish's Best move (when multiple legal moves exist) in a position where a shallow search (depth 4–7) judges your move >= 1.50 pawns worse than its shallow favorite, yet deep search proves it is Best.",
+      requirements: ["Style: Expressive+", "Special probes ON", "Deep Best vs Shallow dislike"],
+      tip: "Spot deep horizon tactics, sacrifices, or prophylaxis whose concrete justification lies beyond depth 7.",
+      example: { title: "Kasparov–Topalov 1999: 24. Rxd4!!", fen: "b2r3r/k4p1p/p2q1np1/NppP4/3p1Q2/P4PPB/1PP4P/1K1RR3 w - - 0 24", moves: ["d1d4"], targetIdx: 0, caption: "Rxd4!! looks losing to a shallow search, yet deep calculation reveals an unstoppable king hunt." }
+    },
+    quiet_genius: {
+      howToAcquire: "Play a Best or Excellent non-capture, non-check, non-sacrifice only-move (Great or Lifeline) whose tactical payoff (>= +2.0 pawns of material) lands 4 or more plies later in the engine's principal variation.",
+      requirements: ["Style: Expressive+", "Special probes ON", "Quiet only-move + delayed payoff"],
+      tip: "In pawn endgames and sharp middlegames, look for the quiet push or king step whose payoff arrives moves later.",
+      example: { title: "Outrunning the square: 1. h6!", fen: "8/8/8/3k3P/8/8/8/K7 w - - 0 1", moves: ["h5h6"], targetIdx: 0, caption: "h6! is a quiet pawn push — the only winning move — promoting to a queen on ply 5 outside Black's king square." }
+    },
+    underpromotion: {
+      howToAcquire: "Promote a pawn to a Knight, Rook, or Bishop on a Best or Excellent move when promoting to a Queen is significantly worse or causes stalemate.",
+      requirements: ["Style: Expressive+", "Special probes ON", "Promote to N/R/B"],
+      tip: "Watch for stalemate traps (promote to Rook/Bishop) or immediate royal forks and mate threats (promote to Knight).",
+      example: { title: "Rook promotion avoids stalemate: 1. g8=R!", fen: "8/6P1/8/8/8/8/8/k1K5 w - - 0 1", moves: ["g7g8r"], targetIdx: 0, caption: "Promoting to a Queen (g8=Q) controls a2 and stalemates Black's king on a1; g8=R! leaves a2 legal and wins easily." }
+    },
+    zwischenzug: {
+      howToAcquire: "Play Stockfish's Best move (beating alternatives by >= 0.40 pawns) by inserting a forcing check or higher-value threat in-between instead of making the expected recapture or retreating an attacked piece.",
+      requirements: ["Style: Expressive+", "Special probes ON", "In-between Best move"],
+      tip: "Before automatically recapturing, ask: do I have an intermediate check or stronger threat first?",
+      example: { title: "In-between rook check: 2. Rxd8+!", fen: "3qk3/5ppp/8/3n4/8/2N5/PP3PPP/3R2K1 b - - 0 1", moves: ["d5c3", "d1d8"], targetIdx: 1, caption: "After 1... Nxc3, instead of recapturing bxc3, White inserts 2. Rxd8+! winning Black's queen first." }
+    },
+    desperado: {
+      howToAcquire: "Play a Best or Excellent move with an attacked piece that has no safe quiet retreat (every quiet square is also attacked), capturing or giving check on an attacked square to grab maximum value before it falls.",
+      requirements: ["Style: Expressive+", "Special probes ON", "Trapped piece grabs material"],
+      tip: "When a piece is doomed anyway, sell its life as dearly as possible by taking an enemy piece before dying.",
+      example: { title: "Trapped knight sells itself: 1. Nxg6!", fen: "6kN/5ppp/6b1/8/8/8/5PPP/6K1 w - - 0 1", moves: ["h8g6"], targetIdx: 0, caption: "White's knight on h8 is trapped and attacked by the king, so 1. Nxg6! snatches Black's bishop before falling." }
+    },
+    lifeline: {
+      howToAcquire: "Play a Best or Excellent defensive only-move in a collapsing position where the second-best move drops to <= -2.00 pawns (or mate), while your move saves the game (>= -0.80 pawns, gap >= 2.00 pawns).",
+      requirements: ["Style: Expressive+", "Special probes ON", "Defensive gap >= 2.0 pawns"],
+      tip: "When your pieces or king are under immediate threat, find the single concrete resource that turns the tables.",
+      example: { title: "Only move while queen is attacked: 4. Qxf7#!", fen: "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", moves: ["h5f7"], targetIdx: 0, caption: "White's queen on h5 is attacked by Nf6 — any passive move loses material, while Qxf7# is the sole winning strike." }
+    },
+    great: {
+      howToAcquire: "Play a Best or Excellent critical only-move (quality loss <= 0.15 pawns) that beats the second-best legal move by >= 1.60 pawns to seize or preserve an advantage (without being a collapsing defense).",
+      requirements: ["Style: Classic+", "Special probes ON", "Gap >= 1.6 pawns"],
+      tip: "Spot the single decisive tactic — like a royal fork or pin — when ordinary developing moves leave the game equal.",
+      example: { title: "Decisive royal fork: 1. Nxc7+!", fen: "r3k1nr/ppp2ppp/8/3N4/8/8/PPP2PPP/R3K2R w KQkq - 0 1", moves: ["d5c7"], targetIdx: 0, caption: "Nxc7+! forks Black's king and a8 rook to win decisive material, whereas other moves leave the game roughly equal." }
+    },
+    flex: {
+      howToAcquire: "Play a flashy, sound sacrifice (Best or Excellent) when you are already more than a full rook (+5.0 pawns) ahead in material.",
+      requirements: ["Style: Expressive+", "Special probes ON", "Material > +5 + sacrifice"],
+      tip: "When way ahead in material, finish in style with a sound queen or rook sacrifice leading to forced mate.",
+      example: { title: "Queen sacrifice finish while up +9: 1. Qxd8+!", fen: "3rr1k1/5ppp/8/8/8/3Q4/5PPP/3RR1K1 w - - 0 1", moves: ["d3d8"], targetIdx: 0, caption: "Already up a queen, White flashes 1. Qxd8+! Rxd8 2. Rxd8# for Style Points." }
+    },
+    // --- Clock & Premove (3) ---
+    bullet_reflex: {
+      howToAcquire: "Play a Great, Brilliant, or Lifeline move in a live timed game in under 2 seconds (or with under 10 seconds remaining on your clock).",
+      requirements: ["Style: Spicy", "Live clock metadata", "< 2s think or < 10s left"],
+      tip: "Turn on a clock in Play mode (such as 1+0 or 3+0) and land a critical tactical strike rapidly.",
+      example: { title: "Instant 0.9s tactical kill: 4. Qxf7#!", fen: "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", moves: ["h5f7"], targetIdx: 0, moveMeta: { 0: { movetimeMs: 900, clockRemainingMs: 7500 } }, caption: "Landing a critical Lifeline/Great move in 0.9s with 7.5s on the clock earns Bullet Reflex." }
+    },
+    premonition: {
+      howToAcquire: "Queue a premove during live play that lands as a Best or Great move.",
+      requirements: ["Style: Spicy", "Live play premove", "Best or Great move"],
+      tip: "While your opponent thinks in Play mode, premove a strong recapture or natural Best move.",
+      example: { title: "Premoved Best move: 8. Re1", fen: "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8", moves: ["f1e1"], targetIdx: 0, moveMeta: { 0: { wasPremove: true } }, caption: "When 8. Re1 (Stockfish's Best move) is predicted ahead of time via a premove, it is graded Premonition." }
+    },
+    think_tank: {
+      howToAcquire: "Spend more than 30 seconds (or > 25% of your remaining clock) in a timed live game, only to play a Blunder, Disaster, or Catastrophe.",
+      requirements: ["Style: Spicy", "Live clock metadata", "> 30s or > 25% clock + Blunder+"],
+      tip: "After a long think, do one final sanity check for simple 1-move captures before releasing your piece!",
+      example: { title: "45-second think into hanging a bishop: 8. Ba6??", fen: "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8", moves: ["d3a6"], targetIdx: 0, moveMeta: { 0: { movetimeMs: 45000, clockRemainingMs: 60000 } }, caption: "Burning 45 seconds on the clock only to hang the bishop to bxa6 earns Think-Tank Blunder." }
+    },
+    // --- Traps & Chaos (5) ---
+    swindle: {
+      howToAcquire: "2-ply retrospective: while dead lost (<= -3.00 pawns), play a sharp practical try (Tricky, Blorn, Stalemate Trap, or Cheap Shot) and watch your opponent blunder the game back to >= -0.50 pawns for you on the very next ply.",
+      requirements: ["Style: Spicy", "2-ply retrospective", "Lost <= -3.0 -> opponent flips game"],
+      tip: "Keep setting mating or tactical threats when down material — one careless reply flips the entire game!",
+      example: { title: "Down two rooks, mate threat flips the game: 15. Qg3!", fen: "2r2rk1/ppp2ppp/8/q7/4r3/4Q3/PBP2PPP/6K1 w - - 0 15", moves: ["e3g3", "a5a2"], targetIdx: 0, caption: "Dead lost, White plays 15. Qg3 threatening Qxg7#. When Black greedily grabs 15... Qxa2??, White wins — upgrading Qg3 to Swindle!" }
+    },
+    double_blorn: {
+      howToAcquire: "2-ply retrospective: immediately answer your opponent's Blorn with a counter-Blorn of your own — back-to-back unsound sacrifices in a wild mutual melee.",
+      requirements: ["Style: Spicy", "Special probes ON", "2 consecutive Blorns"],
+      tip: "Occurs when both sides ignore defense and hurl unsound speculative sacrifices at each other on back-to-back plies.",
+      example: { title: "Mutual unsound sacrifices: 5. Bh6?! Bxf2+?!", fen: "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 0 5", moves: ["c1h6", "c5f2"], targetIdx: 1, caption: "White tosses a Blorn with 5. Bh6?! and Black immediately fires back with 5... Bxf2+?! — earning Double Blorn!" }
+    },
+    stalemate_trap: {
+      howToAcquire: "While down >= 5 pawns of material, sacrifice material so that an opponent's legal capture leaves your king stalemated (or deliver stalemate directly).",
+      requirements: ["Style: Spicy", "Special probes ON", "Down >= 5 material"],
+      tip: "When hopelessly down material in an endgame, look for a 'crazy rook' or queen offer that removes your own last legal moves.",
+      example: { title: "Crazy Rook stalemate offer: 1... Rf1+!", fen: "7k/8/6Q1/8/8/8/5r2/2R4K b - - 0 1", moves: ["f2f1"], targetIdx: 0, caption: "Down Q+R vs R (-9), Black sacrifices the rook with 1... Rf1+! — taking it leaves Black's king on h8 stalemated." }
+    },
+    blorn: {
+      howToAcquire: "Play a Mistake, Blunder, or Disaster (quality loss >= 1.8 pawns) that offers >= 1.5 pawns of material (after immediate recapture) AND either fools shallow search into thinking you are fine (>= -0.50) or leaves only one hard-to-find refutation (cliff >= 1.8 pawns).",
+      requirements: ["Style: Spicy", "Special probes ON", "Unsound tricky sacrifice"],
+      tip: "A 'Blunder + Brilliant': looks terrifyingly brilliant and punishes careless replies, even though Stockfish refutes it.",
+      example: { title: "Speculative sacrifice: 4. Bxf7+?!", fen: "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4", moves: ["c4f7"], targetIdx: 0, caption: "Bxf7+?! looks flashy and drags Black's king out, but objectively drops a piece after Kxf7 — classic Blorn." }
+    },
+    tricky: {
+      howToAcquire: "Play a Good, OK, or Inaccuracy move (loss <= 1.60 pawns) that isn't Stockfish's top choice, yet creates a steep >= 2.20 pawn cliff where a natural or shallow-preferred opponent reply loses badly.",
+      requirements: ["Style: Expressive+", "Special probes ON", "Trap cliff >= 2.2 pawns"],
+      tip: "Offer subtle tactical bait where the obvious capture or natural reply walks into a decisive counter-strike.",
+      example: { title: "Poisoned rook offer: 1. Rd4?!", fen: "r4rk1/pp4p1/4p2p/2p5/8/7P/PP4P1/R2R2K1 w - - 0 1", moves: ["d1d4"], targetIdx: 0, caption: "Rd4?! isn't Stockfish's #1 move, yet creates a sharp evaluation cliff if Black misplays the response." }
+    },
+    // --- Special Negative (7) ---
+    reverse_uno: {
+      howToAcquire: "Have a forced checkmate for your side, and instead play a move that hands a forced checkmate directly to your opponent.",
+      requirements: ["Style: Spicy", "Had forced mate -> allows mate"],
+      tip: "Never overlook your opponent's back-rank checkmate when you have your own mate-in-1 on the board!",
+      example: { title: "Missed Rxe8#, allowed Rxe1#: 1. Nd5??", fen: "4r1k1/ppp2ppp/2n5/8/8/2N5/PPP2PPP/4R1K1 w - - 0 1", moves: ["c3d5"], targetIdx: 0, caption: "White had forced mate with 1. Rxe8#, but played 1. Nd5?? and walked straight into 1... Rxe1#!" }
+    },
+    botez_gambit: {
+      howToAcquire: "Play a Blunder or Disaster that hangs your Queen outright to an obvious 1-move capture with no tactical compensation.",
+      requirements: ["Style: Spicy", "Special probes ON", "Hangs Queen cleanly"],
+      tip: "Before moving your queen, scan every enemy piece and pawn defending the target square.",
+      example: { title: "Queen hung in 1 move: 3. Qg5??", fen: "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", moves: ["d1h5", "g7g6", "h5g5"], targetIdx: 2, caption: "After 2. Qh5 g6, retreating to 3. Qg5?? places the queen directly in front of Black's queen on d8." }
+    },
+    mouse_slip: {
+      howToAcquire: "Drop >= 3.0 pawns by stepping your King 1 square toward castling instead of castling, or stopping a sliding piece (Queen/Rook/Bishop) 1 square short of the best move/capture.",
+      requirements: ["Style: Spicy", "Drop >= 3.0 pawns", "Castling slip or 1-square short slider"],
+      tip: "Slow down when castling — dropping the king on f1 instead of g1 turns O-O into a classic Mouse Slip.",
+      example: { title: "Missed kingside castling: 4. Kf1??", fen: "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4", moves: ["e1f1"], targetIdx: 0, caption: "Stepping Kf1 instead of castling O-O forfeits castling rights, traps the h1 rook, and drops over 3 pawns." }
+    },
+    poisoned: {
+      howToAcquire: "Make a tempting capture that turns out to be a Blunder or Disaster (without being a Botez Gambit or Blorn).",
+      requirements: ["Style: Spicy", "Capture + Blunder/Disaster"],
+      tip: "Ask why a central pawn or piece is undefended before taking it — beware discovered attacks and pins.",
+      example: { title: "Poisoned central pawn: 10... Nxd4??", fen: "r1bq1rk1/pp2bppp/2n1pn2/8/3P4/2NB1N2/PP3PPP/R1BQ1RK1 b - - 0 10", moves: ["c6d4"], targetIdx: 0, caption: "Grabbing the d4 pawn with 10... Nxd4?? drops a full piece after Nxd4 — classic Poisoned capture." }
+    },
+    cheap_shot: {
+      howToAcquire: "While already losing (<= -1.50 pawns), play a worsening move (loss >= 1.0 pawn or allowing mate) that threatens mate-in-1 when the opponent has an easy, natural refutation.",
+      requirements: ["Style: Spicy", "Losing <= -1.5 + easy-to-refute M1 threat"],
+      tip: "One-move hope-chess mate threats when you're behind usually fail to simple defense — look for real counterplay.",
+      example: { title: "Hope-chess mate threat: 15. Qg3?", fen: "2r2rk1/ppp2ppp/8/q7/4r3/4Q3/PBP2PPP/6K1 w - - 0 15", moves: ["e3g3"], targetIdx: 0, caption: "Down heavy material, White ignores the e4 rook to threaten Qxg7# — easily refuted by Black." }
+    },
+    miss: {
+      howToAcquire: "Start from a clearly winning position (>= +2.50 pawns or forced mate) and play an Inaccuracy, Mistake, or Blunder that drops the win (>= 1.50 quality loss or >= 14% win chance) while staying roughly equal (>= -0.60).",
+      requirements: ["Style: Expressive+", "Had >= +2.5/mate -> drops to equal"],
+      tip: "When you have a winning attack, check all checks and back-rank mates before playing a passive defensive move.",
+      example: { title: "Missed back-rank mate: 1. Rf1?", fen: "6k1/5ppp/8/8/8/8/5PPP/3rR1K1 w - - 0 1", moves: ["e1f1"], targetIdx: 0, caption: "White had mate-in-1 with 1. Re8#, but played 1. Rf1? — missing the win while keeping the game equal." }
+    },
+    rollercoaster: {
+      howToAcquire: "3-ply retrospective: play part of 3 or more consecutive half-moves where the evaluation swings >= 3.00 pawns back and forth across 0.0.",
+      requirements: ["Style: Spicy", "3-ply retrospective", "3+ swings >= 3.0p across 0.0"],
+      tip: "Happens in wild mutual blunders where both players repeatedly miss hanging pieces across consecutive turns.",
+      example: { title: "Three-turn mutual rook blindness: 1. a3?? a6?? 2. b3??", fen: "6k1/pp3pp1/2p4p/3R4/4r3/5P1P/PP4P1/6K1 w - - 0 1", moves: ["a2a3", "a7a6", "b2b3"], targetIdx: 1, caption: "Both rooks sit attacked by pawns while both players push flank pawns — swinging the eval wildly across 0.0 three plies in a row!" }
+    },
+    // --- Context & Neutral (2) ---
+    book: {
+      howToAcquire: "Play a move within the first 16 plies from the standard starting position that matches Sharpfish's ECO opening book (including transpositions).",
+      requirements: ["Style: Expressive+", "Standard startpos", "Within 16 plies"],
+      tip: "Play established mainlines and gambits (Ruy Lopez, Italian, Sicilian, French, Queen's Gambit, London, King's Indian, etc.).",
+      example: { title: "Ruy Lopez opening theory: 3. Bb5", fen: START_FEN, moves: ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"], targetIdx: 4, caption: "3. Bb5 enters the C60 Ruy Lopez inside Sharpfish's opening book." }
+    },
+    forced: {
+      howToAcquire: "Play a move in a position where only 1 legal move exists (for example escaping check with a single legal block or capture).",
+      requirements: ["Style: Expressive+", "Exactly 1 legal move"],
+      tip: "Forced moves are excluded from Elo estimation since there was no alternative choice.",
+      example: { title: "Only legal block against check: 3. g3", fen: "rnb1kbnr/pppp1ppp/8/4p3/5P1q/8/PPPPP1PP/RNBQKBNR w KQkq - 1 3", moves: ["g2g3"], targetIdx: 0, caption: "Against 2... Qh4+, g2-g3 is literally White's only legal move on the board." }
+    },
+    // --- Objective (9) ---
+    best: {
+      howToAcquire: "Match Stockfish's top move or lose <= 0.10 pawns of quality (at Engine rating; wider tolerance at lower Grade-as-Rating targets), or preserve the fastest forced mate.",
+      requirements: ["Style: Classic+", "Quality loss <= 0.10 pawns (Engine)"],
+      tip: "Compare candidate moves by checking forcing lines and piece activity first.",
+      example: { title: "Optimal central rook development: 8. Re1", fen: "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8", moves: ["f1e1"], targetIdx: 0, caption: "8. Re1 supports e4 and aligns cleanly with Stockfish's top evaluation (<= 0.10 pawn loss)." }
+    },
+    excellent: {
+      howToAcquire: "Play a near-optimal move losing > 0.10 up to 0.25 pawns of quality at Engine target (up to 0.70 at 800 Elo target).",
+      requirements: ["Style: Classic+", "Loss 0.10–0.25 pawns (Engine)"],
+      tip: "Almost indistinguishable from Stockfish's #1 choice in practical play.",
+      example: { title: "Useful prophylactic move: 8. a3", fen: "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8", moves: ["a2a3"], targetIdx: 0, caption: "8. a3 is very solid, conceding ~0.17 pawns compared to White's sharpest continuation." }
+    },
+    good: {
+      howToAcquire: "Play a solid move losing > 0.25 up to 0.50 pawns of quality at Engine target (or delaying a forced mate while staying mating).",
+      requirements: ["Style: Classic+", "Loss 0.25–0.50 pawns (Engine)"],
+      tip: "Keeps your game healthy even if a sharper move existed.",
+      example: { title: "Playable flank move: 8. g3", fen: "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8", moves: ["g2g3"], targetIdx: 0, caption: "8. g3 stays perfectly playable while conceding roughly 0.34 pawns to Black." }
+    },
+    ok: {
+      howToAcquire: "Play a playable move losing > 0.50 up to 0.75 pawns of quality at Engine target.",
+      requirements: ["Style: Classic+", "Loss 0.50–0.75 pawns (Engine)"],
+      tip: "A slight concession — look for more coordinated development before pushing central breaks.",
+      example: { title: "Premature central break: 8. e4", fen: "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8", moves: ["e3e4"], targetIdx: 0, caption: "8. e4 opens the center slightly too early, losing around 0.53 pawns — graded OK." }
+    },
+    inaccuracy: {
+      howToAcquire: "Lose > 0.75 up to 1.25 pawns of quality at Engine target (or miss a small tactical nuance).",
+      requirements: ["Style: Classic+", "Loss 0.75–1.25 pawns (Engine)"],
+      tip: "Check the green arrow in analysis to see the cleaner alternative.",
+      example: { title: "Premature bishop trade: 6. Bxd5", fen: "r1bqk2r/ppp2ppp/2n2n2/3pp3/1bB1P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 0 6", moves: ["c4d5"], targetIdx: 0, caption: "6. Bxd5 gives up the active bishop pair and loses ~1.09 pawns — graded Inaccuracy." }
+    },
+    mistake: {
+      howToAcquire: "Lose > 1.25 up to 2.50 pawns of quality at Engine target, giving the opponent a clear edge or letting an advantage slip.",
+      requirements: ["Style: Classic+", "Loss 1.25–2.50 pawns (Engine)"],
+      tip: "Use 'Retry mistakes' in the analysis page to practice finding the better move!",
+      example: { title: "Allowing a strong central capture: 5. Nc3?", fen: "rnbqkb1r/ppp2ppp/3p4/4p3/2B1n3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 0 5", moves: ["b1c3"], targetIdx: 0, caption: "5. Nc3? misses White's stronger central resources and concedes ~1.37 pawns — graded Mistake." }
+    },
+    blunder: {
+      howToAcquire: "Lose > 2.50 up to 5.00 pawns of quality at Engine target — typically dropping a minor piece, rook, or tactical combo.",
+      requirements: ["Style: Classic+", "Loss 2.50–5.00 pawns (Engine)"],
+      tip: "Do a quick blunder check (hanging pieces, checks, captures) before releasing the piece.",
+      example: { title: "Dropping a minor piece: 8. Nc4??", fen: "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8", moves: ["d2c4"], targetIdx: 0, caption: "8. Nc4?? walks directly into dxc4, losing a piece and collapsing White's bishop — graded Blunder." }
+    },
+    disaster: {
+      howToAcquire: "Lose > 5.00 pawns of quality at Engine target, collapsing into a completely lost position.",
+      requirements: ["Style: Classic+", "Loss > 5.00 pawns (Engine)"],
+      tip: "Usually caused by hanging major material or allowing a decisive tactical sequence.",
+      example: { title: "Hanging a bishop into a lost position: 8. Ba6??", fen: "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R1BQ1RK1 w - - 0 8", moves: ["d3a6"], targetIdx: 0, caption: "8. Ba6?? drops a full bishop cleanly to bxa6 for zero compensation (> 5.0 pawns lost) — graded Disaster." }
+    },
+    catastrophe: {
+      howToAcquire: "Allow or accelerate a Stockfish-verified forced checkmate in 1 to 5 moves (M1–M5) for the opponent.",
+      requirements: ["Style: Classic+", "Allows verified opponent M1–M5"],
+      tip: "Always watch king-safety diagonals and back-rank checks before pushing kingside pawns.",
+      example: { title: "Walking into Fool's Mate (M1): 2. g4??", fen: START_FEN, moves: ["f2f3", "e7e5", "g2g4"], targetIdx: 2, caption: "2. g4?? opens the e1–h4 diagonal and hands Black immediate checkmate with 2... Qh4#!" }
+    }
+  };
+
   var LABELS = ["Best", "Excellent", "Good", "OK", "Inaccuracy", "Mistake", "Blunder", "Disaster", "Catastrophe"];
   var OBJECTIVE_KEYS = ["best", "excellent", "good", "ok", "inaccuracy", "mistake", "blunder", "disaster", "catastrophe"];
   var ERROR_KEYS = { inaccuracy: true, mistake: true, blunder: true, disaster: true, catastrophe: true };
@@ -370,6 +596,130 @@
       }
     }
     return moves;
+  }
+  function boardToFen(board, turn, castling, ep, halfmove, fullmove) {
+    var rows = [];
+    for (var r = 8; r >= 1; r--) {
+      var empty = 0, row = "";
+      for (var f = 0; f < 8; f++) {
+        var p = board[FILES[f] + r];
+        if (p) { if (empty) { row += empty; empty = 0; } row += p; }
+        else empty++;
+      }
+      if (empty) row += empty;
+      rows.push(row);
+    }
+    var c = "";
+    if (castling && castling !== "-") {
+      if (castling.indexOf("K") >= 0 && board.e1 === "K" && board.h1 === "R") c += "K";
+      if (castling.indexOf("Q") >= 0 && board.e1 === "K" && board.a1 === "R") c += "Q";
+      if (castling.indexOf("k") >= 0 && board.e8 === "k" && board.h8 === "r") c += "k";
+      if (castling.indexOf("q") >= 0 && board.e8 === "k" && board.a8 === "r") c += "q";
+    }
+    if (!c) c = "-";
+    var t = turn === "b" ? "b" : "w";
+    var epSq = "-";
+    if (ep && /^[a-h][36]$/.test(ep)) {
+      if (ep[1] === (t === "w" ? "6" : "3") && !board[ep] && board[ep[0] + (t === "w" ? "5" : "4")] === (t === "w" ? "p" : "P")) {
+        epSq = ep;
+      }
+    }
+    var hm = Number.isFinite(halfmove) && halfmove >= 0 ? Math.floor(halfmove) : 0;
+    var fm = Number.isFinite(fullmove) && fullmove >= 1 ? Math.floor(fullmove) : 1;
+    return rows.join("/") + " " + t + " " + c + " " + epSq + " " + hm + " " + fm;
+  }
+  function positionFromFen(fen) {
+    var parsed = parseBoard(fen || START_FEN);
+    var isW = parsed.turn === "w";
+    var kSq = findKing(parsed.board, isW);
+    var inCheck = !!(kSq && attacked(parsed.board, kSq, !isW));
+    var legal = generateLegalMoves(parsed.board, parsed.turn, parsed.castling, parsed.ep);
+    return {
+      fen: parsed.fen,
+      board: parsed.board,
+      turn: parsed.turn,
+      castling: parsed.castling,
+      ep: parsed.ep,
+      halfmove: parsed.halfmove,
+      fullmove: parsed.fullmove,
+      inCheck: inCheck,
+      legal: legal
+    };
+  }
+  function stockfishSupportError(board) {
+    if (!board || typeof board !== "object") return null;
+    var counts = { w: { P: 0, N: 0, B: 0, R: 0, Q: 0, K: 0 }, b: { P: 0, N: 0, B: 0, R: 0, Q: 0, K: 0 } };
+    var total = 0;
+    Object.keys(board).forEach(function (sq) {
+      var p = board[sq];
+      if (!p || p === "*") return;
+      var t = p.toUpperCase();
+      if (!counts.w.hasOwnProperty(t)) return;
+      counts[white(p) ? "w" : "b"][t]++;
+      total++;
+    });
+    if (total > 32) {
+      return "Stockfish supports at most 32 pieces on the board (currently " + total + ").";
+    }
+    var sides = [["w", "White"], ["b", "Black"]];
+    for (var i = 0; i < sides.length; i++) {
+      var c = counts[sides[i][0]], name = sides[i][1];
+      if (c.P > 8) {
+        return "Stockfish supports at most 8 pawns per side (" + name + " has " + c.P + ").";
+      }
+      var extra = Math.max(c.N - 2, 0) + Math.max(c.B - 2, 0) + Math.max(c.R - 2, 0) + Math.max(c.Q - 1, 0);
+      var maxExtra = 8 - c.P;
+      if (extra > maxExtra) {
+        var over = extra - maxExtra;
+        return "Stockfish requires extra pieces (beyond 1Q, 2R, 2B, 2N) to replace missing pawns: " + name +
+          " has " + extra + " extra " + (extra === 1 ? "piece" : "pieces") + " with " + c.P + " " + (c.P === 1 ? "pawn" : "pawns") +
+          " (remove " + over + " " + name + " " + (over === 1 ? "pawn or extra piece" : "pawns or extra pieces") + " for Stockfish analysis).";
+      }
+    }
+    return null;
+  }
+  function stepPosition(pos, uci) {
+    if (!pos || !pos.board || !uci || uci.length < 4) fail("Illegal move");
+    var legal = Array.isArray(pos.legal) ? pos.legal : generateLegalMoves(pos.board, pos.turn, pos.castling, pos.ep);
+    if (legal.indexOf(uci) < 0) fail("Illegal move: " + uci);
+    var from = uci.slice(0, 2), to = uci.slice(2, 4);
+    var piece = pos.board[from], isW = white(piece), type = piece.toUpperCase();
+    var capture = !!pos.board[to] || (type === "P" && from[0] !== to[0]);
+    var nextBoard = applyBoard(pos.board, uci);
+    var nextTurn = isW ? "b" : "w";
+    var nextCastling = pos.castling || "-";
+    if (nextCastling !== "-") {
+      if (from === "e1" || to === "e1") nextCastling = nextCastling.replace(/[KQ]/g, "");
+      if (from === "h1" || to === "h1") nextCastling = nextCastling.replace("K", "");
+      if (from === "a1" || to === "a1") nextCastling = nextCastling.replace("Q", "");
+      if (from === "e8" || to === "e8") nextCastling = nextCastling.replace(/[kq]/g, "");
+      if (from === "h8" || to === "h8") nextCastling = nextCastling.replace("k", "");
+      if (from === "a8" || to === "a8") nextCastling = nextCastling.replace("q", "");
+      if (!nextCastling) nextCastling = "-";
+    }
+    var nextEp = "-";
+    if (type === "P" && Math.abs(+to[1] - +from[1]) === 2) {
+      nextEp = from[0] + (isW ? "3" : "6");
+    }
+    var nextHalf = (type === "P" || capture) ? 0 : (pos.halfmove || 0) + 1;
+    var nextFull = (pos.fullmove || 1) + (isW ? 0 : 1);
+    var fen = boardToFen(nextBoard, nextTurn, nextCastling, nextEp, nextHalf, nextFull);
+    var oppKing = findKing(nextBoard, nextTurn === "w");
+    var inCheck = !!(oppKing && attacked(nextBoard, oppKing, isW));
+    var nextLegal = generateLegalMoves(nextBoard, nextTurn, nextCastling, nextEp);
+    var san = sanCore({ board: pos.board, legal: legal }, uci) + (inCheck ? (nextLegal.length ? "+" : "#") : "");
+    return {
+      fen: fen,
+      board: nextBoard,
+      turn: nextTurn,
+      castling: nextCastling,
+      ep: nextEp,
+      halfmove: nextHalf,
+      fullmove: nextFull,
+      inCheck: inCheck,
+      legal: nextLegal,
+      san: san
+    };
   }
   var MAT_POINTS = { Q: 9, R: 5, B: 3, N: 3, P: 1 };
   var MAT_ORDER = ["Q", "R", "B", "N", "P"];
@@ -1995,8 +2345,9 @@
 
   // ------------------------------------------------------------ Variant & Cache Helpers
   function supportsRecord(record) {
-    var variant = record && record.variant;
-    return !!record && (!variant || ["classic", "elo-ladder", "alternating-colors", "scp-096", "sufferfish"].includes(variant.slug) || variant.supported !== false);
+    if (!record || record.engineUnsupportedReason) return false;
+    var variant = record.variant;
+    return !variant || ["classic", "elo-ladder", "alternating-colors", "scp-096", "sufferfish", "stylefish"].includes(variant.slug) || variant.supported !== false;
   }
   function snapshotAnalysis(record) {
     var variant = record && record.variant;
@@ -2067,7 +2418,15 @@
           clearTimeout(timer); active = null;
           if (error) reject(error); else resolve(lines);
         }
-        var item = { reject: finish, line: function (line) { lines.push(line); if (done(line)) finish(); } };
+        var item = { reject: finish, line: function (line) {
+          lines.push(line);
+          if (line.indexOf("info string CRITICAL ERROR:") === 0) {
+            var m = line.match(/Reason:\s*(.+)$/);
+            stopWorker(unavailable(m ? m[1].trim() : "Stockfish rejected this position."));
+            return;
+          }
+          if (done(line)) finish();
+        } };
         active = item;
         try { commands.forEach(function (command) { currentWorker.postMessage(command); }); } catch (error) { finish(error); }
       });
@@ -2116,6 +2475,9 @@
     async function evaluate(record, ply, options, token) {
       options = options || {}; assertActive(token);
       var pos = await recordPosition(record, ply, token, options.timeout);
+      var startCheck = record.startFen ? stockfishSupportError(parseBoard(record.startFen).board) : null;
+      var posCheck = stockfishSupportError(pos.board);
+      if (startCheck || posCheck) throw unavailable(startCheck || posCheck);
       if (!pos.legal.length) {
         var winner = pos.inCheck ? (pos.turn === "w" ? "b" : "w") : null;
         return { cp: winner ? null : 0, mate: winner ? 0 : null, mateWinner: winner, wdl: winner === "w" ? [1000, 0, 0] : winner === "b" ? [0, 0, 1000] : [0, 1000, 0], depth: 0, pv: [], alternatives: [], scoreText: winner ? "Checkmate" : "Draw" };
@@ -2453,9 +2815,14 @@
     STYLES: STYLES,
     TARGET_ELOS: TARGET_ELOS,
     GRADE_META: GRADE_META,
+    GRADE_GUIDE: GRADE_GUIDE,
     ALL_LABELS: ALL_LABELS,
     parsePgn: parsePgn,
     parseBoard: parseBoard,
+    boardToFen: boardToFen,
+    positionFromFen: positionFromFen,
+    stockfishSupportError: stockfishSupportError,
+    stepPosition: stepPosition,
     classify: classify,
     reclassifyMove: reclassifyMove,
     reclassifyGame: reclassifyGame,

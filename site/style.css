@@ -645,6 +645,22 @@ option { background: #0c2642; color: var(--text); }
   line-height: 1.45;
   color: var(--muted);
 }
+.guide-how {
+  margin: 5px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.guide-example-link {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-hi);
+  text-decoration: none;
+}
+.guide-example-link:hover { text-decoration: underline; }
+.grading-footer-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 @media (max-width: 640px) {
   .guide-grid { grid-template-columns: minmax(0, 1fr); }

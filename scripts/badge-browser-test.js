@@ -84,12 +84,17 @@ async function assertCornerBadge(page) {
     await assertBadgeAssets(page);
     await assertV2BadgePackAndCss(page);
     await assertCornerBadge(page);
-    const alignment = await page.locator("#moves li").evaluateAll(rows => rows.map(row => {
+    const alignment = await page.locator("#moves li[data-ply]").evaluateAll(rows => rows.map(row => {
       const slot = row.querySelector(".move-grade-slot"), san = row.querySelector("span:nth-child(3)");
-      return { slot: slot.getBoundingClientRect().x, san: san.getBoundingClientRect().x };
+      return { side: row.classList.contains("side-b") ? "b" : "w", slot: slot.getBoundingClientRect().x, san: san.getBoundingClientRect().x };
     }));
-    assert(alignment.every(row => row.slot === alignment[0].slot), "grade slots stay fixed");
-    assert(alignment.every(row => row.san === alignment[0].san), "SAN stays fixed when labels differ");
+    for (const side of ["w", "b"]) {
+      const col = alignment.filter(r => r.side === side);
+      assert(col.length > 0, `has ${side} moves in 2-column list`);
+      assert(col.every(row => Math.abs(row.slot - col[0].slot) < 0.5), `${side} grade slots stay fixed`);
+      assert(col.every(row => Math.abs(row.san - col[0].san) < 0.5), `${side} SAN stays fixed when labels differ`);
+    }
+    assert(alignment.find(r => r.side === "b").slot > alignment.find(r => r.side === "w").san, "Black column sits to the right of White column");
     await page.setViewportSize({ width: 320, height: 800 });
     await assertCornerBadge(page);
     const mobileReview = await page.locator("#moves li").nth(6).evaluate(row => {
