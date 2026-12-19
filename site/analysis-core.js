@@ -1996,7 +1996,7 @@
   // ------------------------------------------------------------ Variant & Cache Helpers
   function supportsRecord(record) {
     var variant = record && record.variant;
-    return !!record && (!variant || ["classic", "elo-ladder", "alternating-colors", "scp-096", "sufferfish"].includes(variant.slug) || variant.supported !== false);
+    return !!record && (!variant || ["classic", "elo-ladder", "alternating-colors", "scp-096", "sufferfish", "stylefish"].includes(variant.slug) || variant.supported !== false);
   }
   function snapshotAnalysis(record) {
     var variant = record && record.variant;
@@ -2471,6 +2471,17 @@
     generateLegalMoves: generateLegalMoves,
     naturalness: naturalness,
     delayedPayoff: delayedPayoff,
+    material: material,
+    moverScore: moverScore,
+    blendedQualityLoss: blendedQualityLoss,
+    whiteNumericEval: whiteNumericEval,
+    detectMaterialOffer: detectMaterialOffer,
+    detectZwischenzug: detectZwischenzug,
+    detectDesperado: detectDesperado,
+    detectStalemateTrap: detectStalemateTrap,
+    detectBotezGambit: detectBotezGambit,
+    detectMouseSlip: detectMouseSlip,
+    threatensMateIn1: threatensMateIn1,
     sanCore: sanCore,
     formatSan: formatSan,
     materialSummary: materialSummary,

@@ -210,7 +210,12 @@ function insufficientMaterial(board) {
 
 // ---------------------------------------------------------------- State
 var engine;
-var engineName = "Stockfish";
+var engineName = "StyleFish";
+function emptyStyleTracker() {
+  return window.SFStyleFish
+    ? { w: SFStyleFish.createSideHistory(), b: SFStyleFish.createSideHistory() }
+    : { w: { counts: {}, recent: [], entries: [], totalStyleMoves: 0 }, b: { counts: {}, recent: [], entries: [], totalStyleMoves: 0 } };
+}
 var game = {
   moves: [],        // UCI moves from the start position
   san: [],          // matching SAN strings
@@ -224,7 +229,9 @@ var game = {
   token: 0,         // bumped on new game / take back to ignore stale engine replies
   historyId: null,
   historyRevision: 0,
-  grades: {}
+  grades: {},
+  styleHistory: emptyStyleTracker(),
+  lastStyleDecision: null
 };
 var pos = null;     // { fen, board, turn, legal: [uci], inCheck }
 var selected = null;
@@ -240,7 +247,7 @@ var boardEl = $("board");
 
 function variantInfo() {
   var v = window.SHARPFISH_VARIANT || {};
-  return { slug: v.slug || "classic", title: v.title || "Classic", path: v.path || location.pathname, supported: v.supported !== false, analysisMode: v.analysisMode };
+  return { slug: v.slug || "stylefish", title: v.title || "StyleFish", path: v.path || location.pathname, supported: v.supported !== false, analysisMode: v.analysisMode };
 }
 function historyRecord() {
   if (!game.historyId) return null;
@@ -362,6 +369,61 @@ function engineMove() {
 
   var activeBot = game.botMatch ? game.matchBots[turn] : bot;
   var search = botSearchConfig(activeBot, $("sel-time").value);
+  var useStyleFish = !!(typeof SFStyleFish !== "undefined" && SFStyleFish && activeBot.elo === FULL);
+
+  function finishMove(best, styleDecision) {
+    if (token !== game.token) return;
+    thinking = false;
+    if (best && best !== "(none)") {
+      var profiles = game.botProfiles || (game.botProfiles = []);
+      var profile = botMetadata(activeBot);
+      var previous = profiles.slice().reverse().find(function (entry) { return entry.side === turn; });
+      if (!previous || JSON.stringify(previous.profile) !== JSON.stringify(profile) || previous.movetime !== search.limits.movetime)
+        profiles.push({ ply: game.moves.length, side: turn, profile: profile, movetime: search.limits.movetime });
+      if (styleDecision && typeof SFStyleFish !== "undefined" && SFStyleFish) {
+        var recorded = Object.assign({ ply: game.moves.length, side: turn }, styleDecision);
+        game.styleHistory[turn] = SFStyleFish.recordStyleChoice(game.styleHistory[turn], recorded);
+        game.lastStyleDecision = recorded;
+      }
+      playMove(best);
+    } else {
+      render();
+    }
+  }
+
+  if (useStyleFish) {
+    var prevPly = game.moves.length - 1;
+    var prevPos = prevPly >= 0 && game.boards[prevPly] ? game.boards[prevPly] : null;
+    var prevMove = prevPly >= 0 ? game.moves[prevPly] : null;
+    SFStyleFish.chooseMove({
+      engine: engine,
+      positionCmd: positionCmd(),
+      pos: pos,
+      prevPos: prevPos,
+      prevMove: prevMove,
+      moves: game.moves.slice(),
+      startFen: null,
+      grades: game.grades,
+      sideHistory: game.styleHistory[turn],
+      movetime: search.limits.movetime,
+      searchCommands: search.commands,
+      isCancelled: function () { return token !== game.token; },
+      onStatus: function (text) { if (token === game.token) $("engine-line").textContent = text; }
+    }).then(async function (choice) {
+      if (token !== game.token) return;
+      await new Promise(function (resolve) {
+        setTimeout(resolve, Math.max(0, minBotMoveMs() - (performance.now() - started)));
+      });
+      if (token !== game.token) return;
+      finishMove(choice && choice.move, choice);
+    }).catch(function () {
+      if (token !== game.token) return;
+      thinking = false;
+      render();
+    });
+    return;
+  }
+
   engine.request(search.commands.concat([positionCmd(), search.go]),
     function (l) { return l.indexOf("bestmove") === 0; },
     function (l) {
@@ -379,17 +441,8 @@ function engineMove() {
       setTimeout(resolve, Math.max(0, minBotMoveMs() - (performance.now() - started)));
     });
     if (token !== game.token) return;
-    thinking = false;
     var best = lines[lines.length - 1].split(" ")[1];
-    if (best && best !== "(none)") {
-      var profiles = game.botProfiles || (game.botProfiles = []);
-      var profile = botMetadata(activeBot);
-      var previous = profiles.slice().reverse().find(function (entry) { return entry.side === turn; });
-      if (!previous || JSON.stringify(previous.profile) !== JSON.stringify(profile) || previous.movetime !== search.limits.movetime)
-        profiles.push({ ply: game.moves.length, side: turn, profile: profile, movetime: search.limits.movetime });
-      playMove(best);
-    }
-    else render();
+    finishMove(best, null);
   });
 }
 
@@ -614,6 +667,8 @@ function newGame(color, botMatch, silent) {
   game.moves = []; game.san = []; game.moveMeta = []; game.over = null;
   game.botProfiles = [];
   game.historyId = null; game.historyCreatedAt = null; game.historyRevision = 0; game.grades = {};
+  game.styleHistory = emptyStyleTracker();
+  game.lastStyleDecision = null;
   playedGradeAudio = Object.create(null);
   pendingFxPopPly = null;
   turnStartedAt = 0;
@@ -657,6 +712,12 @@ function takeBack() {
   // If that leaves the engine to move (playing Black, all undone), it moves again below.
   game.boards.length = game.moves.length + 1;
   Object.keys(game.grades).forEach(function (k) { if (Number(k) >= game.moves.length) delete game.grades[k]; });
+  if (window.SFStyleFish && game.styleHistory) {
+    game.styleHistory.w = SFStyleFish.rebuildSideHistory(game.styleHistory.w.entries, game.moves.length);
+    game.styleHistory.b = SFStyleFish.rebuildSideHistory(game.styleHistory.b.entries, game.moves.length);
+    var allEntries = game.styleHistory.w.entries.concat(game.styleHistory.b.entries).sort(function (a, b) { return (a.ply || 0) - (b.ply || 0); });
+    game.lastStyleDecision = allEntries.length ? allEntries[allEntries.length - 1] : null;
+  }
   Object.keys(playedGradeAudio).forEach(function (k) {
     var parts = k.split(":");
     if (Number(parts[1]) >= game.moves.length) delete playedGradeAudio[k];
@@ -684,17 +745,17 @@ var bot = loadBot();
 
 function loadBot() {
   try {
-    var saved = JSON.parse(localStorage.getItem("sharpfish-bot"));
+    var saved = JSON.parse(localStorage.getItem("sharpfish-bot-stylefish"));
     if (saved && saved.id === "custom") return customBot(saved.elo);
     if (saved && findBot(saved.id)) return findBot(saved.id);
   } catch (e) { /* storage blocked: use the default */ }
-  return findBot("martin");
+  return findBot("stockfish");
 }
 
 function chooseBot(b) {
   bot = b;
   try {
-    localStorage.setItem("sharpfish-bot", JSON.stringify({ id: b.id, elo: b.elo }));
+    localStorage.setItem("sharpfish-bot-stylefish", JSON.stringify({ id: b.id, elo: b.elo }));
   } catch (e) { /* storage blocked: fine, just not remembered */ }
   setStrength();
   renderBots();
@@ -1375,6 +1436,10 @@ function renderMoves() {
   else if (curEl) curEl.scrollIntoView({ block: "nearest" });
 }
 
+window.SFStyleFishState = function () {
+  return { history: game.styleHistory, lastDecision: game.lastStyleDecision, bot: bot };
+};
+
 function pgn() {
   var out = SFAnalysis.snapshotAnalysis({ variant: variantInfo() }) ? '[Variant "' + variantInfo().slug + '"]\n\n' : "";
   game.san.forEach(function (s, i) { out += (i % 2 === 0 ? (i / 2 + 1) + ". " : "") + s + " "; });
@@ -1440,7 +1505,7 @@ document.addEventListener("keydown", function (e) {
     clearPremoves(); render(); return;
   }
   if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  var to = { ArrowLeft: shownPly() - 1, ArrowRight: shownPly() + 1, Home: 0, End: Infinity }[e.key];
+  var to = { ArrowLeft: shownPly() - 1, ArrowRight: shownPly() + 1, ArrowUp: 0, ArrowDown: Infinity, Home: 0, End: Infinity }[e.key];
   if (to === undefined || !game.boards.length) return;
   e.preventDefault();
   viewPly(to);
@@ -1454,7 +1519,14 @@ boardEl.addEventListener("pointerdown", function (e) {
 $("chk-eval").onchange = toggleEval;
 if (window.SFSound) SFSound.bindToggle($("chk-sound"));
 var gradingSupported = !!window.STOCK_ENGINE_FILE && !!window.SFAnalysis && SFAnalysis.supportsRecord({ variant: variantInfo() });
-$("chk-grade").checked = window.SFLive ? window.SFLive.init() : false;
+var liveGradeSaved = null;
+try { liveGradeSaved = localStorage.getItem("sharpfish-live-grading"); } catch (_) {}
+var liveGradeInit = window.SFLive ? window.SFLive.init({ style: "spicy" }) : false;
+if (gradingSupported && window.SFLive && liveGradeSaved === null) {
+  window.SFLive.toggle(true);
+  liveGradeInit = true;
+}
+$("chk-grade").checked = liveGradeInit;
 if (!gradingSupported) {
   $("chk-grade").checked = false; $("chk-grade").disabled = true;
   $("grade-status").textContent = "Move grading is available for standard chess.";

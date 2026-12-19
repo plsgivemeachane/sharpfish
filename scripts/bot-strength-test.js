@@ -143,7 +143,7 @@ async function main() {
       assert.equal(context.loadBot().elo, expected);
     }
     context.localStorage = { getItem: () => "{broken" };
-    assert.equal(context.loadBot().id, "martin");
+    assert.equal(context.loadBot().id, "stockfish");
     context.$ = () => ({ value: "3200" });
     assert.equal(context.sliderBot().elo, null, "only the UI sentinel becomes Full");
     context.$ = () => ({ value: "3150" });

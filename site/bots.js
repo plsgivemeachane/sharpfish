@@ -192,7 +192,7 @@ var BOT_GROUPS = [
   ] },
   // Engine presets are unrestricted; a displayed rating must never limit them.
   { name: "Engine", bots: [
-    { id: "stockfish", name: "Stockfish", elo: FULL, engineElo: FULL, fixed: true, avatar: "stockfish-logo.png" },
+    { id: "stockfish", name: "StyleFish", elo: FULL, engineElo: FULL, fixed: true, avatar: "stockfish-logo.png" },
   ] },
 ];
 
