@@ -1,11 +1,21 @@
 # Sharpfish collection deployment
 
 Nginx serves the boards and WebAssembly engines and proxies `/api/duo` to
-a private Python container. Start multiplayer on the homepage by choosing a
+a private Python service with Node.js for move grading. Start multiplayer on the homepage by choosing a
 variant and clicking **Play a friend**. Share the generated link with a trusted
 friend. The relay checks seat tokens, turns and move counts. Each browser checks
 move legality. Rooms expire after six hours or when the relay restarts.
 Run one relay replica because rooms are held in memory.
+
+Duo clients that enable live grading request missing results during room polls.
+The server runs the exported variant's analysis code and Stockfish in the
+background, with up to two jobs running and 16 running or queued in total.
+It grades the latest missing move first and shares each result with players
+and spectators for the rest of the round. Rematches reset the cache.
+Classic uses Spicy style and Engine thresholds. Special grades are enabled
+except in Atomic. Browsers apply retrospective labels from the shared results
+and keep clock and premove badges local. Solo grading, saved-game analysis
+and the live evaluation bar still run in the browser.
 
 The generated archive is written to `deploy/`, which is intentionally
 ignored by Git. It can be recreated at any time from committed branch refs.
@@ -56,7 +66,8 @@ docker compose up --build
 curl -fsS http://localhost:8096/healthz
 ```
 
-Tooling regression checks: `python3 scripts/collection-test.py`.
+Run `python3 scripts/collection-test.py` and `python3 scripts/duo-grading-test.py`.
+Check shared grading with `node scripts/duo-grading-browser-test.js /path/to/tools http://localhost:8096`.
 For real browser checks, install Playwright in a separate tools directory and run
 `node scripts/collection-browser-test.js /path/to/tools http://localhost:8096`.
 This checks a human move and bot reply in every variant, mobile layout, source

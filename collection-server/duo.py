@@ -1,11 +1,17 @@
 """Single-process room relay for the Sharpfish collection behind nginx."""
+from concurrent.futures import ThreadPoolExecutor
 import hmac
 import http.server
 import json
+import logging
+import os
 import re
 import secrets
+import signal
+import subprocess
 import threading
 import time
+import zlib
 from urllib.parse import urlsplit
 
 DUO_PATH = "/api/duo"
@@ -20,10 +26,61 @@ VIEWER_ACTIVE_TTL = 20
 MAX_VIEWERS_PER_ROOM = 128
 
 
+def calculate_grade(job):
+    # Kill the whole process group on timeout, including WASM engine children.
+    with subprocess.Popen(["node", "duo-grade.js"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, start_new_session=True) as process:
+        try:
+            output, _ = process.communicate(json.dumps(job).encode(), timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
+        if process.returncode or not isinstance(json.loads(output), dict):
+            raise ValueError("Invalid grading result")
+        return zlib.compress(output)
+
+
 class DuoRooms:
     def __init__(self):
         self.rooms = {}
         self.lock = threading.Lock()
+        self.workers = ThreadPoolExecutor(max_workers=2)
+        self.slots = threading.BoundedSemaphore(16)
+
+    def _grade(self, room_id, room, results, index):
+        try:
+            with self.lock:
+                if self.rooms.get(room_id) is not room or room["grades"] is not results:
+                    return
+                job = dict(variant=room["variant"], seed=room["seed"], moves=room["moves"][:index + 1])
+            for _ in range(2):
+                try:
+                    grade = calculate_grade(job)
+                    break
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    logging.exception("Duo grading failed for %s ply %d", job["variant"], index + 1)
+                    grade = None
+            with self.lock:
+                if room["grades"] is results:
+                    results[index] = grade
+        finally:
+            with self.lock:
+                if room["grades"] is results:
+                    room["grading"] = False
+            self.slots.release()
+
+    def _analysis(self, room_id, room, cursor):
+        # One outstanding job per round, requested only by an active subscriber.
+        # Dict insertion order is completion order, independent of move order.
+        results = room["grades"]
+        if len(results) < len(room["moves"]) and not room["grading"] and self.slots.acquire(False):
+            index = next(i for i in reversed(range(len(room["moves"]))) if i not in results)
+            room["grading"] = True
+            self.workers.submit(self._grade, room_id, room, results, index)
+        indices = list(results)[cursor:cursor + 16]
+        return {"offset": cursor, "items": [
+            [i, json.loads(zlib.decompress(results[i])) if results[i] else None] for i in indices
+        ]}
 
     def _prune(self, now):
         for expired in [key for key, room in self.rooms.items() if room["expires"] <= now]:
@@ -55,7 +112,7 @@ class DuoRooms:
                 "viewers": self._active_viewers(room, now),
             }
 
-    def request(self, room_id, action, variant, seat, body):
+    def request(self, room_id, action, variant, seat, body, grading=""):
         with self.lock:
             now = time.monotonic()
             self._prune(now)
@@ -70,6 +127,8 @@ class DuoRooms:
                     "w": seat,
                     "b": None,
                     "moves": [],
+                    "grades": {},
+                    "grading": False,
                     "expires": now + ROOM_TTL,
                     "variant": variant,
                     "seed": secrets.randbits(32),
@@ -152,13 +211,20 @@ class DuoRooms:
                 if room["rematch"] == {"w", "b"}:
                     room["w"], room["b"] = room["b"], room["w"]
                     room["moves"] = []
+                    room["grades"] = {}
+                    room["grading"] = False
                     room["rematch"].clear()
                     room["round"] += 1
                     room["seed"] = secrets.randbits(32)
                     room["expires"] = now + ROOM_TTL
                     color = "b" if color == "w" else "w"
 
-            return 200, self.state(room_id, room, color, now)
+            state = self.state(room_id, room, color, now)
+            if action is None and re.fullmatch(r"[0-9]{1,10}:[0-9]{1,4}", grading):
+                requested_round, cursor = map(int, grading.split(":"))
+                if requested_round == room["round"] and cursor <= len(room["grades"]):
+                    state["analysis"] = self._analysis(room_id, room, cursor)
+            return 200, state
 
     @classmethod
     def state(cls, room_id, room, color, now):
@@ -244,7 +310,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_json(200, capabilities)
             return True
         self.send_json(*self.duo.request(room_id, action, variant,
-                                        self.headers.get("X-Duo-Seat", ""), body))
+                                        self.headers.get("X-Duo-Seat", ""), body,
+                                        self.headers.get("X-Duo-Grades", "")))
         return True
 
     def send_json(self, status, data):

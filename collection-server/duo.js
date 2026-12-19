@@ -313,8 +313,9 @@
     controls.append(status);
   }
 
-  async function request(path, seat, body) {
+  async function request(path, seat, body, cursor) {
     var headers = { "X-Duo-Variant": variant };
+    if (cursor) headers["X-Duo-Grades"] = cursor;
     if (seat) headers["X-Duo-Seat"] = seat;
     var options = { cache: "no-store", headers: headers };
     if (body !== undefined) {
@@ -346,6 +347,7 @@
   }
 
   async function applyState(room, state) {
+    if (state.round < room.round) return;
     var prevOnline = room.online;
     var prevJoined = room.joined;
     var prevRound = room.round;
@@ -360,6 +362,7 @@
     room.rematch = state.rematch || [];
 
     if (state.round && state.round !== room.round) {
+      room.grading.reset();
       room.round = state.round;
       room.color = state.color;
       room.seed = state.seed;
@@ -378,6 +381,12 @@
       await room.board.move(move);
     }
 
+    // A rendering or storage error must never interrupt the game connection.
+    try { room.grading.receive(state.analysis); }
+    catch (error) {
+      console.error("Duo grading failed", error);
+      SFAppHooks.onGradeStatus("Unable to display server grades. Reload to retry.");
+    }
     room.online = true;
     room.over = Boolean(game.over);
     var changed = !prevOnline || prevJoined !== room.joined || prevRound !== room.round ||
@@ -400,7 +409,7 @@
     if (room.closed) return;
     room.syncing = (async function () {
       try {
-        await applyState(room, state || await request("/" + room.id, room.seat));
+        await applyState(room, state || await request("/" + room.id, room.seat, undefined, room.grading.cursor(room.round)));
       } catch (error) {
         room.online = false;
         room.closed = error.status === 404 || error.status === 403;
@@ -472,6 +481,7 @@
         rematching: false,
         online: false,
         board: window.installDuoVariant(variant),
+        grading: window.installDuoGrading(variant),
         submit: function (move) { return submit(room, move); }
       };
       game.duo = room;
