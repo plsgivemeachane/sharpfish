@@ -42,7 +42,10 @@ function outcomeClassOf(outcome) {
   return "";
 }
 function readGradeFx() {
-  try { return localStorage.getItem(GRADE_FX_KEY) !== "false"; } catch (_) { return true; }
+  try {
+    var v = localStorage.getItem(GRADE_FX_KEY);
+    return v !== "false" && v !== "0";
+  } catch (_) { return true; }
 }
 function writeGradeFx(value) {
   try { localStorage.setItem(GRADE_FX_KEY, value ? "true" : "false"); } catch (_) {}

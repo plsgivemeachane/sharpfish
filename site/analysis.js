@@ -1727,7 +1727,8 @@
   if (["classic", "expressive", "spicy"].includes(savedStyle)) $("grading-style").value = savedStyle;
   var savedElo = readStorage(ELO_KEY, "engine");
   if (["800", "1200", "1600", "2000", "engine"].includes(savedElo)) $("target-elo").value = savedElo;
-  $("grade-fx-toggle").checked = readStorage(FX_KEY, "1") !== "0";
+  var savedFx = readStorage(FX_KEY, "1");
+  $("grade-fx-toggle").checked = savedFx !== "0" && savedFx !== "false";
   $("tactical-arrows-toggle").checked = readStorage(ARROWS_KEY, "1") !== "0";
   syncBoardFxClass();
 
@@ -1760,7 +1761,7 @@
     } else if (e.key === ELO_KEY && ["800", "1200", "1600", "2000", "engine"].includes(e.newValue)) {
       $("target-elo").value = e.newValue; applyInstantRegrade();
     } else if (e.key === FX_KEY) {
-      $("grade-fx-toggle").checked = e.newValue !== "0"; syncBoardFxClass();
+      $("grade-fx-toggle").checked = e.newValue !== "0" && e.newValue !== "false"; syncBoardFxClass();
     }
   });
 
