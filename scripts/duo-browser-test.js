@@ -220,12 +220,17 @@ async function main() {
     await host.waitForFunction(() => canMove());
     await boardMove(host, "f1", "c4");
     await Promise.all([moveCount(host, 5), moveCount(guest, 5), moveCount(viewer, 5)]);
+    // Host premoves Qxf7# while the friend thinks; it is sent once Nf6 lands.
+    await host.waitForFunction(() => canPremove());
+    assert.equal(await viewer.evaluate(() => canPremove()), false, "viewers cannot premove");
+    await boardMove(host, "h5", "f7");
+    await host.waitForFunction(() => premoves.length === 1);
+    assert.equal(await host.locator("#premove-state").isVisible(), true, "premove queue shown in Duo");
     await guest.waitForFunction(() => canMove());
     await boardMove(guest, "g8", "f6");
-    await Promise.all([moveCount(host, 6), moveCount(guest, 6), moveCount(viewer, 6)]);
-    await host.waitForFunction(() => canMove());
-    await boardMove(host, "h5", "f7");
     await Promise.all([moveCount(host, 7), moveCount(guest, 7), moveCount(viewer, 7)]);
+    assert.equal(await guest.evaluate(() => game.moves[6]), "h5f7", "premove reached the friend");
+    assert.equal(await host.evaluate(() => premoves.length), 0);
     assert.match(await viewer.locator("#status").textContent(), /checkmate/i);
 
     // Rematch flow: Host clicks Rematch, Guest accepts -> colors swap & Viewer follows Round 2 live!
@@ -287,7 +292,7 @@ async function main() {
     await moveCount(host, 2);
     assert.equal(await host.evaluate(() => game.moves[0]), "d2d4");
     assert.deepEqual(errors, []);
-    console.log("PASS Duo short IDs/links, QR, Viewer mode, Rematch with color swap, dedicated multiplayer UI, reconnect, refresh, and return to bots");
+    console.log("PASS Duo short IDs/links, QR, Viewer mode, Rematch with color swap, dedicated multiplayer UI, premoves, reconnect, refresh, and return to bots");
   } finally {
     await browser.close();
   }
