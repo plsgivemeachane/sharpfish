@@ -649,4 +649,32 @@ assert(insights.awards.chaosRating > 0 && insights.awards.chaosRating <= 100);
 assert(insights.awards.playstyle.w.title && insights.awards.playstyle.w.subtitle);
 assert(insights.awards.playstyle.b.title && insights.awards.playstyle.b.subtitle);
 
-console.log("PASS grading v2: 36 canonical grades, opening book, WDL/Elo model, all special detectors, 2-ply/3-ply reclassifyGame, cache stability, and gameInsights");
+// ============================================================ 13. Move Guide Book (all 36 grades have rules + legal verified example)
+assert(core.GRADE_GUIDE && typeof core.GRADE_GUIDE === "object", "GRADE_GUIDE exported");
+assert.equal(Object.keys(core.GRADE_GUIDE).length, 36, "GRADE_GUIDE covers all 36 grades");
+for (const key of core.ALL_LABELS) {
+  const g = core.GRADE_GUIDE[key];
+  assert(g && g.howToAcquire && g.howToAcquire.length > 15, `GRADE_GUIDE[${key}] has howToAcquire`);
+  assert(Array.isArray(g.requirements) && g.requirements.length >= 1, `GRADE_GUIDE[${key}] has requirements`);
+  assert(g.tip && g.tip.length > 10, `GRADE_GUIDE[${key}] has tip`);
+  assert(g.example && g.example.fen && Array.isArray(g.example.moves) && g.example.moves.length >= 1, `GRADE_GUIDE[${key}] has at least one example`);
+  assert(Number.isInteger(g.example.targetIdx) && g.example.targetIdx >= 0 && g.example.targetIdx < g.example.moves.length, `GRADE_GUIDE[${key}] targetIdx in range`);
+  let cur = core.positionFromFen(g.example.fen);
+  for (const m of g.example.moves) cur = core.stepPosition(cur, m);
+  assert(cur && cur.fen, `GRADE_GUIDE[${key}] example moves replay cleanly`);
+}
+// Pure-JS stepPosition castling & en passant checks
+const epStart = core.positionFromFen("rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3");
+const epAfter = core.stepPosition(epStart, "e5d6");
+assert.equal(epAfter.board.d5, undefined, "en passant removes captured pawn");
+assert.equal(epAfter.board.d6, "P");
+assert.equal(epAfter.san, "exd6");
+
+// Stockfish piece-count compatibility check
+assert.equal(core.stockfishSupportError(core.positionFromFen(core.START_FEN).board), null);
+assert.equal(core.stockfishSupportError(core.positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPP2/RNQQKQNR w KQkq - 0 1").board), null, "3Q + 6P is Stockfish-compatible");
+assert.equal(core.stockfishSupportError(core.positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/QQQQQQQQ/3QK3 w kq - 0 1").board), null, "9Q + 0P is Stockfish-compatible");
+assert.match(core.stockfishSupportError(core.positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNQQKQNR w KQkq - 0 1").board), /remove 2 White pawns/i, "3Q + 8P reports exact Stockfish limit");
+assert.match(core.stockfishSupportError(core.positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/QQQQQQQQ/QQQQKQQQ w kq - 0 1").board), /remove 6 White/i, "15Q + 0P reports exact Stockfish limit");
+
+console.log("PASS grading v2: 36 canonical grades, opening book, WDL/Elo model, all special detectors, 2-ply/3-ply reclassifyGame, cache stability, gameInsights, and 36 Guide Book examples");

@@ -17,6 +17,9 @@
     <span class="site-name">Sharpfish</span>
     <span class="tagline">Analyze the decisions.</span>
   </a>
+  <div class="top-actions">
+    <a id="header-guide-btn" class="btn btn-sm guide-header-btn" href="guide.html" title="Open the full Move Guide Book with interactive verified examples for all 36 moves">Move Guide Book</a>
+  </div>
 </header>
 
 <main class="layout">
@@ -28,18 +31,71 @@
     </div>
     <div class="player-tag" id="tag-bottom"><span class="tag-side w"></span><span class="tag-name">White</span><span class="tag-material"></span></div>
     <div class="row nav" aria-label="Replay">
-      <button id="first" class="btn" type="button" title="First position (Home)" aria-label="First position"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM13 3v10L6 8z" fill="currentColor"/></svg></button>
+      <button id="first" class="btn" type="button" title="First position (Home / ↑)" aria-label="First position"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM13 3v10L6 8z" fill="currentColor"/></svg></button>
       <button id="prev" class="btn" type="button" title="Previous move (←)" aria-label="Previous move"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3v10L4 8z" fill="currentColor"/></svg></button>
       <span id="position-label" class="position-label">Position 0 / 0</span>
       <button id="next" class="btn" type="button" title="Next move (→)" aria-label="Next move"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10l7-5z" fill="currentColor"/></svg></button>
-      <button id="last" class="btn" type="button" title="Last position (End)" aria-label="Last position"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2zM3 3v10l7-5z" fill="currentColor"/></svg></button>
+      <button id="last" class="btn" type="button" title="Last position (End / ↓)" aria-label="Last position"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2zM3 3v10l7-5z" fill="currentColor"/></svg></button>
     </div>
     <div class="row board-tools" aria-label="Board tools">
       <button id="flip" class="btn" type="button" title="Flip board (F)" aria-pressed="false">Flip board</button>
+      <button id="new-board" class="btn" type="button" title="Start a fresh playable analysis board from the starting position">New board</button>
+      <button id="setup-position" class="btn" type="button" aria-pressed="false" title="Edit pieces on the board to analyze from any custom position">From position</button>
       <button id="alternative-move" class="btn" type="button" aria-pressed="false" disabled>Alternative move</button>
       <button id="trap-move" class="btn" type="button" aria-pressed="false" disabled hidden>See trap</button>
     </div>
     <p id="alternative-status" class="hint alternative-status" role="status" hidden></p>
+
+    <section id="position-editor" class="card editor-card" aria-labelledby="editor-heading" hidden>
+      <div class="editor-head">
+        <h2 id="editor-heading" class="card-title">From position — Board editor</h2>
+        <div class="editor-presets">
+          <button id="editor-start" class="link-btn" type="button">Starting</button>
+          <button id="editor-kings" class="link-btn" type="button">Kings only</button>
+          <button id="editor-clear" class="link-btn" type="button">Clear</button>
+        </div>
+      </div>
+      <div class="editor-palette" role="group" aria-label="Piece palette">
+        <div class="palette-row palette-tools">
+          <button class="palette-btn active" type="button" data-tool="move" aria-pressed="true" title="Drag pieces on the board to move them">Move</button>
+          <button class="palette-btn" type="button" data-tool="erase" aria-pressed="false" title="Click squares (or right-click) to remove pieces">Erase</button>
+        </div>
+        <div class="palette-row palette-pieces" id="editor-palette-white" aria-label="White pieces"></div>
+        <div class="palette-row palette-pieces" id="editor-palette-black" aria-label="Black pieces"></div>
+      </div>
+      <div class="editor-options">
+        <label class="editor-opt">Side to move
+          <select id="editor-turn">
+            <option value="w">White</option>
+            <option value="b">Black</option>
+          </select>
+        </label>
+        <div class="editor-castling" role="group" aria-label="Castling rights">
+          <span class="editor-opt-label">Castling</span>
+          <label class="castle-chk"><input id="ed-castle-K" type="checkbox" checked> W O-O</label>
+          <label class="castle-chk"><input id="ed-castle-Q" type="checkbox" checked> W O-O-O</label>
+          <label class="castle-chk"><input id="ed-castle-k" type="checkbox" checked> B O-O</label>
+          <label class="castle-chk"><input id="ed-castle-q" type="checkbox" checked> B O-O-O</label>
+        </div>
+        <label class="editor-opt">En passant
+          <select id="editor-ep">
+            <option value="-">None</option>
+          </select>
+        </label>
+      </div>
+      <div class="editor-fen-row">
+        <label class="editor-fen-label" for="editor-fen">FEN</label>
+        <input id="editor-fen" class="editor-fen-input" type="text" spellcheck="false" autocomplete="off" aria-label="Position FEN">
+        <button id="editor-copy-fen" class="btn btn-sm" type="button" title="Copy FEN to clipboard">Copy</button>
+      </div>
+      <p id="editor-warning" class="warning" role="status" hidden></p>
+      <p id="editor-error" class="error" role="alert" hidden></p>
+      <div class="row editor-actions">
+        <button id="editor-apply" class="btn primary" type="button">Analyze from position</button>
+        <button id="editor-cancel" class="btn" type="button">Cancel</button>
+      </div>
+      <p class="hint editor-hint">Select a piece to place it on click, drag existing pieces to move them, or right-click any square to erase.</p>
+    </section>
 
     <section id="puzzle-banner" class="card puzzle-banner" aria-live="polite" hidden>
       <div class="puzzle-head">
@@ -76,8 +132,12 @@
       <div id="eval-graph-wrap" class="eval-graph-wrap" hidden>
         <svg id="eval-graph" class="eval-graph" viewBox="0 0 320 84" role="img" aria-label="Evaluation graph across moves"></svg>
       </div>
+      <div id="moves-col-head" class="moves-col-head" aria-hidden="true" hidden>
+        <span>White</span>
+        <span>Black</span>
+      </div>
       <ol id="moves" class="moves" aria-label="Analyzed moves"></ol>
-      <p id="moves-empty" class="moves-empty">No game loaded. The board shows the starting position.</p>
+      <p id="moves-empty" class="moves-empty">Play any move on the board, paste a PGN, or edit a custom position.</p>
       <div id="counts" class="counts"></div>
       <div id="move-detail" class="detail">Select a move to see its analysis.</div>
     </section>
@@ -170,18 +230,28 @@
   <div class="guide-dialog">
     <div class="guide-header">
       <div class="guide-title-wrap">
-        <h2 id="guide-modal-title" class="guide-title">Move Grades Guide</h2>
+        <h2 id="guide-modal-title" class="guide-title">Move Guide Book</h2>
         <span id="guide-count" class="guide-count">36 grades</span>
+        <a class="link-btn" href="guide.html">Open full page →</a>
       </div>
       <button id="guide-modal-close" class="guide-close" type="button" aria-label="Close grades guide">&times;</button>
     </div>
     <div class="guide-toolbar">
-      <input id="guide-search" class="guide-search" type="search" placeholder="Search grades (e.g. Blorn, Tricky, Swindle, Oracle…)" aria-label="Search move grades">
+      <input id="guide-search" class="guide-search" type="search" placeholder="Search moves & rules (e.g. Brilliant, Blorn, Swindle, Underpromotion…)" aria-label="Search move grades">
       <div class="guide-filters" role="group" aria-label="Filter by grading style">
         <button class="guide-filter active" type="button" data-style="all" aria-pressed="true">All</button>
         <button class="guide-filter" type="button" data-style="classic" aria-pressed="false">Classic</button>
         <button class="guide-filter" type="button" data-style="expressive" aria-pressed="false">Expressive</button>
         <button class="guide-filter" type="button" data-style="spicy" aria-pressed="false">Spicy</button>
+      </div>
+      <div class="guide-cat-filters" role="group" aria-label="Filter by category">
+        <button class="guide-cat-filter active" type="button" data-cat="all" aria-pressed="true">All types</button>
+        <button class="guide-cat-filter" type="button" data-cat="positive" aria-pressed="false">Positive</button>
+        <button class="guide-cat-filter" type="button" data-cat="trap" aria-pressed="false">Traps</button>
+        <button class="guide-cat-filter" type="button" data-cat="negative" aria-pressed="false">Negative</button>
+        <button class="guide-cat-filter" type="button" data-cat="objective" aria-pressed="false">Objective</button>
+        <button class="guide-cat-filter" type="button" data-cat="context" aria-pressed="false">Context</button>
+        <button class="guide-cat-filter" type="button" data-cat="clock" aria-pressed="false">Clock</button>
       </div>
     </div>
     <div id="guide-body" class="guide-body"></div>

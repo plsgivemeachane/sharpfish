@@ -117,15 +117,94 @@
     gradeAnalyzer: null, gradeToken: 0, grading: false, paused: false,
     evalAnalyzer: null, evalToken: 0, evalTimer: 0, evalBusy: false,
     shownKey: null, shownBoard: null, shownRecordId: null, shownFlipped: false, lastNav: 0,
+    noAnimSq: null, snapAnim: null,
     shapes: [], drawing: null,
     alternative: null, alternativeAnalyzer: null, alternativeToken: 0, alternativePending: false,
     trapPreview: null, trapAnalyzer: null, trapToken: 0, trapPending: false,
-    puzzle: null, puzzleAnalyzer: null, puzzleToken: 0, puzzleDrag: null,
-    variation: null, inVariation: false, varSelectedSq: null, varDrag: null, varPromoPending: null,
+    puzzle: null, puzzleAnalyzer: null, puzzleToken: 0,
+    mainBranches: Object.create(null), nodeById: Object.create(null),
+    activeNodeId: null, lastActiveNodeId: null,
+    varSelectedSq: null, varPromoPending: null, varPending: false, varAnalyzer: null,
     varGradeAnalyzer: null, varGradeToken: 0,
-    guideStyle: "all", guideSearch: "", guideLastFocus: null,
+    drag: null,
+    editor: null,
+    guideStyle: "all", guideCat: "all", guideSearch: "", guideLastFocus: null,
     resumeGradingOnRestore: false
   };
+  var scratchSeq = 0;
+
+  function activeNode() {
+    return state.activeNodeId != null ? (state.nodeById[state.activeNodeId] || null) : null;
+  }
+  function inVariation() { return !!activeNode(); }
+  function hasBranchesAt(ply) {
+    var list = state.mainBranches[ply];
+    return !!(list && list.length);
+  }
+  function hasAnyBranches() {
+    return Object.keys(state.mainBranches).some(function (k) { return state.mainBranches[k] && state.mainBranches[k].length > 0; });
+  }
+  function nodePath(node) {
+    var path = [];
+    var cur = node;
+    while (cur) {
+      path.push(cur);
+      cur = cur.parentType === "node" ? state.nodeById[cur.parentId] : null;
+    }
+    path.reverse();
+    return path;
+  }
+  function rootOfNode(node) {
+    var cur = node;
+    while (cur && cur.parentType === "node") cur = state.nodeById[cur.parentId];
+    return cur || null;
+  }
+  function firstTreeNode() {
+    var plys = Object.keys(state.mainBranches).map(Number).sort(function (a, b) { return a - b; });
+    for (var i = 0; i < plys.length; i++) {
+      var list = state.mainBranches[plys[i]];
+      if (list && list.length) return list[0];
+    }
+    return null;
+  }
+  function allBranchNodes() {
+    var out = [];
+    function walk(list) {
+      if (!list) return;
+      for (var i = 0; i < list.length; i++) {
+        out.push(list[i]);
+        walk(list[i].children);
+      }
+    }
+    Object.keys(state.mainBranches).map(Number).sort(function (a, b) { return a - b; }).forEach(function (p) {
+      walk(state.mainBranches[p]);
+    });
+    return out;
+  }
+  function totalBranchCount() {
+    var count = 0;
+    function walk(list) {
+      if (!list) return;
+      for (var i = 0; i < list.length; i++) {
+        var n = list[i];
+        while (n) {
+          if (n.children.length > 1) {
+            count += n.children.length - 1;
+            for (var c = 1; c < n.children.length; c++) walk([n.children[c]]);
+          }
+          n = n.children[0] || null;
+        }
+      }
+    }
+    Object.keys(state.mainBranches).forEach(function (k) {
+      var list = state.mainBranches[k];
+      if (list && list.length) {
+        count += list.length;
+        walk(list);
+      }
+    });
+    return count;
+  }
 
   // ------------------------------------------------------------ Settings helpers
   function readStorage(key, fallback) {
@@ -161,13 +240,13 @@
     return out;
   }
   function boardAt(record, ply) {
+    if (state.editor) return state.editor.board;
     if (state.puzzle) {
       if (state.puzzle.previewBoard) return state.puzzle.previewBoard;
       return boardAtRaw(record, state.puzzle.current().index);
     }
-    if (state.inVariation && state.variation && state.variation.cursor > 0) {
-      return state.variation.boards[state.variation.cursor].board;
-    }
+    var cur = activeNode();
+    if (cur && cur.boardSnap) return cur.boardSnap.board;
     if (state.trapPreview && record === state.record && ply === state.ply) return state.trapPreview.position.board;
     if (state.alternative && record === state.record && ply === state.ply) return state.alternative.position.board;
     return boardAtRaw(record, ply);
@@ -239,26 +318,25 @@
     reclassifyVariationGrades();
   }
   function reclassifyVariationGrades() {
-    var v = state.variation;
-    if (!v || !window.SFAnalysis) return;
-    v.displayGrades = {};
+    if (!state.record || !window.SFAnalysis) return;
     var style = currentStyle(), targetElo = currentTargetElo(), special = specialOn();
-    var built = buildVariationRecord(v);
-    Object.keys(v.grades || {}).forEach(function (k) {
-      var idx = Number(k), raw = v.grades[k];
-      if (!raw || raw.unavailable) return;
+    allBranchNodes().forEach(function (node) {
+      var raw = node.grade;
+      if (!raw || raw.unavailable) { node.displayGrade = null; return; }
       if (hasReclassifiableData(raw) && typeof SFAnalysis.reclassifyMove === "function") {
-        v.displayGrades[idx] = SFAnalysis.reclassifyMove(raw, built.record, built.offset + idx, {
+        var built = buildNodeRecord(node);
+        node.displayGrade = SFAnalysis.reclassifyMove(raw, built.record, built.moveIndex, {
           style: style, targetElo: targetElo, specialMoves: special
         });
       } else {
-        v.displayGrades[idx] = raw;
+        node.displayGrade = raw;
       }
     });
   }
   function activeVariationGrade() {
-    if (!state.inVariation || !state.variation || state.variation.cursor <= 0 || !$("grade-toggle").checked) return null;
-    var g = state.variation.displayGrades[state.variation.cursor - 1] || state.variation.grades[state.variation.cursor - 1];
+    var cur = activeNode();
+    if (!cur || !$("grade-toggle").checked) return null;
+    var g = cur.displayGrade || cur.grade;
     return g && !g.unavailable ? g : null;
   }
   function shownGrade(index) {
@@ -311,38 +389,51 @@
         el = target && target.querySelector(".piece:not(.captured)");
         if (!el) return;
         if (a.type === "appear") { el.animate([{ opacity: 0 }, { opacity: 1 }], opts); return; }
+        if (a.type === "slide" && state.noAnimSq && a.to === state.noAnimSq) return;
         var p = sqXY(a.from), q = sqXY(a.to);
         el.classList.add("moving");
         anim = el.animate([{ transform: "translate(" + (p.x - q.x) * size + "px," + (p.y - q.y) * size + "px)" }, { transform: "none" }], opts);
         anim.onfinish = function () { el.classList.remove("moving"); };
       }
     });
+    state.noAnimSq = null;
+  }
+  function runSnapBack(sq, dx, dy) {
+    if (reduceMotion()) return;
+    var cell = squareEl(sq);
+    var el = cell && cell.querySelector(".piece:not(.captured)");
+    if (!el) return;
+    el.classList.add("moving");
+    var anim = el.animate([{ transform: "translate(" + dx + "px," + dy + "px)" }, { transform: "none" }],
+      { duration: 160, easing: "cubic-bezier(0.25, 0.8, 0.25, 1)" });
+    anim.onfinish = anim.oncancel = function () { el.classList.remove("moving"); };
   }
 
   function lastMoveSquares() {
+    if (state.editor) return [];
     if (state.puzzle) {
       if (state.puzzle.solvedMove) return [state.puzzle.solvedMove.slice(0, 2), state.puzzle.solvedMove.slice(2, 4)];
       var pi = state.puzzle.current().index;
       var prev = pi > 0 && state.record && state.record.moves[pi - 1];
       return prev ? [prev.slice(0, 2), prev.slice(2, 4)] : [];
     }
-    if (state.inVariation && state.variation && state.variation.cursor > 0) {
-      var vm = state.variation.moves[state.variation.cursor - 1];
-      return vm ? [vm.slice(0, 2), vm.slice(2, 4)] : [];
-    }
+    var cur = activeNode();
+    if (cur) return [cur.uci.slice(0, 2), cur.uci.slice(2, 4)];
     var move = state.trapPreview ? state.trapPreview.move :
       state.alternative ? state.alternative.move :
       state.record && state.ply > 0 && state.record.moves[state.ply - 1];
     return move ? [move.slice(0, 2), move.slice(2, 4)] : [];
   }
   function checkSquare(board) {
+    if (state.editor) return null;
     if (state.puzzle) {
       var pSnap = state.puzzle.previewSnap || (state.record && state.record.boards && state.record.boards[state.puzzle.current().index]);
       if (!pSnap || !pSnap.inCheck) return null;
       var pk = pSnap.turn === "w" ? "K" : "k";
       return Object.keys(board).find(function (s) { return board[s] === pk; }) || null;
     }
-    var snap = (state.inVariation && state.variation && state.variation.cursor > 0) ? state.variation.boards[state.variation.cursor] :
+    var cur = activeNode();
+    var snap = cur ? cur.boardSnap :
       state.trapPreview ? state.trapPreview.position :
       state.alternative ? state.alternative.position :
       state.record && state.record.boards && state.record.boards[state.ply];
@@ -352,14 +443,16 @@
   }
 
   function renderBoard(triggerFx) {
-    var rec = state.record;
-    var modeKey = state.puzzle ? ("puzzle|" + state.puzzle.idx + "|" + (state.puzzle.solvedMove || (state.puzzle.previewMove || "base"))) :
-      state.inVariation && state.variation ? ("var|" + state.variation.branchPly + "|" + state.variation.cursor + "|" + state.variation.moves.slice(0, state.variation.cursor).join(",")) :
+    var rec = state.record, cur = activeNode();
+    var modeKey = state.editor ? ("editor|" + state.editor.rev) :
+      state.puzzle ? ("puzzle|" + state.puzzle.idx + "|" + (state.puzzle.solvedMove || (state.puzzle.previewMove || "base"))) :
+      cur ? ("node|" + cur.id) :
       state.trapPreview ? ("trap|" + state.trapPreview.move) :
       state.alternative ? ("alt|" + state.alternative.move) : "played";
     var key = (rec ? rec.id : "start") + "|" + state.ply + "|" + (state.flipped ? "b" : "w") + "|" + modeKey;
     $("board").classList.toggle("puzzle-active", !!state.puzzle);
     $("board").classList.toggle("interactive-ready", canInteractiveMove());
+    $("board").classList.toggle("editor-active", !!state.editor);
     syncBoardFxClass();
     if (key === state.shownKey) {
       updateOverlay(triggerFx);
@@ -371,7 +464,7 @@
       return;
     }
     var board = boardAt(rec, state.ply), el = $("board");
-    var animate = state.shownBoard && !reduceMotion() && state.shownRecordId === (rec && rec.id) && state.shownFlipped === state.flipped;
+    var animate = !state.editor && state.shownBoard && !reduceMotion() && state.shownRecordId === (rec && rec.id) && state.shownFlipped === state.flipped;
     var now = performance.now(), duration = now - state.lastNav < ANIM_MS ? QUICK_MS : ANIM_MS;
     var anims = animate ? diffAnims(state.shownBoard, board) : [];
     el.getAnimations && el.getAnimations({ subtree: true }).forEach(function (a) { a.cancel(); });
@@ -407,8 +500,9 @@
     el.appendChild(svg);
 
     if (anims.length) applyAnims(anims, duration);
+    else state.noAnimSq = null;
     state.lastNav = now;
-    state.shownKey = key; state.shownBoard = board; state.shownRecordId = rec && rec.id; state.shownFlipped = state.flipped;
+    state.shownKey = key; state.shownBoard = Object.assign({}, board); state.shownRecordId = rec && rec.id; state.shownFlipped = state.flipped;
     $("evalbar").classList.toggle("flipped", state.flipped);
     $("flip").setAttribute("aria-pressed", String(state.flipped));
     updateOverlay(triggerFx);
@@ -423,11 +517,11 @@
     var board = $("board");
     board.querySelectorAll(".move-grade-overlay").forEach(function (n) { n.remove(); });
     delete board.dataset.grade;
-    if (state.alternative || state.trapPreview || state.puzzle) return;
-    var grade, move;
-    if (state.inVariation && state.variation && state.variation.cursor > 0) {
+    if (state.editor || state.alternative || state.trapPreview || state.puzzle) return;
+    var grade, move, cur = activeNode();
+    if (cur) {
       grade = activeVariationGrade();
-      move = state.variation.moves[state.variation.cursor - 1];
+      move = cur.uci;
     } else {
       var index = state.ply - 1;
       grade = shownGrade(index);
@@ -474,6 +568,7 @@
   }
   function drawTacticalArrows() {
     var svg = $("tactical-shapes"); if (!svg) return;
+    if (state.editor) { svg.innerHTML = ""; return; }
     var list = [];
     if (state.puzzle) {
       var pItem = state.puzzle.current();
@@ -496,10 +591,10 @@
       svg.innerHTML = "";
       return;
     }
-    var grade, played;
-    if (state.inVariation && state.variation && state.variation.cursor > 0) {
+    var grade, played, cur = activeNode();
+    if (cur) {
       grade = activeVariationGrade();
-      played = state.variation.moves[state.variation.cursor - 1];
+      played = cur.uci;
     } else {
       var index = state.ply - 1, rec = state.record;
       grade = shownGrade(index);
@@ -543,10 +638,65 @@
     drawShapes();
   }
 
+  // ------------------------------------------------------------ Piece pickup & drag animation (matches play page)
+  function startPieceDrag(mode, sq, e, wasSelected, pieceOverride) {
+    endPieceDrag();
+    var sqEl = sq ? squareEl(sq) : null;
+    var img = sqEl ? sqEl.querySelector(".piece:not(.captured)") : null;
+    var boardRect = $("board").getBoundingClientRect();
+    var size = sqEl ? sqEl.getBoundingClientRect().width : (boardRect.width / 8 || 64);
+    var ghost;
+    if (img) {
+      ghost = img.cloneNode();
+    } else if (pieceOverride) {
+      ghost = document.createElement("img");
+      ghost.src = pieceAsset(pieceOverride);
+      ghost.alt = "";
+    } else {
+      return;
+    }
+    ghost.className = "ghost";
+    ghost.style.width = ghost.style.height = size + "px";
+    ghost.style.left = e.clientX + "px";
+    ghost.style.top = e.clientY + "px";
+    document.body.appendChild(ghost);
+    document.body.classList.add("grabbing");
+    if (img) img.classList.add("dragging");
+    if (!reduceMotion() && img) {
+      var r = img.getBoundingClientRect();
+      var ox = r.left + r.width / 2 - e.clientX, oy = r.top + r.height / 2 - e.clientY;
+      ghost.animate([
+        { transform: "translate(calc(-50% + " + ox + "px), calc(-50% + " + oy + "px)) scale(1)" },
+        { transform: "translate(-50%, -50%) scale(1.15)" }
+      ], { duration: 120, easing: "ease-out" });
+    }
+    state.drag = {
+      mode: mode, from: sq, piece: pieceOverride || null, img: img, ghost: ghost,
+      x: e.clientX, y: e.clientY, moved: false, wasSelected: !!wasSelected,
+      pointerId: e.pointerId, over: null
+    };
+  }
+  function endPieceDrag() {
+    var d = state.drag;
+    if (!d) return null;
+    state.drag = null;
+    if (d.ghost) d.ghost.remove();
+    document.body.classList.remove("grabbing");
+    if (d.img) d.img.classList.remove("dragging");
+    if (d.over) d.over.classList.remove("drag-over");
+    return d;
+  }
+
   var boardEl = $("board");
   boardEl.addEventListener("contextmenu", function (e) { e.preventDefault(); });
   boardEl.addEventListener("pointerdown", function (e) {
     var cell = e.target.closest(".sq");
+    if (state.editor) {
+      if (!cell) return;
+      e.preventDefault();
+      handleEditorPointerDown(cell.dataset.sq, e);
+      return;
+    }
     var draws = e.button === 2;
     if (draws && cell) {
       e.preventDefault();
@@ -564,36 +714,86 @@
       handleVarPointerDown(cell.dataset.sq, e);
     }
   });
-  boardEl.addEventListener("pointermove", function (e) {
-    if (!state.drawing) return;
-    var cell = squareAt(e.clientX, e.clientY);
-    if (cell && cell.dataset.sq !== state.drawing.to) { state.drawing.to = cell.dataset.sq; drawShapes(); }
-  });
-  boardEl.addEventListener("pointerup", function (e) {
+  function handleGlobalPointerMove(e) {
+    if (state.drawing) {
+      var dCell = squareAt(e.clientX, e.clientY);
+      if (dCell && dCell.dataset.sq !== state.drawing.to) { state.drawing.to = dCell.dataset.sq; drawShapes(); }
+      return;
+    }
+    var d = state.drag;
+    if (!d || (d.pointerId != null && e.pointerId != null && e.pointerId !== d.pointerId)) return;
+    if (d.ghost) {
+      d.ghost.style.left = e.clientX + "px";
+      d.ghost.style.top = e.clientY + "px";
+    }
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
+    d.moved = true;
+    var over = squareAt(e.clientX, e.clientY);
+    if (over !== d.over) {
+      if (d.over) d.over.classList.remove("drag-over");
+      if (over) over.classList.add("drag-over");
+      d.over = over;
+    }
+  }
+  function handleGlobalPointerUp(e) {
     if (state.drawing && e.button === state.drawing.button) {
       var cell = squareAt(e.clientX, e.clientY); if (cell) state.drawing.to = cell.dataset.sq;
       delete state.drawing.button; finishShape();
       return;
     }
-    if (state.puzzleDrag && e.button === 0) {
-      var dragFrom = state.puzzleDrag.from;
-      state.puzzleDrag = null;
-      var dropCell = squareAt(e.clientX, e.clientY);
-      if (dropCell && dropCell.dataset.sq !== dragFrom) {
-        attemptPuzzleMove(dragFrom, dropCell.dataset.sq);
+    var d = state.drag;
+    if (!d || (e.button !== 0 && d.mode !== "editor-palette")) return;
+    endPieceDrag();
+    var target = squareAt(e.clientX, e.clientY);
+    if (d.mode === "editor-palette") {
+      if (target && d.piece) editorPlacePiece(target.dataset.sq, d.piece, false);
+      return;
+    }
+    if (d.mode === "editor-move") {
+      if (d.moved) {
+        if (target) {
+          if (target.dataset.sq !== d.from) editorMovePiece(d.from, target.dataset.sq);
+        } else {
+          editorRemovePiece(d.from);
+        }
       }
       return;
     }
-    if (state.varDrag && e.button === 0) {
-      var vFrom = state.varDrag.from;
-      state.varDrag = null;
-      var vDrop = squareAt(e.clientX, e.clientY);
-      if (vDrop && vDrop.dataset.sq !== vFrom) {
-        attemptVarMove(vFrom, vDrop.dataset.sq);
+    if (d.mode === "puzzle") {
+      if (d.moved) {
+        if (target && target.dataset.sq !== d.from && attemptPuzzleMove(d.from, target.dataset.sq, true)) return;
+        if (d.img) {
+          var pr = d.img.getBoundingClientRect();
+          runSnapBack(d.from, e.clientX - (pr.left + pr.width / 2), e.clientY - (pr.top + pr.height / 2));
+        }
+      } else if (d.wasSelected && state.puzzle) {
+        state.puzzle.selectedSq = null;
+        updatePuzzleHighlights();
+      }
+      return;
+    }
+    if (d.mode === "var") {
+      if (d.moved) {
+        if (target && target.dataset.sq !== d.from && attemptVarMove(d.from, target.dataset.sq, true)) return;
+        if (d.img) {
+          var vr = d.img.getBoundingClientRect();
+          runSnapBack(d.from, e.clientX - (vr.left + vr.width / 2), e.clientY - (vr.top + vr.height / 2));
+        }
+      } else if (d.wasSelected) {
+        state.varSelectedSq = null;
+        updateVarHighlights();
       }
     }
+  }
+  window.addEventListener("pointermove", handleGlobalPointerMove);
+  window.addEventListener("pointerup", handleGlobalPointerUp);
+  ["pointercancel", "lostpointercapture"].forEach(function (type) {
+    boardEl.addEventListener(type, function () {
+      state.drawing = null;
+      endPieceDrag();
+      drawShapes();
+    });
   });
-  boardEl.addEventListener("pointercancel", function () { state.drawing = null; state.puzzleDrag = null; state.varDrag = null; drawShapes(); });
 
   // ------------------------------------------------------------ Interactive SVG Eval Graph
   function evalCpFromRaw(rawObj) {
@@ -705,12 +905,18 @@
     goTo(Math.round(frac * moveCount()));
   });
 
-  // ------------------------------------------------------------ Move list & Rich Coaching Card
+  // ------------------------------------------------------------ Move list (2-column + multi-branch tree) & Rich Coaching Card
   function renderMoves() {
     var list = $("moves"), rec = state.record, focused = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.ply : null;
     list.textContent = "";
-    $("moves-empty").hidden = !!(rec && rec.moves.length);
-    $("moves-empty").textContent = rec ? "This game has no moves." : "No game loaded. The board shows the starting position.";
+    var hasMoves = !!(rec && rec.moves.length);
+    var hasBranches = hasAnyBranches();
+    $("moves-col-head").hidden = !(hasMoves || hasBranches);
+    $("moves-empty").hidden = hasMoves || hasBranches;
+    $("moves-empty").textContent = !rec ? "Play any move on the board, paste a PGN, or edit a custom position." :
+      rec.isScratch && rec.startFen ? "From position — play any move on the board to begin analyzing." :
+      rec.isScratch ? "Play any move on the board (White or Black), paste a PGN, or click From position." :
+      "This game has no moves.";
     var counts = { w: {}, b: {} }, showGrades = $("grade-toggle").checked;
     if (!rec) {
       $("counts").textContent = "";
@@ -720,17 +926,30 @@
       return;
     }
     var start = rec.startFen ? SFAnalysis.parseBoard(rec.startFen) : { turn: "w", fullmove: 1 }, offset = start.turn === "b" ? 1 : 0;
-    function appendVariationRow() {
-      var v = state.variation;
-      if (!v || !v.moves.length) return;
-      var vli = document.createElement("li");
-      vli.className = "variation-row";
+
+    function buildBranchBlock(rootNode) {
+      var block = document.createElement("div");
+      block.className = "variation-branch";
+      block.dataset.branchRoot = String(rootNode.id);
+
+      var lineEl = document.createElement("div");
+      lineEl.className = "variation-line";
       var wrap = document.createElement("div");
       wrap.className = "variation-moves";
-      for (var vi = 0; vi < v.moves.length; vi++) {
-        var absPly = v.branchPly + vi;
-        var isBlack = ((absPly + offset) % 2) === 1;
-        var moveNum = start.fullmove + Math.floor((absPly + offset) / 2);
+
+      var spine = [];
+      var cur = rootNode;
+      while (cur) {
+        spine.push(cur);
+        cur = cur.children[0] || null;
+      }
+
+      var subContainers = [];
+      for (var vi = 0; vi < spine.length; vi++) {
+        var node = spine[vi];
+        var zeroPly = node.absPly - 1;
+        var isBlack = ((zeroPly + offset) % 2) === 1;
+        var moveNum = start.fullmove + Math.floor((zeroPly + offset) / 2);
         if (!isBlack || vi === 0) {
           var numSpan = document.createElement("span");
           numSpan.className = "var-num";
@@ -739,9 +958,10 @@
         }
         var btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "var-move" + (state.inVariation && v.cursor === vi + 1 ? " active" : "");
+        btn.className = "var-move" + (state.activeNodeId === node.id ? " active" : "");
+        btn.dataset.nodeId = String(node.id);
         btn.dataset.varStep = String(vi + 1);
-        var vg = showGrades ? (v.displayGrades[vi] || v.grades[vi]) : null;
+        var vg = showGrades ? (node.displayGrade || node.grade) : null;
         if (vg && !vg.unavailable) {
           var vKey = gradeKey(vg);
           var vIcon = document.createElement("img");
@@ -752,37 +972,76 @@
           btn.appendChild(vIcon);
         }
         var sanSpan = document.createElement("span");
-        sanSpan.textContent = v.san[vi] || v.moves[vi];
+        sanSpan.textContent = node.san || node.uci;
         btn.appendChild(sanSpan);
-        (function (step) {
-          btn.onclick = function () { goToVariation(step); };
-        })(vi + 1);
+        (function (nodeId) {
+          btn.onclick = function () { if (state.puzzle) exitPuzzle(); goToNode(nodeId); };
+        })(node.id);
         wrap.appendChild(btn);
+
+        if (node.children.length > 1) {
+          for (var ci = 1; ci < node.children.length; ci++) {
+            subContainers.push(node.children[ci]);
+          }
+        }
       }
+
       var clearBtn = document.createElement("button");
       clearBtn.type = "button";
       clearBtn.className = "var-clear";
-      clearBtn.title = "Clear variation";
-      clearBtn.setAttribute("aria-label", "Clear variation");
+      clearBtn.title = "Delete this branch";
+      clearBtn.setAttribute("aria-label", "Delete branch");
       clearBtn.textContent = "×";
-      clearBtn.onclick = function () {
-        var backPly = v.branchPly;
-        clearVariation();
-        state.ply = backPly;
-        render(true);
-        scheduleEval();
-      };
-      vli.append(wrap, clearBtn);
+      clearBtn.onclick = function () { deleteBranchNode(rootNode.id); };
+
+      lineEl.append(wrap, clearBtn);
+      block.appendChild(lineEl);
+
+      if (subContainers.length) {
+        var subs = document.createElement("div");
+        subs.className = "variation-sub-branches";
+        subContainers.forEach(function (subRoot) {
+          subs.appendChild(buildBranchBlock(subRoot));
+        });
+        block.appendChild(subs);
+      }
+      return block;
+    }
+
+    function appendVariationRow(ply) {
+      var roots = state.mainBranches[ply];
+      if (!roots || !roots.length) return;
+      var vli = document.createElement("li");
+      vli.className = "variation-row";
+      vli.dataset.branchPly = String(ply);
+      roots.forEach(function (rootNode) {
+        vli.appendChild(buildBranchBlock(rootNode));
+      });
       list.appendChild(vli);
     }
-    if (state.variation && state.variation.branchPly === 0 && state.variation.moves.length) {
-      appendVariationRow();
-    }
+
+    if (hasBranchesAt(0)) appendVariationRow(0);
+
     (rec.san || []).forEach(function (move, i) {
       var grade = shownGrade(i), raw = rec.grades && rec.grades[i], unavailable = showGrades && validGrade(rec, i, raw) && raw.unavailable;
-      var li = document.createElement("li"); li.dataset.ply = i + 1;
-      if (!state.inVariation && state.ply === i + 1) { li.classList.add("selected"); li.setAttribute("aria-current", "step"); }
-      var number = document.createElement("span"); number.className = "muted"; number.textContent = (start.fullmove + Math.floor((i + offset) / 2)) + (sideAt(rec, i) === "b" ? "…" : ".");
+      var side = sideAt(rec, i);
+      var isBlack = side === "b";
+      var fullNum = start.fullmove + Math.floor((i + offset) / 2);
+      var rowAlt = Math.floor((i + offset) / 2) % 2 === 1;
+
+      if (isBlack && (i === 0 || hasBranchesAt(i))) {
+        var ph = document.createElement("div");
+        ph.className = "move-placeholder" + (rowAlt ? " row-alt" : "");
+        ph.setAttribute("aria-hidden", "true");
+        ph.textContent = fullNum + ". …";
+        list.appendChild(ph);
+      }
+
+      var li = document.createElement("li");
+      li.className = "move-cell side-" + side + (rowAlt ? " row-alt" : "");
+      li.dataset.ply = i + 1;
+      if (!inVariation() && state.ply === i + 1) { li.classList.add("selected"); li.setAttribute("aria-current", "step"); }
+      var number = document.createElement("span"); number.className = "muted"; number.textContent = fullNum + (isBlack ? "…" : ".");
       var slot = document.createElement("span"); slot.className = "move-grade-slot";
       var key = grade ? gradeKey(grade) : "";
       if (grade) {
@@ -794,15 +1053,13 @@
       var displayLabel = grade ? (grade.label || (gradeMeta(key) && gradeMeta(key).label) || grade.objectiveLabel) : "";
       badge.textContent = grade ? displayLabel : unavailable ? "Unavailable" : showGrades && isSupported(rec) ? "Pending" : "—";
       badge.setAttribute("aria-label", unavailable ? raw.reason : grade ? displayLabel : showGrades ? "Grade pending" : "Grade hidden");
-      if (unavailable) badge.title = raw.reason;
-      if (grade) { var side = sideAt(rec, i); counts[side][key] = (counts[side][key] || 0) + 1; }
+      badge.title = unavailable ? raw.reason : (grade ? displayLabel : "");
+      if (grade) { counts[side][key] = (counts[side][key] || 0) + 1; }
       li.tabIndex = 0; li.setAttribute("role", "button"); li.append(number, slot, text, badge);
       li.onclick = function () { if (state.puzzle) exitPuzzle(); goTo(i + 1); };
       li.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (state.puzzle) exitPuzzle(); goTo(i + 1); } };
       list.appendChild(li);
-      if (state.variation && state.variation.branchPly === i + 1 && state.variation.moves.length) {
-        appendVariationRow();
-      }
+      if (hasBranchesAt(i + 1)) appendVariationRow(i + 1);
     });
     if (focused) { var again = list.querySelector('li[data-ply="' + focused + '"]'); if (again) again.focus({ preventScroll: true }); }
     var order = (window.SFAnalysis && SFAnalysis.ALL_LABELS) || [];
@@ -815,14 +1072,14 @@
         return (meta ? meta.label : k) + " " + counts[side][k];
       }).join(" · ") || "—";
     }
-    $("counts").textContent = showGrades ? "White: " + countText("w") + "  |  Black: " + countText("b") : "";
+    $("counts").textContent = showGrades && rec.moves.length ? "White: " + countText("w") + "  |  Black: " + countText("b") : "";
     $("next-mistake").disabled = !rec.moves.length || !showGrades;
     $("next-critical").disabled = !rec.moves.length || !showGrades || !(state.insights && state.insights.criticalMoments.length);
     $("retry-mistakes").disabled = !rec.moves.length || !showGrades || !collectMistakePuzzles().length;
   }
 
   function scrollMoveIntoView() {
-    var list = $("moves"), li = list.querySelector(state.inVariation ? ".var-move.active" : "li.selected");
+    var list = $("moves"), li = list.querySelector(inVariation() ? ".var-move.active" : "li.selected");
     if (!li) { if (state.ply === 0) list.scrollTop = 0; return; }
     var top = li.offsetTop - list.offsetTop, bottom = top + li.offsetHeight;
     if (top < list.scrollTop) list.scrollTop = top;
@@ -851,21 +1108,22 @@
   function renderDetail() {
     var detail = $("move-detail"), rec = state.record;
     detail.textContent = "";
-    if (!rec) { detail.textContent = "Import a PGN or choose a saved game."; return; }
-    if (state.inVariation && state.variation && state.variation.cursor > 0) {
-      var v = state.variation, vIdx = v.cursor - 1;
-      var vSan = v.san[vIdx] || v.moves[vIdx];
+    if (state.editor) { detail.textContent = "Editing board state. Click 'Analyze from position' when ready."; return; }
+    if (!rec) { detail.textContent = "Play any move on the board, paste a PGN, or choose a saved game."; return; }
+    var cur = activeNode();
+    if (cur) {
+      var vSan = cur.san || cur.uci;
       if (!isSupported(rec)) { detail.textContent = "Variation: " + vSan + ". Click any move in the list to return."; return; }
       if (!$("grade-toggle").checked) { detail.textContent = "Variation: " + vSan + ". Turn on grading to judge branch moves."; return; }
       var vg = activeVariationGrade();
       if (!vg) { detail.textContent = "Analyzing variation move " + vSan + "…"; return; }
-      var built = buildVariationRecord(v);
-      renderGradeCard(detail, vg, v.moves[vIdx], vSan, built.record, built.offset + vIdx);
+      var built = buildNodeRecord(cur);
+      renderGradeCard(detail, vg, cur.uci, vSan, built.record, built.moveIndex);
       return;
     }
     var unavailable = rec.grades && rec.grades[state.ply - 1];
     if ($("grade-toggle").checked && validGrade(rec, state.ply - 1, unavailable) && unavailable.unavailable) { detail.textContent = unavailable.reason; return; }
-    if (!isSupported(rec)) { detail.textContent = "Replay only: this variant's custom rules cannot be graded by standard Stockfish."; return; }
+    if (!isSupported(rec)) { detail.textContent = rec.engineUnsupportedReason || "Replay only: this variant's custom rules cannot be graded by standard Stockfish."; return; }
     if (!$("grade-toggle").checked) { detail.textContent = "Turn on grading to analyze the recorded moves."; return; }
     if (!state.ply) { detail.textContent = "Select a move or drag a piece on the board to explore."; return; }
     var g = shownGrade(state.ply - 1);
@@ -965,12 +1223,18 @@
 
   // ------------------------------------------------------------ Controls, Performance & Insights
   function renderControls() {
-    var rec = state.record, n = moveCount();
-    $("game-title").textContent = rec ? displayTitle(rec) + resultText(rec) : "Paste a PGN or open a saved game";
+    var rec = state.record, n = moveCount(), cur = activeNode();
+    $("game-title").textContent = !rec ? "Play on the board, paste a PGN, or open a saved game" :
+      rec.isScratch ? ((rec.headers && rec.headers.Event) || (rec.startFen ? "From position" : "Analysis board")) + (n ? " · " + n + (n === 1 ? " ply" : " plies") : " · play both sides") :
+      displayTitle(rec) + resultText(rec);
     var openBadge = $("opening-badge");
-    if (state.insights && state.insights.opening && state.insights.opening.name) {
+    var openingInfo = state.insights && state.insights.opening;
+    if (!openingInfo && rec && rec.moves && rec.moves.length && window.SFOpeningBook) {
+      openingInfo = SFOpeningBook.identify(rec.moves, rec.startFen);
+    }
+    if (openingInfo && openingInfo.name) {
       openBadge.hidden = false;
-      openBadge.textContent = (state.insights.opening.eco ? state.insights.opening.eco + " · " : "") + state.insights.opening.name;
+      openBadge.textContent = (openingInfo.eco ? openingInfo.eco + " · " : "") + openingInfo.name;
     } else {
       openBadge.hidden = true;
       openBadge.textContent = "";
@@ -982,14 +1246,30 @@
       tag.querySelector(".tag-side").className = "tag-side " + t[1];
       tag.querySelector(".tag-name").textContent = (white ? h.White : h.Black) || (white ? "White" : "Black");
     });
-    $("position-label").textContent = state.puzzle ? ("Puzzle " + (state.puzzle.idx + 1) + " / " + state.puzzle.list.length) :
+    var varLabel = "";
+    if (cur) {
+      var vPath = nodePath(cur), root = vPath[0];
+      var tail = cur;
+      var totalLen = vPath.length;
+      while (tail.children[0]) { tail = tail.children[0]; totalLen++; }
+      var bp = root.parentPly;
+      var startInfo = rec && rec.startFen ? SFAnalysis.parseBoard(rec.startFen) : { turn: "w", fullmove: 1 };
+      var off = startInfo.turn === "b" ? 1 : 0;
+      var bpMoveNum = bp ? (startInfo.fullmove + Math.floor((bp - 1 + off) / 2)) + (((bp - 1 + off) % 2) ? "…" : ".") : "";
+      varLabel = "Variation " + vPath.length + " / " + totalLen + (bp ? " · after " + bpMoveNum + (rec.san[bp - 1] || "") : " · from the start");
+    }
+    $("position-label").textContent = state.editor ? "Editing position" :
+      state.puzzle ? ("Puzzle " + (state.puzzle.idx + 1) + " / " + state.puzzle.list.length) :
       state.trapPreview ? ("Trap " + state.ply + " / " + n) :
-      state.inVariation && state.variation ? ("Variation " + state.variation.cursor + " / " + state.variation.moves.length + (state.variation.branchPly ? " · after " + Math.ceil(state.variation.branchPly / 2) + (state.variation.branchPly % 2 ? "." : "…") + (rec.san[state.variation.branchPly - 1] || "") : " · from the start")) :
+      cur ? varLabel :
       (state.alternative ? "Alternative " : "Position ") + state.ply + " / " + n;
-    var inVar = state.inVariation && state.variation;
-    $("first").disabled = $("prev").disabled = !!state.puzzle || !rec || (!inVar && state.ply === 0);
-    $("next").disabled = !!state.puzzle || !rec || (inVar ? state.variation.cursor >= state.variation.moves.length : state.ply >= n);
-    $("last").disabled = !!state.puzzle || !rec || (!inVar && state.ply >= n);
+    var navBlocked = !!state.puzzle || !!state.editor || !rec;
+    $("first").disabled = $("prev").disabled = navBlocked || (!cur && state.ply === 0);
+    $("next").disabled = navBlocked || (cur ? !cur.children.length : state.ply >= n);
+    $("last").disabled = navBlocked || (cur ? !cur.children.length : state.ply >= n);
+    $("setup-position").setAttribute("aria-pressed", String(!!state.editor));
+    $("setup-position").disabled = !!state.puzzle;
+    $("new-board").disabled = !!state.puzzle;
     renderAnalysisMaterial();
     $("copy").disabled = !rec;
     var supported = isSupported(rec);
@@ -1155,11 +1435,11 @@
 
   // ------------------------------------------------------------ Navigation
   function goTo(ply) {
-    if (!state.record) return;
+    if (!state.record || state.editor) return;
     ply = Math.max(0, Math.min(moveCount(), ply));
-    if (ply === state.ply && !state.inVariation && !state.alternative && !state.alternativePending && !state.trapPreview && !state.trapPending) return;
-    var previous = state.inVariation ? -1 : state.ply;
-    state.inVariation = false; state.varSelectedSq = null; state.varPromoPending = null;
+    if (ply === state.ply && !inVariation() && !state.alternative && !state.alternativePending && !state.trapPreview && !state.trapPending) return;
+    var previous = inVariation() ? -1 : state.ply;
+    state.activeNodeId = null; state.varSelectedSq = null; state.varPromoPending = null;
     clearAlternative();
     clearTrapPreview();
     state.ply = ply; state.shapes = []; state.drawing = null;
@@ -1175,7 +1455,7 @@
 
   // ------------------------------------------------------------ Alternative & Trap Previews
   function alternativeGrade() {
-    if (state.inVariation) return null;
+    if (inVariation() || state.editor) return null;
     var grade = shownGrade(state.ply - 1), rec = state.record;
     if (!isSupported(rec) || !grade) return null;
     var key = gradeKey(grade);
@@ -1222,7 +1502,7 @@
   }
 
   function trapGrade() {
-    if (state.inVariation) return null;
+    if (inVariation() || state.editor) return null;
     var grade = shownGrade(state.ply - 1), rec = state.record;
     if (!isSupported(rec) || !grade || !grade.trap || !isValidUci(grade.trap.baitMove)) return null;
     return grade;
@@ -1489,32 +1769,37 @@
       var legals = puzzleLegalMoves();
       var matches = legals.filter(function (u) { return u.slice(0, 2) === state.puzzle.selectedSq && u.slice(2, 4) === sq; });
       if (matches.length) {
-        attemptPuzzleMove(state.puzzle.selectedSq, sq);
+        attemptPuzzleMove(state.puzzle.selectedSq, sq, false);
         return;
       }
     }
     if (ownPiece) {
-      state.puzzle.selectedSq = state.puzzle.selectedSq === sq ? null : sq;
+      e.preventDefault();
+      var wasSelected = state.puzzle.selectedSq === sq;
+      state.puzzle.selectedSq = sq;
       state.puzzle.wrongSq = null;
-      state.puzzleDrag = { from: sq };
       updatePuzzleHighlights();
+      try { $("board").setPointerCapture(e.pointerId); } catch (_) { /* synthetic pointer */ }
+      startPieceDrag("puzzle", sq, e, wasSelected);
     } else {
       state.puzzle.selectedSq = null;
       updatePuzzleHighlights();
     }
   }
-  function attemptPuzzleMove(from, to) {
-    if (!state.puzzle || state.puzzle.solved || state.puzzle.pending) return;
+  function attemptPuzzleMove(from, to, fromDrag) {
+    if (!state.puzzle || state.puzzle.solved || state.puzzle.pending) return false;
     var legals = puzzleLegalMoves();
     var matches = legals.filter(function (u) { return u.slice(0, 2) === from && u.slice(2, 4) === to; });
-    if (!matches.length) { state.puzzle.selectedSq = null; updatePuzzleHighlights(); return; }
+    if (!matches.length) { state.puzzle.selectedSq = null; updatePuzzleHighlights(); return false; }
     state.puzzle.selectedSq = null;
+    if (fromDrag) state.noAnimSq = to;
     if (matches.length > 1) {
       state.puzzle.promoPending = { from: from, to: to, choices: matches };
       renderPromoPicker();
-      return;
+      return true;
     }
     evaluatePuzzleCandidate(matches[0]);
+    return true;
   }
   async function evaluatePuzzleCandidate(uci) {
     if (!state.puzzle || !state.record) return;
@@ -1599,19 +1884,20 @@
     }
   }
 
-  // ------------------------------------------------------------ Interactive analysis (variations)
-  // Moving a piece on the board branches an "alternate universe" off the
-  // shown position. The saved game never changes: the branch lives beside the
-  // move list, is graded with the same engine settings, and clicking any
-  // recorded move returns to the main line.
+  // ------------------------------------------------------------ Interactive analysis (playable board & multi-branch move tree)
+  // Moving a piece on the board plays immediately (both sides!). On a fresh
+  // scratchpad or "From position" board, playing at the end extends the main
+  // line; playing a different move anywhere creates a sibling branch without
+  // removing existing moves or sub-branches. Saved/imported PGN games are never
+  // mutated: branching creates a full multi-branch tree graded by Stockfish.
   var varSeq = 0;
   function canInteractiveMove() {
-    return !!state.record && isSupported(state.record) && !!window.SFAnalysis && !state.puzzle &&
-      !state.trapPreview && !state.trapPending && !state.alternativePending && !state.varPending;
+    return !!state.record && (isSupported(state.record) || !!state.record.isScratch) && !!window.SFAnalysis && !state.puzzle &&
+      !state.editor && !state.trapPreview && !state.trapPending && !state.alternativePending && !state.varPending;
   }
   function interactiveSnap() {
-    var v = state.variation;
-    if (state.inVariation && v && v.cursor > 0) return v.boards[v.cursor];
+    var cur = activeNode();
+    if (cur) return cur.boardSnap;
     if (state.alternative) return state.alternative.position;
     return state.record && state.record.boards && state.record.boards[state.ply];
   }
@@ -1620,24 +1906,94 @@
     if (Array.isArray(snap.legal)) return snap.legal;
     return SFAnalysis.generateLegalMoves(snap.board, snap.turn, snap.castling, snap.ep);
   }
-  function buildVariationRecord(v) {
+  function buildNodeRecord(node) {
     var rec = state.record;
+    var path = nodePath(node);
+    var root = path[0];
+    var branchPly = root.parentPly;
+    var pathMoves = path.map(function (n) { return n.uci; });
+    var pathSan = path.map(function (n) { return n.san; });
+    var pathBoards = path.map(function (n) { return n.boardSnap; });
     if (SFAnalysis.snapshotAnalysis(rec)) {
-      return { offset: 0, record: { variant: rec.variant, moves: v.moves.slice(), san: v.san.slice(), boards: v.boards.slice() } };
+      var baseSnap = root.baseSnap || rec.boards[branchPly];
+      return {
+        offset: 0,
+        moveIndex: path.length - 1,
+        evalPly: path.length,
+        record: { variant: rec.variant, moves: pathMoves, san: pathSan, boards: [baseSnap].concat(pathBoards) }
+      };
     }
-    return { offset: v.branchPly, record: {
-      startFen: rec.startFen, variant: rec.variant,
-      moves: rec.moves.slice(0, v.branchPly).concat(v.moves),
-      san: (rec.san || []).slice(0, v.branchPly).concat(v.san),
-      boards: rec.boards.slice(0, v.branchPly + 1).concat(v.boards.slice(1))
-    } };
+    return {
+      offset: branchPly,
+      moveIndex: branchPly + path.length - 1,
+      evalPly: branchPly + path.length,
+      record: {
+        startFen: rec.startFen, variant: rec.variant,
+        moves: rec.moves.slice(0, branchPly).concat(pathMoves),
+        san: (rec.san || []).slice(0, branchPly).concat(pathSan),
+        boards: rec.boards.slice(0, branchPly + 1).concat(pathBoards)
+      }
+    };
   }
   function clearVariation() {
     state.varGradeToken++;
     if (state.varGradeAnalyzer) state.varGradeAnalyzer.dispose();
     state.varGradeAnalyzer = null;
-    state.variation = null; state.inVariation = false;
-    state.varSelectedSq = null; state.varDrag = null; state.varPromoPending = null;
+    state.mainBranches = Object.create(null);
+    state.nodeById = Object.create(null);
+    state.activeNodeId = null;
+    state.lastActiveNodeId = null;
+    state.varSelectedSq = null;
+    state.varPromoPending = null;
+    endPieceDrag();
+  }
+  function removeSubtreeFromIndex(node) {
+    delete state.nodeById[node.id];
+    (node.children || []).forEach(removeSubtreeFromIndex);
+  }
+  function deleteBranchNode(nodeId) {
+    var node = state.nodeById[nodeId];
+    if (!node) return;
+    var wasInside = false;
+    var check = activeNode();
+    while (check) {
+      if (check.id === nodeId) { wasInside = true; break; }
+      check = check.parentType === "node" ? state.nodeById[check.parentId] : null;
+    }
+    var parentType = node.parentType, parentPly = node.parentPly, parentId = node.parentId;
+    if (parentType === "main") {
+      var roots = state.mainBranches[parentPly];
+      if (roots) {
+        var idx = roots.indexOf(node);
+        if (idx >= 0) roots.splice(idx, 1);
+        if (!roots.length) delete state.mainBranches[parentPly];
+      }
+    } else {
+      var pNode = state.nodeById[parentId];
+      if (pNode) {
+        var cIdx = pNode.children.indexOf(node);
+        if (cIdx >= 0) pNode.children.splice(cIdx, 1);
+      }
+    }
+    removeSubtreeFromIndex(node);
+    if (state.lastActiveNodeId != null && !state.nodeById[state.lastActiveNodeId]) {
+      var fallback = firstTreeNode();
+      state.lastActiveNodeId = fallback ? fallback.id : null;
+    }
+    if (wasInside) {
+      if (parentType === "node" && state.nodeById[parentId]) {
+        state.activeNodeId = parentId;
+        state.lastActiveNodeId = parentId;
+      } else {
+        state.activeNodeId = null;
+        state.ply = parentPly;
+      }
+      render(true);
+      scheduleEval();
+    } else {
+      renderMoves();
+      renderControls();
+    }
   }
   function updateVarHighlights() {
     var board = $("board");
@@ -1657,94 +2013,213 @@
     var piece = snap.board[sq], own = piece && piece !== "*" && (isWhite(piece) ? "w" : "b") === snap.turn;
     if (state.varSelectedSq && state.varSelectedSq !== sq &&
         snapLegal(snap).some(function (u) { return u.slice(0, 2) === state.varSelectedSq && u.slice(2, 4) === sq; })) {
-      attemptVarMove(state.varSelectedSq, sq);
+      attemptVarMove(state.varSelectedSq, sq, false);
       return;
     }
     if (own) {
+      e.preventDefault();
+      var wasSelected = state.varSelectedSq === sq;
       state.varSelectedSq = sq;
-      state.varDrag = { from: sq };
+      updateVarHighlights();
       try { $("board").setPointerCapture(e.pointerId); } catch (_) { /* synthetic pointer */ }
-    } else state.varSelectedSq = null;
-    updateVarHighlights();
+      startPieceDrag("var", sq, e, wasSelected);
+    } else {
+      state.varSelectedSq = null;
+      updateVarHighlights();
+    }
   }
-  function attemptVarMove(from, to) {
+  function attemptVarMove(from, to, fromDrag) {
     var matches = snapLegal(interactiveSnap()).filter(function (u) { return u.slice(0, 2) === from && u.slice(2, 4) === to; });
     state.varSelectedSq = null;
-    if (!matches.length) { updateVarHighlights(); return; }
-    if (matches.length > 1) { state.varPromoPending = { from: from, to: to, choices: matches }; updateVarHighlights(); renderPromoPicker(); return; }
+    if (!matches.length) { updateVarHighlights(); return false; }
+    if (fromDrag) state.noAnimSq = to;
+    if (matches.length > 1) {
+      state.varPromoPending = { from: from, to: to, choices: matches };
+      updateVarHighlights();
+      renderPromoPicker();
+      return true;
+    }
     playVarMove(matches[0]);
+    return true;
   }
-  function goToVariation(step) {
-    var v = state.variation;
-    if (!v || !v.moves.length) return;
-    step = Math.max(1, Math.min(v.moves.length, step));
-    var previous = state.inVariation ? v.cursor : 0;
+  function goToNode(nodeId) {
+    var node = state.nodeById[nodeId];
+    if (!node || state.editor) return;
+    var prev = activeNode();
+    var isForward = prev && node.parentType === "node" && node.parentId === prev.id;
     clearAlternative(); clearTrapPreview();
-    state.inVariation = true; v.cursor = step; state.ply = v.branchPly;
+    state.activeNodeId = node.id;
+    state.lastActiveNodeId = node.id;
+    var root = rootOfNode(node);
+    state.ply = root ? root.parentPly : state.ply;
     state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
     render(true); scrollMoveIntoView(); scheduleEval();
-    if (window.SFSound && step !== previous) {
-      if (step > previous) SFSound.move(v.boards[step - 1], v.moves[step - 1], v.boards[step]);
+    if (window.SFSound && (!prev || prev.id !== node.id)) {
+      var beforeSnap = node.parentType === "node" && state.nodeById[node.parentId]
+        ? state.nodeById[node.parentId].boardSnap
+        : (node.baseSnap || (state.record && state.record.boards[node.parentPly]));
+      if (isForward && beforeSnap) SFSound.move(beforeSnap, node.uci, node.boardSnap);
       else SFSound.play("move");
     }
   }
-  // Arrow keys and replay buttons walk the branch while it is shown.
+  // Arrow keys and replay buttons walk the active branch or main line.
   function stepNav(delta) {
-    var v = state.variation;
-    if (!state.inVariation || !v) {
+    if (state.editor || !state.record) return;
+    var cur = activeNode();
+    if (!cur) {
       if (delta === Infinity) goTo(moveCount());
       else if (delta === -Infinity) goTo(0);
       else goTo(state.ply + delta);
       return;
     }
-    if (delta === -Infinity || delta === Infinity) { goTo(delta < 0 ? 0 : moveCount()); return; }
-    var next = v.cursor + delta;
-    if (next <= 0) goTo(v.branchPly);
-    else goToVariation(next);
+    if (delta === -Infinity) { goTo(0); return; }
+    if (delta === Infinity) {
+      var tail = cur;
+      while (tail.children && tail.children.length) tail = tail.children[0];
+      if (tail.id !== cur.id) goToNode(tail.id);
+      return;
+    }
+    if (delta < 0) {
+      if (cur.parentType === "node" && state.nodeById[cur.parentId]) goToNode(cur.parentId);
+      else goTo(cur.parentPly);
+    } else if (cur.children && cur.children.length) {
+      goToNode(cur.children[0].id);
+    }
+  }
+  function createChildNode(parentType, parentPly, parentId, baseSnap, beforeSnap, uci, afterSnap, absPly) {
+    var san = afterSnap.san || (SFAnalysis.sanCore(beforeSnap, uci) + (afterSnap.inCheck ? (afterSnap.legal && afterSnap.legal.length ? "+" : "#") : ""));
+    var node = {
+      id: ++varSeq,
+      parentType: parentType,
+      parentPly: parentPly,
+      parentId: parentId,
+      baseSnap: parentType === "main" ? baseSnap : null,
+      uci: uci,
+      san: san,
+      boardSnap: afterSnap,
+      absPly: absPly,
+      grade: null,
+      displayGrade: null,
+      children: []
+    };
+    state.nodeById[node.id] = node;
+    if (parentType === "main") {
+      if (!state.mainBranches[parentPly]) state.mainBranches[parentPly] = [];
+      state.mainBranches[parentPly].push(node);
+    } else {
+      state.nodeById[parentId].children.push(node);
+    }
+    return node;
+  }
+  function stepSnapPureJs(beforeSnap, uci) {
+    if (!beforeSnap || !beforeSnap.board) return null;
+    try {
+      return SFAnalysis.stepPosition(beforeSnap, uci);
+    } catch (_) {
+      return null;
+    }
   }
   async function playVarMove(uci) {
     var rec = state.record;
-    if (!rec || state.varPending) return;
-    var v = state.variation, cursor = state.inVariation && v ? v.cursor : 0;
-    if (cursor > 0) {
-      if (v.moves[cursor] === uci) { goToVariation(cursor + 1); return; }
+    if (!rec || state.varPending || state.editor) return;
+    var cur = activeNode();
+
+    // 1. Existing continuation? Navigate without creating duplicates or removing sub-moves!
+    if (cur) {
+      var existingChild = cur.children.find(function (c) { return c.uci === uci; });
+      if (existingChild) { goToNode(existingChild.id); return; }
     } else if (!state.alternative) {
-      if (rec.moves[state.ply] === uci) { goTo(state.ply + 1); return; } // just the game move
-      if (v && v.branchPly === state.ply && v.moves[0] === uci) { goToVariation(1); return; }
+      if (rec.moves[state.ply] === uci) { goTo(state.ply + 1); return; }
+      var existingRoot = (state.mainBranches[state.ply] || []).find(function (n) { return n.uci === uci; });
+      if (existingRoot) { goToNode(existingRoot.id); return; }
     }
-    var epoch = state.epoch, fromAlternative = cursor === 0 && state.alternative;
-    var branchPly = cursor > 0 ? v.branchPly : fromAlternative ? state.ply - 1 : state.ply;
-    var seed = cursor > 0 ? v.moves.slice(0, cursor) : fromAlternative ? [state.alternative.move] : [];
+
+    // 2. On a fresh scratchpad / From-Position board at the end of the main line, extend main line directly!
+    if (!cur && !state.alternative && rec.isScratch && state.ply === rec.moves.length) {
+      var beforeMain = rec.boards[state.ply];
+      var afterMain = stepSnapPureJs(beforeMain, uci);
+      if (afterMain) {
+        rec.moves.push(uci);
+        rec.san.push(afterMain.san);
+        rec.boards.push(afterMain);
+        state.ply = rec.moves.length;
+        state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
+        recomputeDisplayGrades();
+        render(true); scrollMoveIntoView(); scheduleEval(true);
+        if (window.SFSound) SFSound.move(beforeMain, uci, afterMain, afterMain.legal.length === 0);
+        if ($("grade-toggle").checked && !state.grading) gradeAll();
+        return;
+      }
+    }
+
+    var epoch = state.epoch;
+    var fromAlternative = !cur && !!state.alternative;
     var projected = SFAnalysis.snapshotAnalysis(rec);
+
+    // 3. Fast synchronous pure-JS path for standard chess (0ms lag, feels identical to play page!)
+    if (!projected && !fromAlternative) {
+      var beforeSync = cur ? cur.boardSnap : rec.boards[state.ply];
+      var afterSync = stepSnapPureJs(beforeSync, uci);
+      if (afterSync) {
+        var newNode = cur
+          ? createChildNode("node", rootOfNode(cur).parentPly, cur.id, null, beforeSync, uci, afterSync, cur.absPly + 1)
+          : createChildNode("main", state.ply, null, beforeSync, beforeSync, uci, afterSync, state.ply + 1);
+        clearAlternative(); clearTrapPreview();
+        state.activeNodeId = newNode.id;
+        state.lastActiveNodeId = newNode.id;
+        state.ply = rootOfNode(newNode).parentPly;
+        state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
+        render(true); scrollMoveIntoView(); scheduleEval(true);
+        if (window.SFSound) SFSound.move(beforeSync, uci, afterSync);
+        gradeVariation();
+        return;
+      }
+    }
+
+    // 4. Fallback / Alternative-preview / Snapshot-variant path via Stockfish analyzer
     if (!state.varAnalyzer) state.varAnalyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
     var analyzer = state.varAnalyzer;
     state.varPending = true; state.varPromoPending = null; renderPromoPicker();
     try {
-      var root = cursor > 0 ? v.boards[0] : projected ? await analyzer.recordPosition(rec, branchPly) : rec.boards[branchPly];
-      var next = cursor > 0 ? { id: v.id, branchPly: branchPly, moves: v.moves.slice(0, cursor), san: v.san.slice(0, cursor),
-          boards: v.boards.slice(0, cursor + 1), grades: {}, displayGrades: {}, cursor: 0 }
-        : { id: ++varSeq, branchPly: branchPly, moves: [], san: [], boards: [root], grades: {}, displayGrades: {}, cursor: 0 };
-      if (cursor > 0) for (var g = 0; g < cursor; g++) if (v.grades[g]) next.grades[g] = v.grades[g]; // keep the shared prefix's grades
-      var queue = (cursor > 0 ? [] : seed).concat(uci);
-      for (var i = 0; i < queue.length; i++) {
-        var before = next.boards[next.boards.length - 1], m = queue[i];
-        if (Array.isArray(before.legal) && before.legal.indexOf(m) < 0) throw new Error("Illegal move");
-        var line = next.moves.concat(m);
-        var after = projected ? await analyzer.position(root.fen, line) : await analyzer.position(rec.startFen, rec.moves.slice(0, branchPly).concat(line));
+      var parentNode = cur;
+      var branchPly = cur ? rootOfNode(cur).parentPly : fromAlternative ? state.ply - 1 : state.ply;
+      var baseSnap = cur ? rootOfNode(cur).baseSnap : (projected ? await analyzer.recordPosition(rec, branchPly) : rec.boards[branchPly]);
+      if (epoch !== state.epoch || rec !== state.record) return;
+
+      var queue = fromAlternative ? [state.alternative.move, uci] : [uci];
+      var shownBefore = null;
+      for (var qi = 0; qi < queue.length; qi++) {
+        var m = queue[qi];
+        // Reuse existing node if already present in the tree!
+        if (!parentNode) {
+          var hitRoot = (state.mainBranches[branchPly] || []).find(function (n) { return n.uci === m; });
+          if (hitRoot) { parentNode = hitRoot; continue; }
+        } else {
+          var hitChild = parentNode.children.find(function (c) { return c.uci === m; });
+          if (hitChild) { parentNode = hitChild; continue; }
+        }
+        var prevSnap = parentNode ? parentNode.boardSnap : baseSnap;
+        if (Array.isArray(prevSnap.legal) && prevSnap.legal.indexOf(m) < 0) throw new Error("Illegal move");
+        var prefixMoves = parentNode ? nodePath(parentNode).map(function (n) { return n.uci; }) : [];
+        var line = prefixMoves.concat(m);
+        var after = projected
+          ? await analyzer.position(baseSnap.fen, line)
+          : (stepSnapPureJs(prevSnap, m) || await analyzer.position(rec.startFen, rec.moves.slice(0, branchPly).concat(line)));
         if (epoch !== state.epoch || rec !== state.record) return;
-        next.san.push(SFAnalysis.sanCore(before, m) + (after.inCheck ? after.legal.length ? "+" : "#" : ""));
-        next.moves.push(m); next.boards.push(after);
+        shownBefore = prevSnap;
+        parentNode = parentNode
+          ? createChildNode("node", branchPly, parentNode.id, null, prevSnap, m, after, parentNode.absPly + 1)
+          : createChildNode("main", branchPly, null, baseSnap, prevSnap, m, after, branchPly + 1);
       }
-      state.varGradeToken++; // a cut or replaced branch makes pending grades stale
-      if (state.varGradeAnalyzer) { state.varGradeAnalyzer.dispose(); state.varGradeAnalyzer = null; }
-      var shownBefore = next.boards[next.boards.length - 2];
+
       clearAlternative(); clearTrapPreview();
-      state.variation = next; state.inVariation = true; next.cursor = next.moves.length; state.ply = branchPly;
+      state.activeNodeId = parentNode.id;
+      state.lastActiveNodeId = parentNode.id;
+      state.ply = branchPly;
       state.varSelectedSq = null; state.shapes = []; state.drawing = null;
-      reclassifyVariationGrades();
       state.varPending = false;
       render(true); scrollMoveIntoView(); scheduleEval(true);
-      if (window.SFSound) SFSound.move(shownBefore, uci, next.boards[next.boards.length - 1]);
+      if (window.SFSound && shownBefore) SFSound.move(shownBefore, uci, parentNode.boardSnap);
       gradeVariation();
     } catch (err) {
       if (err.name !== "AbortError") setError("Could not play that move: " + (err.message || err));
@@ -1753,21 +2228,32 @@
       if (epoch === state.epoch) renderBoard();
     }
   }
-  // Grade branch moves in order with the same settings as the game itself.
+  function nextUngradedNode() {
+    // Prioritize the node currently on screen first, then remaining tree nodes.
+    var cur = activeNode();
+    if (cur && !cur.grade) return cur;
+    var all = allBranchNodes();
+    for (var i = 0; i < all.length; i++) {
+      if (!all[i].grade) return all[i];
+    }
+    return null;
+  }
+  // Grade ungraded branch moves across all branches with the same settings as the game.
   async function gradeVariation() {
-    var v = state.variation, rec = state.record;
-    if (!v || !rec || !$("grade-toggle").checked || !isSupported(rec)) return;
-    if (state.varGradeAnalyzer) return; // a running pass picks up newly appended moves
-    var token = state.varGradeToken, analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    var rec = state.record;
+    if (!rec || !$("grade-toggle").checked || !isSupported(rec) || !hasAnyBranches()) return;
+    if (state.varGradeAnalyzer) return; // running pass automatically picks up newly added nodes
+    var token = state.varGradeToken, epoch = state.epoch;
+    var analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
     state.varGradeAnalyzer = analyzer;
-    function current() { return token === state.varGradeToken && state.variation === v && state.record === rec && $("grade-toggle").checked; }
+    function current() { return token === state.varGradeToken && epoch === state.epoch && state.record === rec && $("grade-toggle").checked; }
     try {
-      for (var i = 0; i < v.moves.length; i++) {
-        if (!current()) return;
-        if (v.grades[i]) continue;
-        var built = buildVariationRecord(v), grade;
+      while (current()) {
+        var node = nextUngradedNode();
+        if (!node) break;
+        var built = buildNodeRecord(node), grade;
         try {
-          grade = await analyzer.grade(built.record, built.offset + i, {
+          grade = await analyzer.grade(built.record, built.moveIndex, {
             specialMoves: specialOn(), difficulty: true, movetime: analysisTime(),
             style: currentStyle(), targetElo: currentTargetElo(), moveMeta: null
           });
@@ -1775,11 +2261,11 @@
           if (err.name === "AbortError") return;
           grade = { unavailable: true, reason: err.message || "Could not grade this move." };
         }
-        if (!current()) return;
-        v.grades[i] = grade;
+        if (!current() || !state.nodeById[node.id]) continue;
+        node.grade = grade;
         reclassifyVariationGrades();
         renderMoves(); renderDetail();
-        if (state.inVariation && v.cursor === i + 1) {
+        if (state.activeNodeId === node.id) {
           updateOverlay(true); drawTacticalArrows();
           var shown = activeVariationGrade();
           if (shown && window.SFSound && typeof SFSound.playGrade === "function") SFSound.playGrade(gradeKey(shown));
@@ -1791,21 +2277,299 @@
     }
   }
 
-  // ------------------------------------------------------------ Move Grades Guide Modal
+  // ------------------------------------------------------------ Board Editor ("From position")
+  var EDITOR_WHITE = ["K", "Q", "R", "B", "N", "P"];
+  var EDITOR_BLACK = ["k", "q", "r", "b", "n", "p"];
+  function buildEditorPalettes() {
+    var wWrap = $("editor-palette-white"), bWrap = $("editor-palette-black");
+    if (!wWrap || !bWrap || wWrap.childNodes.length) return;
+    function makeBtn(piece) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "palette-btn";
+      btn.dataset.tool = piece;
+      btn.setAttribute("aria-pressed", "false");
+      var label = (isWhite(piece) ? "White " : "Black ") + PIECE_NAMES[piece.toUpperCase()];
+      btn.title = "Place " + label + " (click or drag to board)";
+      btn.setAttribute("aria-label", "Place " + label);
+      var img = document.createElement("img");
+      img.src = pieceAsset(piece);
+      img.alt = "";
+      btn.appendChild(img);
+      btn.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0 || !state.editor) return;
+        e.preventDefault();
+        setEditorTool(piece);
+        startPieceDrag("editor-palette", null, e, false, piece);
+      });
+      return btn;
+    }
+    EDITOR_WHITE.forEach(function (p) { wWrap.appendChild(makeBtn(p)); });
+    EDITOR_BLACK.forEach(function (p) { bWrap.appendChild(makeBtn(p)); });
+    document.querySelectorAll(".palette-tools .palette-btn").forEach(function (btn) {
+      btn.onclick = function () { setEditorTool(this.dataset.tool); };
+    });
+  }
+  function setEditorTool(tool) {
+    if (!state.editor) return;
+    state.editor.tool = tool;
+    document.querySelectorAll("#position-editor .palette-btn").forEach(function (btn) {
+      var active = btn.dataset.tool === tool;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+  function editorCastlingString() {
+    var c = "";
+    if ($("ed-castle-K").checked) c += "K";
+    if ($("ed-castle-Q").checked) c += "Q";
+    if ($("ed-castle-k").checked) c += "k";
+    if ($("ed-castle-q").checked) c += "q";
+    return c || "-";
+  }
+  function editorRawFen(ed) {
+    var rows = [];
+    for (var r = 8; r >= 1; r--) {
+      var empty = 0, row = "";
+      for (var f = 0; f < 8; f++) {
+        var p = ed.board[FILES[f] + r];
+        if (p) { if (empty) { row += empty; empty = 0; } row += p; }
+        else empty++;
+      }
+      if (empty) row += empty;
+      rows.push(row);
+    }
+    return rows.join("/") + " " + ed.turn + " " + (ed.castling || "-") + " " + (ed.ep || "-") + " 0 1";
+  }
+  function updateEditorEpOptions() {
+    var ed = state.editor;
+    if (!ed) return;
+    var sel = $("editor-ep");
+    var validEps = [];
+    var targetRank = ed.turn === "w" ? "6" : "3";
+    var pawnRank = ed.turn === "w" ? "5" : "4";
+    var oppPawn = ed.turn === "w" ? "p" : "P";
+    for (var f = 0; f < 8; f++) {
+      var sq = FILES[f] + targetRank;
+      if (!ed.board[sq] && ed.board[FILES[f] + pawnRank] === oppPawn) validEps.push(sq);
+    }
+    if (ed.ep !== "-" && validEps.indexOf(ed.ep) < 0) ed.ep = "-";
+    sel.textContent = "";
+    var none = document.createElement("option"); none.value = "-"; none.textContent = "None"; sel.appendChild(none);
+    validEps.forEach(function (sq) {
+      var opt = document.createElement("option"); opt.value = sq; opt.textContent = sq; sel.appendChild(opt);
+    });
+    sel.value = ed.ep;
+  }
+  function syncEditorUi(skipFenField) {
+    var ed = state.editor;
+    if (!ed) return;
+    // Sanitize castling checkboxes against actual king/rook squares
+    var rights = { K: ["e1", "K", "h1", "R"], Q: ["e1", "K", "a1", "R"], k: ["e8", "k", "h8", "r"], q: ["e8", "k", "a8", "r"] };
+    var cleanC = "";
+    ["K", "Q", "k", "q"].forEach(function (ch) {
+      var req = rights[ch];
+      var possible = ed.board[req[0]] === req[1] && ed.board[req[2]] === req[3];
+      var cb = $("ed-castle-" + ch);
+      cb.disabled = !possible;
+      if (!possible) cb.checked = false;
+      else cb.checked = ed.castling.indexOf(ch) >= 0;
+      if (cb.checked) cleanC += ch;
+    });
+    ed.castling = cleanC || "-";
+    $("editor-turn").value = ed.turn;
+    updateEditorEpOptions();
+
+    var fen = editorRawFen(ed);
+    if (!skipFenField) $("editor-fen").value = fen;
+    var engineWarning = null;
+    try {
+      SFAnalysis.parseBoard(fen);
+      ed.valid = true;
+      ed.error = "";
+      engineWarning = SFAnalysis.stockfishSupportError ? SFAnalysis.stockfishSupportError(ed.board) : null;
+    } catch (err) {
+      ed.valid = false;
+      ed.error = err.message || "Invalid position.";
+    }
+    $("editor-error").hidden = ed.valid;
+    $("editor-error").textContent = ed.error;
+    $("editor-warning").hidden = !(ed.valid && engineWarning);
+    $("editor-warning").textContent = engineWarning ? engineWarning + " You can still play this board without engine evaluation/grading." : "";
+    $("editor-apply").disabled = !ed.valid;
+    $("editor-apply").textContent = (ed.valid && engineWarning) ? "Play from position (no engine)" : "Analyze from position";
+    ed.rev++;
+    renderBoard(false);
+    renderControls();
+  }
+  function enterEditorMode() {
+    if (state.puzzle) exitPuzzle();
+    clearAlternative(); clearTrapPreview();
+    stopGrading(true); stopEval();
+    buildEditorPalettes();
+    var snap = interactiveSnap() || (state.record && state.record.boards && state.record.boards[0]) || SFAnalysis.positionFromFen(SFAnalysis.START_FEN);
+    state.editor = {
+      board: Object.assign({}, snap.board || {}),
+      turn: snap.turn || "w",
+      castling: snap.castling || "-",
+      ep: snap.ep || "-",
+      tool: "move",
+      valid: true,
+      error: "",
+      rev: 1
+    };
+    state.varSelectedSq = null; state.varPromoPending = null;
+    $("position-editor").hidden = false;
+    setEditorTool("move");
+    syncEditorUi(false);
+    renderDetail();
+  }
+  function exitEditorMode() {
+    if (!state.editor) return;
+    endPieceDrag();
+    state.editor = null;
+    $("position-editor").hidden = true;
+    render();
+    scheduleEval();
+  }
+  function editorPlacePiece(sq, piece, allowToggle) {
+    if (!state.editor) return;
+    if (allowToggle && state.editor.board[sq] === piece) delete state.editor.board[sq];
+    else state.editor.board[sq] = piece;
+    syncEditorUi(false);
+  }
+  function editorRemovePiece(sq) {
+    if (!state.editor || !state.editor.board[sq]) return;
+    delete state.editor.board[sq];
+    syncEditorUi(false);
+  }
+  function editorMovePiece(from, to) {
+    if (!state.editor || !state.editor.board[from]) return;
+    var p = state.editor.board[from];
+    delete state.editor.board[from];
+    state.editor.board[to] = p;
+    syncEditorUi(false);
+  }
+  function handleEditorPointerDown(sq, e) {
+    var ed = state.editor;
+    if (!ed) return;
+    if (e.button === 2 || ed.tool === "erase") {
+      editorRemovePiece(sq);
+      return;
+    }
+    if (e.button !== 0) return;
+    if (ed.tool === "move") {
+      if (ed.board[sq]) {
+        try { $("board").setPointerCapture(e.pointerId); } catch (_) {}
+        startPieceDrag("editor-move", sq, e, false, ed.board[sq]);
+      }
+      return;
+    }
+    editorPlacePiece(sq, ed.tool, true);
+  }
+  function loadFenIntoEditor(fenStr, skipFenField) {
+    if (!state.editor) return;
+    var parts = String(fenStr || "").trim().split(/\s+/);
+    var ranks = (parts[0] || "").split("/");
+    if (ranks.length !== 8) {
+      state.editor.valid = false;
+      state.editor.error = "Invalid FEN: expected 8 ranks.";
+      $("editor-warning").hidden = true;
+      $("editor-error").hidden = false;
+      $("editor-error").textContent = state.editor.error;
+      $("editor-apply").disabled = true;
+      return;
+    }
+    var board = {}, ok = true;
+    ranks.forEach(function (row, ri) {
+      var file = 0;
+      for (var i = 0; i < row.length; i++) {
+        var c = row[i];
+        if (/^[1-8]$/.test(c)) file += +c;
+        else if ("pnbrqkPNBRQK".indexOf(c) >= 0 && file < 8) board[FILES[file++] + (8 - ri)] = c;
+        else ok = false;
+      }
+      if (file !== 8) ok = false;
+    });
+    if (!ok) {
+      state.editor.valid = false;
+      state.editor.error = "Invalid FEN board placement.";
+      $("editor-error").hidden = false;
+      $("editor-error").textContent = state.editor.error;
+      $("editor-apply").disabled = true;
+      return;
+    }
+    state.editor.board = board;
+    state.editor.turn = parts[1] === "b" ? "b" : "w";
+    state.editor.castling = parts[2] && /^[KQkq]+$/.test(parts[2]) ? parts[2] : "-";
+    state.editor.ep = parts[3] && /^[a-h][36]$/.test(parts[3]) ? parts[3] : "-";
+    syncEditorUi(skipFenField);
+  }
+  function createScratchRecord(startFen, title, preMoves, moveMeta) {
+    var pos = SFAnalysis.positionFromFen(startFen || SFAnalysis.START_FEN);
+    var isCustom = pos.fen !== SFAnalysis.START_FEN;
+    var engineReason = SFAnalysis.stockfishSupportError ? SFAnalysis.stockfishSupportError(pos.board) : null;
+    var rec = {
+      id: "scratch-" + (++scratchSeq),
+      isScratch: true,
+      engineUnsupportedReason: engineReason,
+      startFen: isCustom ? pos.fen : null,
+      headers: { Event: title || (isCustom ? "From position" : "Analysis board"), White: "White", Black: "Black" },
+      moves: [],
+      san: [],
+      boards: [pos],
+      grades: {},
+      moveMeta: moveMeta || {},
+      result: "*",
+      variant: { slug: "classic", title: title || (isCustom ? "From position" : "Analysis board"), path: "/variants/classic/", supported: !engineReason }
+    };
+    if (Array.isArray(preMoves)) {
+      var curPos = pos;
+      for (var i = 0; i < preMoves.length; i++) {
+        curPos = SFAnalysis.stepPosition(curPos, preMoves[i]);
+        rec.moves.push(preMoves[i]);
+        rec.san.push(curPos.san);
+        rec.boards.push(curPos);
+      }
+    }
+    return rec;
+  }
+  async function openScratchBoard(startFen, title, preMoves, targetPly, moveMeta) {
+    if (state.editor) {
+      state.editor = null;
+      $("position-editor").hidden = true;
+    }
+    var rec = createScratchRecord(startFen, title, preMoves, moveMeta);
+    if (location.search) history.replaceState(null, "", location.pathname);
+    await openRecord(rec);
+    if (Number.isFinite(targetPly) && targetPly > 0 && targetPly <= rec.moves.length) {
+      goTo(targetPly);
+    }
+  }
+
+  // ------------------------------------------------------------ Move Guide Book Modal
+  function guideInfoFor(key) {
+    var shared = window.SFAnalysis && SFAnalysis.GRADE_GUIDE && SFAnalysis.GRADE_GUIDE[key];
+    if (shared) return shared;
+    return { howToAcquire: GUIDE_TRIGGERS[key] || "", requirements: [], tip: "" };
+  }
   function renderGradesGuide(highlightKey) {
     var body = $("guide-body"), metaMap = window.SFAnalysis && SFAnalysis.GRADE_META;
     if (!metaMap) return;
     var query = state.guideSearch.trim().toLowerCase();
     var styleFilter = state.guideStyle;
+    var catFilter = state.guideCat;
     body.textContent = "";
     var totalShown = 0;
 
     CATEGORY_GROUPS.forEach(function (group) {
+      if (catFilter !== "all" && group.id !== catFilter) return;
       var entries = SFAnalysis.ALL_LABELS.map(function (k) { return metaMap[k]; }).filter(function (m) {
         if (!m || m.category !== group.id) return false;
         if (styleFilter !== "all" && m.style !== styleFilter) return false;
         if (query) {
-          var hay = (m.label + " " + m.key + " " + m.shortDesc + " " + (GUIDE_TRIGGERS[m.key] || "") + " " + group.title).toLowerCase();
+          var gInfo = guideInfoFor(m.key);
+          var hay = (m.label + " " + m.key + " " + m.shortDesc + " " + (gInfo.howToAcquire || "") + " " + (gInfo.requirements || []).join(" ") + " " + (gInfo.tip || "") + " " + group.title).toLowerCase();
           if (hay.indexOf(query) < 0) return false;
         }
         return true;
@@ -1822,6 +2586,7 @@
 
       var grid = document.createElement("div"); grid.className = "guide-grid";
       entries.forEach(function (m) {
+        var gInfo = guideInfoFor(m.key);
         var card = document.createElement("article");
         card.className = "guide-card" + (highlightKey === m.key ? " highlighted" : "");
         card.dataset.gradeKey = m.key;
@@ -1838,9 +2603,39 @@
 
         var desc = document.createElement("p"); desc.className = "guide-card-desc"; desc.textContent = m.shortDesc;
         content.append(head, desc);
-        if (GUIDE_TRIGGERS[m.key]) {
-          var trig = document.createElement("p"); trig.className = "guide-card-trigger"; trig.textContent = GUIDE_TRIGGERS[m.key];
-          content.appendChild(trig);
+
+        if (gInfo.howToAcquire) {
+          var acq = document.createElement("div"); acq.className = "guide-acquire-box";
+          var acqLabel = document.createElement("span"); acqLabel.className = "guide-acquire-label"; acqLabel.textContent = "How to acquire";
+          var trig = document.createElement("p"); trig.className = "guide-card-trigger"; trig.textContent = gInfo.howToAcquire;
+          acq.append(acqLabel, trig);
+          if (gInfo.requirements && gInfo.requirements.length) {
+            var reqs = document.createElement("div"); reqs.className = "guide-reqs";
+            gInfo.requirements.forEach(function (r) {
+              var chip = document.createElement("span"); chip.className = "guide-req-chip"; chip.textContent = r;
+              reqs.appendChild(chip);
+            });
+            acq.appendChild(reqs);
+          }
+          content.appendChild(acq);
+        }
+        if (gInfo.tip) {
+          var tip = document.createElement("p"); tip.className = "guide-tip"; tip.textContent = "Tip: " + gInfo.tip;
+          content.appendChild(tip);
+        }
+        if (gInfo.example && gInfo.example.fen) {
+          var tryBtn = document.createElement("button");
+          tryBtn.type = "button";
+          tryBtn.className = "guide-try-btn";
+          tryBtn.textContent = "Try example on board";
+          tryBtn.title = gInfo.example.title || ("Load " + m.label + " example");
+          tryBtn.onclick = function () {
+            closeGradesGuide();
+            var ex = gInfo.example;
+            var targetPly = Number.isFinite(ex.targetIdx) ? ex.targetIdx + 1 : (ex.moves ? ex.moves.length : 0);
+            openScratchBoard(ex.fen, m.label + " — " + (ex.title || "Example"), ex.moves || [], targetPly, ex.moveMeta || null);
+          };
+          content.appendChild(tryBtn);
         }
         card.append(coin, content);
         grid.appendChild(card);
@@ -1862,6 +2657,7 @@
     state.guideLastFocus = document.activeElement;
     if (highlightKey) {
       state.guideStyle = "all";
+      state.guideCat = "all";
       state.guideSearch = "";
       $("guide-search").value = "";
       syncGuideFilterButtons();
@@ -1897,10 +2693,15 @@
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     });
+    document.querySelectorAll(".guide-cat-filter").forEach(function (btn) {
+      var active = btn.dataset.cat === state.guideCat;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
   }
 
   // ------------------------------------------------------------ Evaluation
-  function evalOn() { return !!state.record && isSupported(state.record) && $("eval-toggle").checked && !!window.SFAnalysis && !state.puzzle; }
+  function evalOn() { return !!state.record && isSupported(state.record) && $("eval-toggle").checked && !!window.SFAnalysis && !state.puzzle && !state.editor; }
   function showEval(visible) { $("evalbar").classList.toggle("off", !visible); $("eval-readout").classList.toggle("off", !visible); }
   function stopEval() {
     clearTimeout(state.evalTimer); state.evalTimer = 0; state.evalToken++;
@@ -1928,9 +2729,10 @@
   async function evaluatePosition() {
     if (!evalOn()) return;
     var token = ++state.evalToken, epoch = state.epoch, ply = state.ply, target = state.alternative ? state.alternative.record : state.record;
-    if (state.inVariation && state.variation) {
-      var built = buildVariationRecord(state.variation);
-      target = built.record; ply = built.offset + state.variation.cursor;
+    var cur = activeNode();
+    if (cur) {
+      var built = buildNodeRecord(cur);
+      target = built.record; ply = built.evalPly;
     }
     if (!state.evalAnalyzer) state.evalAnalyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
     state.evalBusy = true; renderControls();
@@ -1963,7 +2765,7 @@
       clearAlternative(); render(true); scheduleEval(); return;
     }
     renderEvalGraph(); renderMoves(); renderDetail(); renderControls();
-    if (index === state.ply - 1) {
+    if (!inVariation() && index === state.ply - 1) {
       updateOverlay(true); // never rebuilds squares
       drawTacticalArrows();
       var g = shownGrade(index);
@@ -1973,7 +2775,7 @@
   async function gradeAll() {
     stopGrading(false);
     var rec = state.record;
-    if (!rec || !$("grade-toggle").checked || !isSupported(rec) || !window.SFAnalysis) { renderControls(); return; }
+    if (!rec || !rec.moves.length || !$("grade-toggle").checked || !isSupported(rec) || !window.SFAnalysis) { renderControls(); return; }
     var token = state.gradeToken, epoch = state.epoch, special = specialOn(), movetime = analysisTime();
     var analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
     state.gradeAnalyzer = analyzer; state.grading = true; renderControls();
@@ -2007,8 +2809,10 @@
         if (!current()) break; // a stale setting or game must not overwrite the active one
         rec.grades = rec.grades || {}; rec.grades[i] = grade; rec.updatedAt = Date.now();
         onGradeChanged(i);
-        var patch = {}; patch[i] = grade;
-        try { await SFHistory.updateGrades(rec.id, rec.revision, patch); } catch (_) { $("progress").textContent = "Grade ready; local saving failed."; }
+        if (!rec.isScratch) {
+          var patch = {}; patch[i] = grade;
+          try { await SFHistory.updateGrades(rec.id, rec.revision, patch); } catch (_) { $("progress").textContent = "Grade ready; local saving failed."; }
+        }
       }
       done = current();
       if (done) {
@@ -2026,20 +2830,46 @@
     if (!state.record) return;
     state.record.grades = state.record.grades || {}; state.record.grades[index] = grade; onGradeChanged(index);
   }
+  function legacyVariationSummary() {
+    var refNode = activeNode() || (state.lastActiveNodeId != null ? state.nodeById[state.lastActiveNodeId] : null) || firstTreeNode();
+    if (!refNode) return null;
+    var path = nodePath(refNode);
+    var root = path[0];
+    var cursor = inVariation() ? path.length : 0;
+    var spine = path.slice();
+    var tail = refNode;
+    while (tail.children && tail.children.length) {
+      tail = tail.children[0];
+      spine.push(tail);
+    }
+    return {
+      branchPly: root.parentPly,
+      moves: spine.map(function (n) { return n.uci; }),
+      san: spine.map(function (n) { return n.san; }),
+      cursor: cursor,
+      active: inVariation(),
+      grades: spine.map(function (n) { var g = n.displayGrade || n.grade; return g ? gradeKey(g) : null; })
+    };
+  }
   window.SFReviewHooks = {
     setGrade: SFReviewSetGrade,
     displayGrade: function (index) { return state.displayGrades && state.displayGrades[index] || null; },
     insights: function () { return state.insights; },
     puzzle: function () { return state.puzzle ? { idx: state.puzzle.idx, count: state.puzzle.list.length, solved: state.puzzle.solved } : null; },
     openGuide: openGradesGuide,
+    openEditor: enterEditorMode,
     state: function () {
       return {
         ply: state.ply, flipped: state.flipped, shapes: state.shapes.slice(), grading: state.grading,
         style: currentStyle(), targetElo: currentTargetElo(), gradeFx: gradeFxOn(),
         trapPreview: !!state.trapPreview, puzzleActive: !!state.puzzle,
-        variation: state.variation ? { branchPly: state.variation.branchPly, moves: state.variation.moves.slice(), san: state.variation.san.slice(),
-          cursor: state.variation.cursor, active: state.inVariation,
-          grades: state.variation.moves.map(function (_, i) { var g = state.variation.displayGrades[i] || state.variation.grades[i]; return g ? gradeKey(g) : null; }) } : null
+        editorActive: !!state.editor,
+        isScratch: !!(state.record && state.record.isScratch),
+        startFen: state.record && state.record.startFen || null,
+        moveCount: moveCount(),
+        branchCount: totalBranchCount(),
+        activeNodeId: state.activeNodeId,
+        variation: legacyVariationSummary()
       };
     }
   };
@@ -2049,6 +2879,7 @@
     if (window.SFSound) SFSound.stop();
     state.epoch++; stopGrading(false); stopEval(); clearAlternative(); clearTrapPreview(); clearVariation();
     if (state.puzzle) { state.puzzle = null; $("puzzle-banner").hidden = true; }
+    if (state.editor) { state.editor = null; $("position-editor").hidden = true; }
     state.record = record; state.ply = 0; state.shapes = []; state.drawing = null; setError("");
     var supported = isSupported(record);
     $("grade-toggle").checked = $("eval-toggle").checked = supported; // supported games start analyzed
@@ -2056,8 +2887,13 @@
     recomputeDisplayGrades();
     render(); $("moves").scrollTop = 0;
     if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
-    if (!supported) { showEval(false); setError(window.STOCK_ENGINE_FILE ? "This variant has no ordinary-chess analysis adapter yet. Replay is available." : "The stock Stockfish analysis engine is unavailable. Replay is available."); return; }
-    gradeAll(); scheduleEval(true);
+    if (!supported) {
+      showEval(false);
+      setError(record.engineUnsupportedReason || (window.STOCK_ENGINE_FILE ? "This variant has no ordinary-chess analysis adapter yet. Replay is available." : "The stock Stockfish analysis engine is unavailable. Replay is available."));
+      return;
+    }
+    if (record.moves && record.moves.length) gradeAll();
+    scheduleEval(true);
   }
   var importToken = 0;
   async function importPgn(text) {
@@ -2070,10 +2906,10 @@
       rec.id = SFHistory.newId(); rec.createdAt = Date.now(); rec.updatedAt = rec.createdAt; rec.revision = 1; rec.grades = {};
       rec.variant = { slug: "classic", title: "Standard chess PGN", path: "/variants/classic/", supported: true };
       await SFHistory.save(rec);
+      await refreshHistory();
       history.replaceState(null, "", "?game=" + encodeURIComponent(rec.id));
       await openRecord(rec);
       if (!state.grading) $("progress").textContent = "Game saved locally.";
-      await refreshHistory();
     } finally { analyzer.dispose(); }
   }
   async function refreshHistory() {
@@ -2088,6 +2924,25 @@
     });
     renderControls();
   }
+  function formatBranchPgn(rootNode, initial, offset) {
+    var parts = [];
+    var cur = rootNode;
+    var first = true;
+    while (cur) {
+      var zeroPly = cur.absPly - 1;
+      var black = (zeroPly + offset) % 2;
+      if (!black || first) parts.push((initial.fullmove + Math.floor((zeroPly + offset) / 2)) + (black ? "..." : "."));
+      parts.push(cur.san || cur.uci);
+      if (cur.children.length > 1) {
+        for (var ci = 1; ci < cur.children.length; ci++) {
+          parts.push("(" + formatBranchPgn(cur.children[ci], initial, offset) + ")");
+        }
+      }
+      cur = cur.children[0] || null;
+      first = false;
+    }
+    return parts.join(" ");
+  }
   function pgnText() {
     if (!state.record) return "";
     var rec = state.record, headers = Object.assign({}, rec.headers || {}), out = "";
@@ -2096,10 +2951,16 @@
     Object.keys(headers).forEach(function (key) { out += "[" + key + " " + JSON.stringify(String(headers[key])) + "]\n"; });
     if (out) out += "\n";
     var initial = rec.startFen ? SFAnalysis.parseBoard(rec.startFen) : { turn: "w", fullmove: 1 }, offset = initial.turn === "b" ? 1 : 0;
+    if (hasBranchesAt(0)) {
+      state.mainBranches[0].forEach(function (root) { out += "(" + formatBranchPgn(root, initial, offset) + ") "; });
+    }
     (rec.san || []).forEach(function (move, i) {
       var black = (i + offset) % 2;
-      if (!black || i === 0) out += (initial.fullmove + Math.floor((i + offset) / 2)) + (black ? "... " : ". ");
+      if (!black || i === 0 || hasBranchesAt(i)) out += (initial.fullmove + Math.floor((i + offset) / 2)) + (black ? "... " : ". ");
       out += move + " ";
+      if (hasBranchesAt(i + 1)) {
+        state.mainBranches[i + 1].forEach(function (root) { out += "(" + formatBranchPgn(root, initial, offset) + ") "; });
+      }
     });
     return (out + (rec.result || "*")).trim();
   }
@@ -2154,8 +3015,11 @@
   $("analysis-time").onchange = function () {
     writeStorage(TIME_KEY, this.value);
     stopGrading(false); clearAlternative(); clearTrapPreview();
+    state.varGradeToken++;
+    if (state.varGradeAnalyzer) { state.varGradeAnalyzer.dispose(); state.varGradeAnalyzer = null; }
+    allBranchNodes().forEach(function (n) { n.grade = null; n.displayGrade = null; });
     recomputeDisplayGrades(); render();
-    if ($("grade-toggle").checked) gradeAll();
+    if ($("grade-toggle").checked) { gradeAll(); gradeVariation(); }
     scheduleEval(true);
   };
   $("analyze").onclick = async function () { setError(""); try { await importPgn($("pgn-input").value); } catch (e) { setError(e.message || "Could not read PGN."); $("progress").textContent = ""; } };
@@ -2165,7 +3029,7 @@
     clearAlternative(); clearTrapPreview();
     if (state.puzzle && !this.checked) exitPuzzle();
     if (wasPreview) scheduleEval();
-    if (this.checked) { recomputeDisplayGrades(); render(); gradeAll(); }
+    if (this.checked) { recomputeDisplayGrades(); render(); gradeAll(); gradeVariation(); }
     else { stopGrading(false); $("progress").textContent = "Grading off."; render(); }
   };
   $("special-toggle").onchange = function () {
@@ -2174,8 +3038,11 @@
     if (wasPreview) scheduleEval();
     writeStorage(SPECIAL_KEY, this.checked ? "1" : "0");
     stopGrading(false); // the in-flight grade used the old setting
+    state.varGradeToken++;
+    if (state.varGradeAnalyzer) { state.varGradeAnalyzer.dispose(); state.varGradeAnalyzer = null; }
+    allBranchNodes().forEach(function (n) { n.grade = null; n.displayGrade = null; });
     recomputeDisplayGrades(); render();
-    if ($("grade-toggle").checked) gradeAll();
+    if ($("grade-toggle").checked) { gradeAll(); gradeVariation(); }
   };
   $("eval-toggle").onchange = function () { scheduleEval(true); };
   $("cancel").onclick = function () {
@@ -2190,8 +3057,48 @@
   $("next").onclick = function () { stepNav(1); };
   $("last").onclick = function () { stepNav(Infinity); };
   $("flip").onclick = function () { state.flipped = !state.flipped; render(); };
+  $("new-board").onclick = function () { openScratchBoard(SFAnalysis.START_FEN, "Analysis board"); };
+  $("setup-position").onclick = function () { if (state.editor) exitEditorMode(); else enterEditorMode(); };
   $("alternative-move").onclick = toggleAlternative;
   $("trap-move").onclick = toggleTrapPreview;
+
+  // Board Editor ("From position") controls
+  $("editor-start").onclick = function () { loadFenIntoEditor(SFAnalysis.START_FEN, false); };
+  $("editor-kings").onclick = function () { loadFenIntoEditor("4k3/8/8/8/8/8/8/4K3 w - - 0 1", false); };
+  $("editor-clear").onclick = function () {
+    if (!state.editor) return;
+    state.editor.board = {}; state.editor.turn = "w"; state.editor.castling = "-"; state.editor.ep = "-";
+    syncEditorUi(false);
+  };
+  $("editor-turn").onchange = function () {
+    if (!state.editor) return;
+    state.editor.turn = this.value === "b" ? "b" : "w";
+    syncEditorUi(false);
+  };
+  ["K", "Q", "k", "q"].forEach(function (ch) {
+    $("ed-castle-" + ch).onchange = function () {
+      if (!state.editor) return;
+      state.editor.castling = editorCastlingString();
+      syncEditorUi(false);
+    };
+  });
+  $("editor-ep").onchange = function () {
+    if (!state.editor) return;
+    state.editor.ep = this.value || "-";
+    syncEditorUi(false);
+  };
+  $("editor-fen").addEventListener("input", function () {
+    loadFenIntoEditor(this.value, true);
+  });
+  $("editor-copy-fen").onclick = function () {
+    if (navigator.clipboard) navigator.clipboard.writeText($("editor-fen").value);
+  };
+  $("editor-apply").onclick = function () {
+    if (!state.editor || !state.editor.valid) return;
+    var fen = editorRawFen(state.editor);
+    openScratchBoard(fen, "From position");
+  };
+  $("editor-cancel").onclick = exitEditorMode;
 
   $("next-mistake").onclick = function () {
     if (state.puzzle) exitPuzzle();
@@ -2234,6 +3141,9 @@
 
   // Move Grades Guide modal controls
   $("grades-guide-btn").onclick = function () { openGradesGuide(); };
+  if ($("header-guide-btn") && $("header-guide-btn").tagName === "BUTTON") {
+    $("header-guide-btn").onclick = function () { openGradesGuide(); };
+  }
   $("guide-modal-close").onclick = closeGradesGuide;
   $("grades-guide-modal").addEventListener("click", function (e) {
     if (e.target && e.target.hasAttribute("data-close-guide")) closeGradesGuide();
@@ -2249,16 +3159,24 @@
       renderGradesGuide(null);
     });
   });
+  document.querySelectorAll(".guide-cat-filter").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.guideCat = this.dataset.cat || "all";
+      syncGuideFilterButtons();
+      renderGradesGuide(null);
+    });
+  });
 
   $("refresh-history").onclick = refreshHistory;
   $("copy").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(pgnText()); };
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && !$("grades-guide-modal").hidden) { e.preventDefault(); closeGradesGuide(); return; }
     if (!$("grades-guide-modal").hidden) return;
+    if (e.key === "Escape" && state.editor) { e.preventDefault(); exitEditorMode(); return; }
     if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.key === "f" || e.key === "F") { $("flip").click(); return; }
-    if (state.puzzle) return;
-    var step = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity }[e.key];
+    if (state.puzzle || state.editor) return;
+    var step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -Infinity, ArrowDown: Infinity, Home: -Infinity, End: Infinity }[e.key];
     if (step === undefined || !state.record) return;
     e.preventDefault();
     stepNav(step);
@@ -2283,11 +3201,37 @@
   });
 
   (async function start() {
-    render();
     try {
       await refreshHistory();
-      var id = new URLSearchParams(location.search).get("game");
-      if (id) { var rec = await SFHistory.get(id); if (rec) await openRecord(rec); else setError("That saved game is no longer in local history."); }
-    } catch (e) { setError(e.message || "History is unavailable."); }
+      var params = new URLSearchParams(location.search);
+      var id = params.get("game");
+      var fenParam = params.get("fen");
+      if (id) {
+        var rec = await SFHistory.get(id);
+        if (rec) { await openRecord(rec); return; }
+        setError("That saved game is no longer in local history.");
+      } else if (fenParam) {
+        try {
+          var movesParam = params.get("moves") ? params.get("moves").split(/[\s,]+/).filter(Boolean) : [];
+          var titleParam = params.get("title") || "From position";
+          var plyParam = params.get("ply") != null ? Number(params.get("ply")) : movesParam.length;
+          var customRec = createScratchRecord(fenParam, titleParam, movesParam);
+          var metaParam = params.get("moveMeta");
+          if (metaParam) {
+            try { customRec.moveMeta = JSON.parse(metaParam); } catch (_) {}
+          }
+          await openRecord(customRec);
+          if (Number.isFinite(plyParam) && plyParam > 0 && plyParam <= customRec.moves.length) goTo(plyParam);
+          return;
+        } catch (err) {
+          setError("Invalid FEN parameter: " + (err.message || err));
+        }
+      }
+      // Start with a fresh playable board at the starting position (user can play both sides immediately!)
+      await openRecord(createScratchRecord(SFAnalysis.START_FEN, "Analysis board"));
+    } catch (e) {
+      render();
+      setError(e.message || "History is unavailable.");
+    }
   }());
 }());
