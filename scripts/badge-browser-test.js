@@ -18,6 +18,36 @@ async function assertBadgeAssets(page) {
     .every(img => img.complete && img.naturalWidth > 0));
 }
 
+async function assertV2BadgePackAndCss(page) {
+  const result = await page.evaluate(async () => {
+    const badgeRoot = (window.SHARPFISH_VARIANT || {}).badgePath || "badges/";
+    const manifest = await fetch(badgeRoot + "manifest.json").then(r => r.json());
+    const keys = manifest.map(e => e.key);
+    const loadResults = await Promise.all(keys.map(key => new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => resolve({ key, ok: img.naturalWidth === 256 && img.naturalHeight === 256 });
+      img.onerror = () => resolve({ key, ok: false });
+      img.src = badgeRoot + key + ".png";
+    })));
+    const board = document.querySelector(".board");
+    const prevGrade = board ? board.getAttribute("data-grade") : null;
+    const missingLastMove = [];
+    if (board) {
+      for (const key of keys) {
+        board.setAttribute("data-grade", key);
+        const val = getComputedStyle(board).getPropertyValue("--last-move").trim();
+        if (!val || !val.includes("rgba")) missingLastMove.push(key);
+      }
+      if (prevGrade === null) board.removeAttribute("data-grade");
+      else board.setAttribute("data-grade", prevGrade);
+    }
+    return { count: keys.length, failed: loadResults.filter(r => !r.ok).map(r => r.key), missingLastMove };
+  });
+  assert.equal(result.count, 36, "badge manifest contains all 36 Grading v2 badges");
+  assert.deepEqual(result.failed, [], "all 36 badge PNGs load at 256x256");
+  assert.deepEqual(result.missingLastMove, [], "badges.css defines --last-move for all 36 grades");
+}
+
 async function assertCornerBadge(page) {
   const box = await page.locator(".move-grade-overlay").evaluate(img => {
     const badge = img.getBoundingClientRect(), square = img.parentElement.getBoundingClientRect();
@@ -52,6 +82,7 @@ async function assertCornerBadge(page) {
     assert.equal(await page.locator(".move-grade-overlay").count(), 1);
     assert.equal(await page.locator(".move-grade-overlay").getAttribute("aria-label"), "Catastrophe");
     await assertBadgeAssets(page);
+    await assertV2BadgePackAndCss(page);
     await assertCornerBadge(page);
     const alignment = await page.locator("#moves li").evaluateAll(rows => rows.map(row => {
       const slot = row.querySelector(".move-grade-slot"), san = row.querySelector("span:nth-child(3)");
