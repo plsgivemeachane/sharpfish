@@ -221,7 +221,22 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; }
 .player-tag {
   display: flex; align-items: center; gap: 10px;
   color: var(--text); font-size: 14px; font-weight: 600;
-  padding: 8px 2px; min-height: 44px;
+  padding: 8px 2px; min-height: 44px; flex-wrap: nowrap;
+}
+.tag-material {
+  display: inline-flex; align-items: center; gap: 4px;
+  margin-left: 2px; min-width: 0; overflow: hidden;
+}
+.tag-material:empty { display: none; }
+.mat-group { display: inline-flex; align-items: center; flex: none; }
+.mat-piece {
+  width: 17px; height: 17px; display: block; flex: none;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.55));
+}
+.mat-piece + .mat-piece { margin-left: -7px; }
+.mat-diff {
+  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--muted); padding-left: 2px; flex: none;
 }
 .avatar { width: 30px; height: 30px; flex: none; display: block; }
 .avatar svg, .avatar img { width: 100%; height: 100%; display: block; }

@@ -53,4 +53,24 @@ assert(core.performanceSummary(record(1), [retainedWin]).w.accuracy > 50,
 const collapse = core.performanceSummary(game, grades.map(() => ({ lossCp: 100000 })));
 assert.equal(collapse.w.elo, 100);
 assert(Number.isFinite(collapse.w.accuracy));
-console.log("PASS performance coverage, per-side accuracy, monotonic Elo, forced moves, missing scores, mates, retained wins and label independence");
+
+// Sloppy ~500-Elo win against a blundering bot shouldn't inflate to 1600+ Elo.
+const sloppyGrades = game.moves.map((_, i) => i % 2 === 0
+  ? { qualityLossCp: i === 0 ? 220 : 55, lossCp: i === 0 ? 350 : 280 }
+  : { qualityLossCp: 180, lossCp: 350 });
+const sloppyPerf = core.performanceSummary(game, sloppyGrades);
+assert(sloppyPerf.w.elo < 1200, `sloppy game with blunders should not inflate to 1600+, got ${sloppyPerf.w.elo}`);
+
+// Material summary computes captured pieces and net material advantage accurately.
+const mat = core.materialSummary(core.parseBoard("rnb1kbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3").board);
+assert.deepEqual(mat.captured.w, ["q"]);
+assert.deepEqual(mat.captured.b, []);
+assert.equal(mat.advantage.w, 9);
+assert.equal(mat.advantage.b, 0);
+
+// Move of the Game skips trivial early opening Best moves.
+const boringRec = { moves: ["e2e4", "e7e5", "g1f3", "b8c6"], san: ["e4", "e5", "Nf3", "Nc6"] };
+const boringGrades = boringRec.moves.map((m, i) => core.classify({ loss: 0, side: i % 2 ? "b" : "w", move: m }));
+assert.equal(core.gameInsights(boringRec, boringGrades).awards.moveOfTheGame, null, "trivial opening Best moves should not win Move of the Game");
+
+console.log("PASS performance coverage, per-side accuracy, monotonic Elo, forced moves, missing scores, mates, retained wins, material, and label independence");

@@ -371,6 +371,45 @@
     }
     return moves;
   }
+  var MAT_POINTS = { Q: 9, R: 5, B: 3, N: 3, P: 1 };
+  var MAT_ORDER = ["Q", "R", "B", "N", "P"];
+  var DEFAULT_START_COUNTS = {
+    w: { Q: 1, R: 2, B: 2, N: 2, P: 8 },
+    b: { Q: 1, R: 2, B: 2, N: 2, P: 8 }
+  };
+  function countSidePieces(board) {
+    var counts = { w: { Q: 0, R: 0, B: 0, N: 0, P: 0 }, b: { Q: 0, R: 0, B: 0, N: 0, P: 0 } };
+    if (!board) return counts;
+    Object.keys(board).forEach(function (sq) {
+      var p = board[sq];
+      if (!p) return;
+      var t = p.toUpperCase();
+      if (!MAT_POINTS[t]) return;
+      counts[white(p) ? "w" : "b"][t]++;
+    });
+    return counts;
+  }
+  function materialSummary(board, startBoard) {
+    var cur = countSidePieces(board);
+    var base = startBoard ? countSidePieces(startBoard) : DEFAULT_START_COUNTS;
+    var captured = { w: [], b: [] };
+    var pts = { w: 0, b: 0 };
+    MAT_ORDER.forEach(function (t) {
+      pts.w += cur.w[t] * MAT_POINTS[t];
+      pts.b += cur.b[t] * MAT_POINTS[t];
+      var lostBlack = Math.max(0, base.b[t] - cur.b[t]);
+      for (var i = 0; i < lostBlack; i++) captured.w.push(t.toLowerCase());
+      var lostWhite = Math.max(0, base.w[t] - cur.w[t]);
+      for (var j = 0; j < lostWhite; j++) captured.b.push(t);
+    });
+    var diff = pts.w - pts.b;
+    return {
+      captured: captured,
+      points: pts,
+      diff: diff,
+      advantage: { w: diff > 0 ? diff : 0, b: diff < 0 ? -diff : 0 }
+    };
+  }
   function material(board, side) {
     if (!board) return 0;
     return Object.keys(board).reduce(function (sum, sq) {
@@ -1008,9 +1047,10 @@
       : (vb != null && altScore != null ? vb - altScore : null);
 
     var isOnlyMove = input.great === true || (
-      objIdx <= 1 && (legalCount == null || legalCount > 1) && (!raw.root || !!rootPlayed) &&
+      objIdx <= 1 && (qualityLoss == null || qualityLoss <= 15) &&
+      (legalCount == null || legalCount > 1) && (!raw.root || !!rootPlayed) &&
       altScore != null && vb != null &&
-      ((vb - altScore >= 125 && ((vb >= -50 && altScore < -150) || (vb >= 200 && altScore < 100))) ||
+      ((vb - altScore >= 160 && ((vb >= -50 && altScore < -160) || (vb >= 200 && altScore < 90))) ||
        (vb === Infinity && altScore < 200))
     );
     var isLifeline = input.lifeline === true || (
@@ -1090,8 +1130,12 @@
     }
     if (isUnderpromo) { flags.underpromotion = true; addTag(spiceTags, "Tactic"); }
 
-    // 9. Zwischenzug
-    if (input.zwischenzug === true || (objIdx <= 1 && (legalCount == null || legalCount > 1) && detectZwischenzug(prevPos, input.prevMove, pos, move, side))) {
+    // 9. Zwischenzug (must be Best move and meaningfully beat the obvious alternative when MultiPV is present)
+    if (input.zwischenzug === true || (
+      objIdx === 0 && (legalCount == null || legalCount > 1) &&
+      (onlyMoveGap == null || onlyMoveGap >= 40) &&
+      detectZwischenzug(prevPos, input.prevMove, pos, move, side)
+    )) {
       flags.zwischenzug = true;
       addTag(spiceTags, "Tactic");
     }
@@ -1156,12 +1200,12 @@
       };
     }
 
-    // Tricky: Good/OK/Inaccuracy/mild Mistake (loss <= 220cp, objIdx 2..5) + cliff >= 180cp + natural/shallow reply fails badly
+    // Tricky: Good/OK/Inaccuracy (loss <= 160cp, objIdx 2..4) + sharp cliff >= 220cp + natural/shallow reply fails badly
     var isTricky = input.tricky === true || (
-      objIdx >= 2 && objIdx <= 5 &&
-      (qualityLoss != null ? qualityLoss <= 220 : (loss != null && loss <= 220)) &&
-      cliffGap != null && cliffGap >= 180 &&
-      baitMove != null && baitLossCp != null && baitLossCp >= 180
+      objIdx >= 2 && objIdx <= 4 &&
+      (qualityLoss != null ? qualityLoss <= 160 : (loss != null && loss <= 160)) &&
+      cliffGap != null && cliffGap >= 220 &&
+      baitMove != null && baitLossCp != null && baitLossCp >= 220
     );
     if (isTricky) {
       flags.tricky = true;
@@ -1645,7 +1689,8 @@
   }
   function performanceSummary(record, grades) {
     function empty() { return { total: 0, analyzed: 0, decisions: 0, accuracy: null, elo: null, averageLossCp: null }; }
-    var result = { w: empty(), b: empty(), minDecisions: 5 }, sums = { w: { accuracy: 0, loss: 0 }, b: { accuracy: 0, loss: 0 } };
+    var result = { w: empty(), b: empty(), minDecisions: 5 };
+    var sums = { w: { accuracy: 0, loss: 0, rawExcess: 0, severe: 0 }, b: { accuracy: 0, loss: 0, rawExcess: 0, severe: 0 } };
     var initial = record && record.startFen ? parseBoard(record.startFen).turn : "w";
     ((record && record.moves) || []).forEach(function (_, index) {
       var pos = record.boards && record.boards[index], grade = grades && grades[index];
@@ -1655,14 +1700,24 @@
       if (loss == null) return;
       player.analyzed++; sums[side].accuracy += 100 * Math.exp(-loss / 200);
       var choices = grade && Number.isInteger(grade.legalMoveCount) ? grade.legalMoveCount : pos && Array.isArray(pos.legal) ? pos.legal.length : 0;
-      if (choices > 1) { player.decisions++; sums[side].loss += loss; }
+      if (choices > 1) {
+        player.decisions++;
+        sums[side].loss += loss;
+        if (grade && Number.isFinite(grade.lossCp) && grade.lossCp > loss) {
+          sums[side].rawExcess += Math.min(400, grade.lossCp - loss);
+        }
+        if (loss >= 200) sums[side].severe++;
+      }
     });
     ["w", "b"].forEach(function (side) {
       var player = result[side];
       if (player.analyzed) player.accuracy = sums[side].accuracy / player.analyzed;
       if (player.decisions) player.averageLossCp = sums[side].loss / player.decisions;
       if (player.analyzed === player.total && player.decisions >= result.minDecisions) {
-        player.elo = Math.round(Math.max(100, Math.min(2800, 2800 - 700 * Math.log1p(player.averageLossCp / 10))) / 50) * 50;
+        var eloLoss = player.averageLossCp + 0.15 * (sums[side].rawExcess / player.decisions);
+        var severePenalty = (sums[side].severe / player.decisions) * 750;
+        var rawElo = 2800 - 800 * Math.log1p(eloLoss / 7) - severePenalty;
+        player.elo = Math.round(Math.max(100, Math.min(2800, rawElo)) / 50) * 50;
       }
     });
     return result;
@@ -1833,13 +1888,32 @@
         });
       }
 
-      // Awards: Move of the Game
+      // Awards: Move of the Game (require genuine tactical/special impact; skip trivial opening moves)
       var meta = GRADE_META[key];
-      if (POSITIVE_SPECIAL_KEYS[key] || key === "best") {
-        var rank = (meta ? meta.priority : 50) * 1000 + (grade.specialEvidence && grade.specialEvidence.onlyMove ? Math.min(500, grade.specialEvidence.onlyMove.gap || 0) : 0);
-        if (rank > bestMoveRank) {
-          bestMoveRank = rank;
+      var gapBonus = grade.specialEvidence && grade.specialEvidence.onlyMove ? Math.min(500, grade.specialEvidence.onlyMove.gap || 0) : 0;
+      if (POSITIVE_SPECIAL_KEYS[key]) {
+        var specialRank = (meta ? meta.priority : 80) * 1000 + gapBonus;
+        if (specialRank > bestMoveRank) {
+          bestMoveRank = specialRank;
           bestMoveAward = { ply: i, side: side, key: key, label: label, san: san, reason: grade.explanation || label };
+        }
+      } else if (key === "best" && !inBook) {
+        var impact = gapBonus;
+        if (/#$/.test(san)) impact += 400;
+        var gd = grade.difficulty || {};
+        if (gd.discoverability === "very-hard") impact += 250;
+        else if (gd.discoverability === "hard") impact += 140;
+        if (gd.naturalness === "very-unnatural") impact += 200;
+        else if (gd.naturalness === "unnatural") impact += 110;
+        if (gd.delayed) impact += 120;
+        if (phaseName !== "opening") impact += 50;
+        if (/[x+]/.test(san) && i >= 6) impact += 50;
+        if ((i >= 6 || /#$/.test(san) || gapBonus >= 100) && impact >= 90) {
+          var bestRank = 50000 + impact;
+          if (bestRank > bestMoveRank) {
+            bestMoveRank = bestRank;
+            bestMoveAward = { ply: i, side: side, key: key, label: label, san: san, reason: grade.explanation || label };
+          }
         }
       }
 
@@ -2398,6 +2472,8 @@
     naturalness: naturalness,
     delayedPayoff: delayedPayoff,
     sanCore: sanCore,
+    formatSan: formatSan,
+    materialSummary: materialSummary,
     performanceSummary: performanceSummary,
     supportsRecord: supportsRecord,
     snapshotAnalysis: snapshotAnalysis,

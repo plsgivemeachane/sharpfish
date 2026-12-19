@@ -121,6 +121,8 @@
     alternative: null, alternativeAnalyzer: null, alternativeToken: 0, alternativePending: false,
     trapPreview: null, trapAnalyzer: null, trapToken: 0, trapPending: false,
     puzzle: null, puzzleAnalyzer: null, puzzleToken: 0, puzzleDrag: null,
+    variation: null, inVariation: false, varSelectedSq: null, varDrag: null, varPromoPending: null,
+    varGradeAnalyzer: null, varGradeToken: 0,
     guideStyle: "all", guideSearch: "", guideLastFocus: null,
     resumeGradingOnRestore: false
   };
@@ -162,6 +164,9 @@
     if (state.puzzle) {
       if (state.puzzle.previewBoard) return state.puzzle.previewBoard;
       return boardAtRaw(record, state.puzzle.current().index);
+    }
+    if (state.inVariation && state.variation && state.variation.cursor > 0) {
+      return state.variation.boards[state.variation.cursor].board;
     }
     if (state.trapPreview && record === state.record && ply === state.ply) return state.trapPreview.position.board;
     if (state.alternative && record === state.record && ply === state.ply) return state.alternative.position.board;
@@ -231,6 +236,30 @@
     if (typeof SFAnalysis.gameInsights === "function") {
       state.insights = SFAnalysis.gameInsights(rec, state.displayGrades);
     }
+    reclassifyVariationGrades();
+  }
+  function reclassifyVariationGrades() {
+    var v = state.variation;
+    if (!v || !window.SFAnalysis) return;
+    v.displayGrades = {};
+    var style = currentStyle(), targetElo = currentTargetElo(), special = specialOn();
+    var built = buildVariationRecord(v);
+    Object.keys(v.grades || {}).forEach(function (k) {
+      var idx = Number(k), raw = v.grades[k];
+      if (!raw || raw.unavailable) return;
+      if (hasReclassifiableData(raw) && typeof SFAnalysis.reclassifyMove === "function") {
+        v.displayGrades[idx] = SFAnalysis.reclassifyMove(raw, built.record, built.offset + idx, {
+          style: style, targetElo: targetElo, specialMoves: special
+        });
+      } else {
+        v.displayGrades[idx] = raw;
+      }
+    });
+  }
+  function activeVariationGrade() {
+    if (!state.inVariation || !state.variation || state.variation.cursor <= 0 || !$("grade-toggle").checked) return null;
+    var g = state.variation.displayGrades[state.variation.cursor - 1] || state.variation.grades[state.variation.cursor - 1];
+    return g && !g.unavailable ? g : null;
   }
   function shownGrade(index) {
     var rec = state.record;
@@ -297,6 +326,10 @@
       var prev = pi > 0 && state.record && state.record.moves[pi - 1];
       return prev ? [prev.slice(0, 2), prev.slice(2, 4)] : [];
     }
+    if (state.inVariation && state.variation && state.variation.cursor > 0) {
+      var vm = state.variation.moves[state.variation.cursor - 1];
+      return vm ? [vm.slice(0, 2), vm.slice(2, 4)] : [];
+    }
     var move = state.trapPreview ? state.trapPreview.move :
       state.alternative ? state.alternative.move :
       state.record && state.ply > 0 && state.record.moves[state.ply - 1];
@@ -309,7 +342,8 @@
       var pk = pSnap.turn === "w" ? "K" : "k";
       return Object.keys(board).find(function (s) { return board[s] === pk; }) || null;
     }
-    var snap = state.trapPreview ? state.trapPreview.position :
+    var snap = (state.inVariation && state.variation && state.variation.cursor > 0) ? state.variation.boards[state.variation.cursor] :
+      state.trapPreview ? state.trapPreview.position :
       state.alternative ? state.alternative.position :
       state.record && state.record.boards && state.record.boards[state.ply];
     if (!snap || !snap.inCheck) return null;
@@ -320,16 +354,20 @@
   function renderBoard(triggerFx) {
     var rec = state.record;
     var modeKey = state.puzzle ? ("puzzle|" + state.puzzle.idx + "|" + (state.puzzle.solvedMove || (state.puzzle.previewMove || "base"))) :
+      state.inVariation && state.variation ? ("var|" + state.variation.branchPly + "|" + state.variation.cursor + "|" + state.variation.moves.slice(0, state.variation.cursor).join(",")) :
       state.trapPreview ? ("trap|" + state.trapPreview.move) :
       state.alternative ? ("alt|" + state.alternative.move) : "played";
     var key = (rec ? rec.id : "start") + "|" + state.ply + "|" + (state.flipped ? "b" : "w") + "|" + modeKey;
     $("board").classList.toggle("puzzle-active", !!state.puzzle);
+    $("board").classList.toggle("interactive-ready", canInteractiveMove());
     syncBoardFxClass();
     if (key === state.shownKey) {
       updateOverlay(triggerFx);
       updatePuzzleHighlights();
+      updateVarHighlights();
       drawTacticalArrows();
       drawShapes();
+      renderPromoPicker();
       return;
     }
     var board = boardAt(rec, state.ply), el = $("board");
@@ -375,6 +413,7 @@
     $("flip").setAttribute("aria-pressed", String(state.flipped));
     updateOverlay(triggerFx);
     updatePuzzleHighlights();
+    updateVarHighlights();
     drawTacticalArrows();
     drawShapes();
     renderPromoPicker();
@@ -385,7 +424,15 @@
     board.querySelectorAll(".move-grade-overlay").forEach(function (n) { n.remove(); });
     delete board.dataset.grade;
     if (state.alternative || state.trapPreview || state.puzzle) return;
-    var index = state.ply - 1, grade = shownGrade(index), move = state.record && state.record.moves[index];
+    var grade, move;
+    if (state.inVariation && state.variation && state.variation.cursor > 0) {
+      grade = activeVariationGrade();
+      move = state.variation.moves[state.variation.cursor - 1];
+    } else {
+      var index = state.ply - 1;
+      grade = shownGrade(index);
+      move = state.record && state.record.moves[index];
+    }
     if (!grade || !move) return;
     var cell = squareEl(move.slice(2, 4)); if (!cell) return;
     var key = gradeKey(grade);
@@ -449,10 +496,17 @@
       svg.innerHTML = "";
       return;
     }
-    var index = state.ply - 1, grade = shownGrade(index), rec = state.record;
-    if (!grade || !rec) { svg.innerHTML = ""; return; }
+    var grade, played;
+    if (state.inVariation && state.variation && state.variation.cursor > 0) {
+      grade = activeVariationGrade();
+      played = state.variation.moves[state.variation.cursor - 1];
+    } else {
+      var index = state.ply - 1, rec = state.record;
+      grade = shownGrade(index);
+      played = rec && rec.moves && rec.moves[index];
+    }
+    if (!grade) { svg.innerHTML = ""; return; }
     var key = gradeKey(grade), objKey = gradeKey(grade.objectiveKey || grade.objectiveLabel);
-    var played = rec.moves && rec.moves[index];
     // 1. Green arrow: Stockfish's best move when move wasn't Best / Book / Forced.
     if (isValidUci(grade.bestMove) && grade.bestMove !== played &&
         key !== "best" && key !== "book" && key !== "forced" && objKey !== "best") {
@@ -506,6 +560,9 @@
       return;
     }
     if (e.button === 0 && state.shapes.length) clearShapes();
+    if (e.button === 0 && cell && !state.puzzle && !state.varPromoPending && canInteractiveMove()) {
+      handleVarPointerDown(cell.dataset.sq, e);
+    }
   });
   boardEl.addEventListener("pointermove", function (e) {
     if (!state.drawing) return;
@@ -525,9 +582,18 @@
       if (dropCell && dropCell.dataset.sq !== dragFrom) {
         attemptPuzzleMove(dragFrom, dropCell.dataset.sq);
       }
+      return;
+    }
+    if (state.varDrag && e.button === 0) {
+      var vFrom = state.varDrag.from;
+      state.varDrag = null;
+      var vDrop = squareAt(e.clientX, e.clientY);
+      if (vDrop && vDrop.dataset.sq !== vFrom) {
+        attemptVarMove(vFrom, vDrop.dataset.sq);
+      }
     }
   });
-  boardEl.addEventListener("pointercancel", function () { state.drawing = null; state.puzzleDrag = null; drawShapes(); });
+  boardEl.addEventListener("pointercancel", function () { state.drawing = null; state.puzzleDrag = null; state.varDrag = null; drawShapes(); });
 
   // ------------------------------------------------------------ Interactive SVG Eval Graph
   function evalCpFromRaw(rawObj) {
@@ -654,10 +720,68 @@
       return;
     }
     var start = rec.startFen ? SFAnalysis.parseBoard(rec.startFen) : { turn: "w", fullmove: 1 }, offset = start.turn === "b" ? 1 : 0;
+    function appendVariationRow() {
+      var v = state.variation;
+      if (!v || !v.moves.length) return;
+      var vli = document.createElement("li");
+      vli.className = "variation-row";
+      var wrap = document.createElement("div");
+      wrap.className = "variation-moves";
+      for (var vi = 0; vi < v.moves.length; vi++) {
+        var absPly = v.branchPly + vi;
+        var isBlack = ((absPly + offset) % 2) === 1;
+        var moveNum = start.fullmove + Math.floor((absPly + offset) / 2);
+        if (!isBlack || vi === 0) {
+          var numSpan = document.createElement("span");
+          numSpan.className = "var-num";
+          numSpan.textContent = moveNum + (isBlack ? "…" : ".");
+          wrap.appendChild(numSpan);
+        }
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "var-move" + (state.inVariation && v.cursor === vi + 1 ? " active" : "");
+        btn.dataset.varStep = String(vi + 1);
+        var vg = showGrades ? (v.displayGrades[vi] || v.grades[vi]) : null;
+        if (vg && !vg.unavailable) {
+          var vKey = gradeKey(vg);
+          var vIcon = document.createElement("img");
+          vIcon.className = "var-grade-icon";
+          vIcon.src = BADGE_ROOT + vKey + ".png";
+          vIcon.alt = vg.label || vKey;
+          btn.title = (vg.label || vKey) + (vg.explanation ? " — " + vg.explanation : "");
+          btn.appendChild(vIcon);
+        }
+        var sanSpan = document.createElement("span");
+        sanSpan.textContent = v.san[vi] || v.moves[vi];
+        btn.appendChild(sanSpan);
+        (function (step) {
+          btn.onclick = function () { goToVariation(step); };
+        })(vi + 1);
+        wrap.appendChild(btn);
+      }
+      var clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "var-clear";
+      clearBtn.title = "Clear variation";
+      clearBtn.setAttribute("aria-label", "Clear variation");
+      clearBtn.textContent = "×";
+      clearBtn.onclick = function () {
+        var backPly = v.branchPly;
+        clearVariation();
+        state.ply = backPly;
+        render(true);
+        scheduleEval();
+      };
+      vli.append(wrap, clearBtn);
+      list.appendChild(vli);
+    }
+    if (state.variation && state.variation.branchPly === 0 && state.variation.moves.length) {
+      appendVariationRow();
+    }
     (rec.san || []).forEach(function (move, i) {
       var grade = shownGrade(i), raw = rec.grades && rec.grades[i], unavailable = showGrades && validGrade(rec, i, raw) && raw.unavailable;
       var li = document.createElement("li"); li.dataset.ply = i + 1;
-      if (state.ply === i + 1) { li.classList.add("selected"); li.setAttribute("aria-current", "step"); }
+      if (!state.inVariation && state.ply === i + 1) { li.classList.add("selected"); li.setAttribute("aria-current", "step"); }
       var number = document.createElement("span"); number.className = "muted"; number.textContent = (start.fullmove + Math.floor((i + offset) / 2)) + (sideAt(rec, i) === "b" ? "…" : ".");
       var slot = document.createElement("span"); slot.className = "move-grade-slot";
       var key = grade ? gradeKey(grade) : "";
@@ -676,6 +800,9 @@
       li.onclick = function () { if (state.puzzle) exitPuzzle(); goTo(i + 1); };
       li.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (state.puzzle) exitPuzzle(); goTo(i + 1); } };
       list.appendChild(li);
+      if (state.variation && state.variation.branchPly === i + 1 && state.variation.moves.length) {
+        appendVariationRow();
+      }
     });
     if (focused) { var again = list.querySelector('li[data-ply="' + focused + '"]'); if (again) again.focus({ preventScroll: true }); }
     var order = (window.SFAnalysis && SFAnalysis.ALL_LABELS) || [];
@@ -695,7 +822,7 @@
   }
 
   function scrollMoveIntoView() {
-    var list = $("moves"), li = list.querySelector("li.selected");
+    var list = $("moves"), li = list.querySelector(state.inVariation ? ".var-move.active" : "li.selected");
     if (!li) { if (state.ply === 0) list.scrollTop = 0; return; }
     var top = li.offsetTop - list.offsetTop, bottom = top + li.offsetHeight;
     if (top < list.scrollTop) list.scrollTop = top;
@@ -725,14 +852,25 @@
     var detail = $("move-detail"), rec = state.record;
     detail.textContent = "";
     if (!rec) { detail.textContent = "Import a PGN or choose a saved game."; return; }
+    if (state.inVariation && state.variation && state.variation.cursor > 0) {
+      var v = state.variation, vIdx = v.cursor - 1;
+      var vSan = v.san[vIdx] || v.moves[vIdx];
+      if (!isSupported(rec)) { detail.textContent = "Variation: " + vSan + ". Click any move in the list to return."; return; }
+      if (!$("grade-toggle").checked) { detail.textContent = "Variation: " + vSan + ". Turn on grading to judge branch moves."; return; }
+      var vg = activeVariationGrade();
+      if (!vg) { detail.textContent = "Analyzing variation move " + vSan + "…"; return; }
+      var built = buildVariationRecord(v);
+      renderGradeCard(detail, vg, v.moves[vIdx], vSan, built.record, built.offset + vIdx);
+      return;
+    }
     var unavailable = rec.grades && rec.grades[state.ply - 1];
     if ($("grade-toggle").checked && validGrade(rec, state.ply - 1, unavailable) && unavailable.unavailable) { detail.textContent = unavailable.reason; return; }
     if (!isSupported(rec)) { detail.textContent = "Replay only: this variant's custom rules cannot be graded by standard Stockfish."; return; }
     if (!$("grade-toggle").checked) { detail.textContent = "Turn on grading to analyze the recorded moves."; return; }
-    if (!state.ply) { detail.textContent = "Select a move to see its analysis."; return; }
+    if (!state.ply) { detail.textContent = "Select a move or drag a piece on the board to explore."; return; }
     var g = shownGrade(state.ply - 1);
     if (!g) { detail.textContent = "This move has not been graded yet."; return; }
-    if (state.alternative) { detail.textContent = "Stockfish alternative: " + state.alternative.san + ". The saved game is unchanged."; return; }
+    if (state.alternative) { detail.textContent = "Stockfish alternative: " + state.alternative.san + ". Move a piece to explore further, or click the move list to return."; return; }
     if (state.trapPreview) {
       var trapMsg = "Trap line: opponent takes the bait " + state.trapPreview.baitSan;
       if (state.trapPreview.punishSan) trapMsg += " → punish with " + state.trapPreview.punishSan + "!";
@@ -740,7 +878,9 @@
       detail.textContent = trapMsg + ". The saved game is unchanged.";
       return;
     }
-
+    renderGradeCard(detail, g, rec.moves[state.ply - 1], (rec.san && rec.san[state.ply - 1]) || rec.moves[state.ply - 1], rec, state.ply - 1);
+  }
+  function renderGradeCard(detail, g, playedMove, playedSan, pvRec, pvPlyBefore) {
     var key = gradeKey(g), meta = gradeMeta(key);
     var label = g.label || (meta && meta.label) || g.objectiveLabel || key;
     var card = document.createElement("div"); card.className = "detail-card";
@@ -803,9 +943,8 @@
     if (g.explanation) {
       exp.textContent = g.explanation;
     } else {
-      var playedSan = (rec.san && rec.san[state.ply - 1]) || rec.moves[state.ply - 1];
-      var bestSan = g.bestMove && rec.boards && rec.boards[state.ply - 1] ? SFAnalysis.sanCore(rec.boards[state.ply - 1], g.bestMove) : g.bestMove;
-      exp.textContent = bestSan && g.bestMove !== rec.moves[state.ply - 1]
+      var bestSan = g.bestMove && pvRec && pvRec.boards && pvRec.boards[pvPlyBefore] ? SFAnalysis.sanCore(pvRec.boards[pvPlyBefore], g.bestMove) : g.bestMove;
+      exp.textContent = bestSan && g.bestMove !== playedMove
         ? playedSan + " (" + label + "). Best was " + bestSan + "."
         : playedSan + " (" + label + ").";
     }
@@ -813,7 +952,7 @@
 
     // Best PV line in SAN (if different from played or useful context)
     if (g.pv && g.pv.length) {
-      var sanLine = formatPvSan(rec, state.ply - 1, g.pv);
+      var sanLine = formatPvSan(pvRec, pvPlyBefore, g.pv);
       if (sanLine) {
         var lineP = document.createElement("p"); lineP.className = "detail-line";
         lineP.textContent = "Best line: " + sanLine;
@@ -845,9 +984,13 @@
     });
     $("position-label").textContent = state.puzzle ? ("Puzzle " + (state.puzzle.idx + 1) + " / " + state.puzzle.list.length) :
       state.trapPreview ? ("Trap " + state.ply + " / " + n) :
+      state.inVariation && state.variation ? ("Variation " + state.variation.cursor + " / " + state.variation.moves.length + (state.variation.branchPly ? " · after " + Math.ceil(state.variation.branchPly / 2) + (state.variation.branchPly % 2 ? "." : "…") + (rec.san[state.variation.branchPly - 1] || "") : " · from the start")) :
       (state.alternative ? "Alternative " : "Position ") + state.ply + " / " + n;
-    $("first").disabled = $("prev").disabled = !!state.puzzle || !rec || state.ply === 0;
-    $("next").disabled = $("last").disabled = !!state.puzzle || !rec || state.ply >= n;
+    var inVar = state.inVariation && state.variation;
+    $("first").disabled = $("prev").disabled = !!state.puzzle || !rec || (!inVar && state.ply === 0);
+    $("next").disabled = !!state.puzzle || !rec || (inVar ? state.variation.cursor >= state.variation.moves.length : state.ply >= n);
+    $("last").disabled = !!state.puzzle || !rec || (!inVar && state.ply >= n);
+    renderAnalysisMaterial();
     $("copy").disabled = !rec;
     var supported = isSupported(rec);
     $("analysis-context").hidden = !rec || !SFAnalysis.snapshotAnalysis(rec);
@@ -1014,13 +1157,15 @@
   function goTo(ply) {
     if (!state.record) return;
     ply = Math.max(0, Math.min(moveCount(), ply));
-    if (ply === state.ply && !state.alternative && !state.alternativePending && !state.trapPreview && !state.trapPending) return;
-    var previous = state.ply;
+    if (ply === state.ply && !state.inVariation && !state.alternative && !state.alternativePending && !state.trapPreview && !state.trapPending) return;
+    var previous = state.inVariation ? -1 : state.ply;
+    state.inVariation = false; state.varSelectedSq = null; state.varPromoPending = null;
     clearAlternative();
     clearTrapPreview();
     state.ply = ply; state.shapes = []; state.drawing = null;
     render(true); scrollMoveIntoView(); scheduleEval();
-    if (window.SFSound && ply !== previous) {
+    if (window.SFSound && previous === -1) SFSound.play("move");
+    else if (window.SFSound && ply !== previous) {
       if (ply > previous) SFSound.move(state.record.boards[ply - 1], state.record.moves[ply - 1], state.record.boards[ply], ply === moveCount() && ["1-0", "0-1", "1/2-1/2"].includes(state.record.result));
       else SFSound.play("move");
       var g = shownGrade(ply - 1);
@@ -1030,6 +1175,7 @@
 
   // ------------------------------------------------------------ Alternative & Trap Previews
   function alternativeGrade() {
+    if (state.inVariation) return null;
     var grade = shownGrade(state.ply - 1), rec = state.record;
     if (!isSupported(rec) || !grade) return null;
     var key = gradeKey(grade);
@@ -1076,6 +1222,7 @@
   }
 
   function trapGrade() {
+    if (state.inVariation) return null;
     var grade = shownGrade(state.ply - 1), rec = state.record;
     if (!isSupported(rec) || !grade || !grade.trap || !isValidUci(grade.trap.baitMove)) return null;
     return grade;
@@ -1167,7 +1314,7 @@
   function enterPuzzleMode() {
     var list = collectMistakePuzzles();
     if (!list.length) return;
-    clearAlternative(); clearTrapPreview();
+    clearAlternative(); clearTrapPreview(); clearVariation();
     state.shapes = []; state.drawing = null;
     state.puzzle = {
       list: list,
@@ -1275,6 +1422,7 @@
   function renderPromoPicker() {
     var board = $("board");
     board.querySelectorAll(".puzzle-promo-picker").forEach(function (n) { n.remove(); });
+    if (!state.puzzle && state.varPromoPending) { renderVarPromoPicker(board, state.varPromoPending); return; }
     if (!state.puzzle || !state.puzzle.promoPending) return;
     var pp = state.puzzle.promoPending;
     var wrap = document.createElement("div"); wrap.className = "puzzle-promo-picker";
@@ -1292,6 +1440,45 @@
     });
     wrap.appendChild(box);
     board.appendChild(wrap);
+  }
+  function renderVarPromoPicker(board, pp) {
+    var snap = interactiveSnap(), side = snap && snap.turn || "w";
+    var wrap = document.createElement("div"); wrap.className = "puzzle-promo-picker";
+    var box = document.createElement("div"); box.className = "puzzle-promo-box";
+    ["q", "r", "b", "n"].forEach(function (p) {
+      var move = pp.from + pp.to + p;
+      if (!pp.choices.includes(move)) return;
+      var btn = document.createElement("button"); btn.type = "button"; btn.className = "puzzle-promo-btn";
+      btn.setAttribute("aria-label", "Promote to " + PIECE_NAMES[p.toUpperCase()]);
+      var img = document.createElement("img"); img.src = pieceAsset(side === "w" ? p.toUpperCase() : p); img.alt = "";
+      btn.appendChild(img);
+      btn.onclick = function (ev) { ev.stopPropagation(); state.varPromoPending = null; renderPromoPicker(); playVarMove(move); };
+      box.appendChild(btn);
+    });
+    wrap.onpointerdown = function (ev) { ev.stopPropagation(); };
+    wrap.onclick = function (ev) { if (ev.target === wrap) { state.varPromoPending = null; renderPromoPicker(); } };
+    wrap.appendChild(box);
+    board.appendChild(wrap);
+  }
+  // Captured pieces and the +N lead beside each player, for the shown position.
+  function renderAnalysisMaterial() {
+    var rec = state.record, board = rec && boardAt(rec, state.ply);
+    [["tag-top", state.flipped ? "w" : "b"], ["tag-bottom", state.flipped ? "b" : "w"]].forEach(function (t) {
+      var el = $(t[0]).querySelector(".tag-material");
+      if (!el) return;
+      var mat = board && window.SFAnalysis && SFAnalysis.materialSummary ? SFAnalysis.materialSummary(board, rec.boards[0] && rec.boards[0].board) : null;
+      var caps = mat ? mat.captured[t[1]] || [] : [], adv = mat ? mat.advantage[t[1]] || 0 : 0, key = caps.join("") + "|" + adv;
+      if (el.dataset.matKey === key) return;
+      el.dataset.matKey = key; el.textContent = "";
+      var group = null, prev = null;
+      caps.forEach(function (pc) {
+        if (pc.toUpperCase() !== prev) { group = document.createElement("span"); group.className = "mat-group"; el.appendChild(group); prev = pc.toUpperCase(); }
+        var img = document.createElement("img"); img.className = "mat-piece"; img.src = pieceAsset(pc); img.alt = ""; img.setAttribute("aria-hidden", "true");
+        group.appendChild(img);
+      });
+      if (adv > 0) { var d = document.createElement("span"); d.className = "mat-diff"; d.textContent = "+" + adv; el.appendChild(d); }
+      if (caps.length || adv) el.setAttribute("aria-label", adv > 0 ? "Up " + adv + " material" : "Material even"); else el.removeAttribute("aria-label");
+    });
   }
   function handlePuzzlePointerDown(sq, e) {
     var board = boardAt(state.record, state.ply);
@@ -1409,6 +1596,198 @@
       analyzer.dispose();
       if (state.puzzleAnalyzer === analyzer) state.puzzleAnalyzer = null;
       if (token === state.puzzleToken && state.puzzle) { p.pending = false; renderPuzzleBanner(); render(); }
+    }
+  }
+
+  // ------------------------------------------------------------ Interactive analysis (variations)
+  // Moving a piece on the board branches an "alternate universe" off the
+  // shown position. The saved game never changes: the branch lives beside the
+  // move list, is graded with the same engine settings, and clicking any
+  // recorded move returns to the main line.
+  var varSeq = 0;
+  function canInteractiveMove() {
+    return !!state.record && isSupported(state.record) && !!window.SFAnalysis && !state.puzzle &&
+      !state.trapPreview && !state.trapPending && !state.alternativePending && !state.varPending;
+  }
+  function interactiveSnap() {
+    var v = state.variation;
+    if (state.inVariation && v && v.cursor > 0) return v.boards[v.cursor];
+    if (state.alternative) return state.alternative.position;
+    return state.record && state.record.boards && state.record.boards[state.ply];
+  }
+  function snapLegal(snap) {
+    if (!snap || !snap.board) return [];
+    if (Array.isArray(snap.legal)) return snap.legal;
+    return SFAnalysis.generateLegalMoves(snap.board, snap.turn, snap.castling, snap.ep);
+  }
+  function buildVariationRecord(v) {
+    var rec = state.record;
+    if (SFAnalysis.snapshotAnalysis(rec)) {
+      return { offset: 0, record: { variant: rec.variant, moves: v.moves.slice(), san: v.san.slice(), boards: v.boards.slice() } };
+    }
+    return { offset: v.branchPly, record: {
+      startFen: rec.startFen, variant: rec.variant,
+      moves: rec.moves.slice(0, v.branchPly).concat(v.moves),
+      san: (rec.san || []).slice(0, v.branchPly).concat(v.san),
+      boards: rec.boards.slice(0, v.branchPly + 1).concat(v.boards.slice(1))
+    } };
+  }
+  function clearVariation() {
+    state.varGradeToken++;
+    if (state.varGradeAnalyzer) state.varGradeAnalyzer.dispose();
+    state.varGradeAnalyzer = null;
+    state.variation = null; state.inVariation = false;
+    state.varSelectedSq = null; state.varDrag = null; state.varPromoPending = null;
+  }
+  function updateVarHighlights() {
+    var board = $("board");
+    board.querySelectorAll(".var-selected, .var-legal").forEach(function (sq) { sq.classList.remove("var-selected", "var-legal"); });
+    if (!state.varSelectedSq || !canInteractiveMove()) return;
+    var sEl = squareEl(state.varSelectedSq);
+    if (sEl) sEl.classList.add("var-selected");
+    snapLegal(interactiveSnap()).forEach(function (u) {
+      if (u.slice(0, 2) !== state.varSelectedSq) return;
+      var tEl = squareEl(u.slice(2, 4));
+      if (tEl) tEl.classList.add("var-legal");
+    });
+  }
+  function handleVarPointerDown(sq, e) {
+    var snap = interactiveSnap();
+    if (!snap || !snap.board) return;
+    var piece = snap.board[sq], own = piece && piece !== "*" && (isWhite(piece) ? "w" : "b") === snap.turn;
+    if (state.varSelectedSq && state.varSelectedSq !== sq &&
+        snapLegal(snap).some(function (u) { return u.slice(0, 2) === state.varSelectedSq && u.slice(2, 4) === sq; })) {
+      attemptVarMove(state.varSelectedSq, sq);
+      return;
+    }
+    if (own) {
+      state.varSelectedSq = sq;
+      state.varDrag = { from: sq };
+      try { $("board").setPointerCapture(e.pointerId); } catch (_) { /* synthetic pointer */ }
+    } else state.varSelectedSq = null;
+    updateVarHighlights();
+  }
+  function attemptVarMove(from, to) {
+    var matches = snapLegal(interactiveSnap()).filter(function (u) { return u.slice(0, 2) === from && u.slice(2, 4) === to; });
+    state.varSelectedSq = null;
+    if (!matches.length) { updateVarHighlights(); return; }
+    if (matches.length > 1) { state.varPromoPending = { from: from, to: to, choices: matches }; updateVarHighlights(); renderPromoPicker(); return; }
+    playVarMove(matches[0]);
+  }
+  function goToVariation(step) {
+    var v = state.variation;
+    if (!v || !v.moves.length) return;
+    step = Math.max(1, Math.min(v.moves.length, step));
+    var previous = state.inVariation ? v.cursor : 0;
+    clearAlternative(); clearTrapPreview();
+    state.inVariation = true; v.cursor = step; state.ply = v.branchPly;
+    state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
+    render(true); scrollMoveIntoView(); scheduleEval();
+    if (window.SFSound && step !== previous) {
+      if (step > previous) SFSound.move(v.boards[step - 1], v.moves[step - 1], v.boards[step]);
+      else SFSound.play("move");
+    }
+  }
+  // Arrow keys and replay buttons walk the branch while it is shown.
+  function stepNav(delta) {
+    var v = state.variation;
+    if (!state.inVariation || !v) {
+      if (delta === Infinity) goTo(moveCount());
+      else if (delta === -Infinity) goTo(0);
+      else goTo(state.ply + delta);
+      return;
+    }
+    if (delta === -Infinity || delta === Infinity) { goTo(delta < 0 ? 0 : moveCount()); return; }
+    var next = v.cursor + delta;
+    if (next <= 0) goTo(v.branchPly);
+    else goToVariation(next);
+  }
+  async function playVarMove(uci) {
+    var rec = state.record;
+    if (!rec || state.varPending) return;
+    var v = state.variation, cursor = state.inVariation && v ? v.cursor : 0;
+    if (cursor > 0) {
+      if (v.moves[cursor] === uci) { goToVariation(cursor + 1); return; }
+    } else if (!state.alternative) {
+      if (rec.moves[state.ply] === uci) { goTo(state.ply + 1); return; } // just the game move
+      if (v && v.branchPly === state.ply && v.moves[0] === uci) { goToVariation(1); return; }
+    }
+    var epoch = state.epoch, fromAlternative = cursor === 0 && state.alternative;
+    var branchPly = cursor > 0 ? v.branchPly : fromAlternative ? state.ply - 1 : state.ply;
+    var seed = cursor > 0 ? v.moves.slice(0, cursor) : fromAlternative ? [state.alternative.move] : [];
+    var projected = SFAnalysis.snapshotAnalysis(rec);
+    if (!state.varAnalyzer) state.varAnalyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    var analyzer = state.varAnalyzer;
+    state.varPending = true; state.varPromoPending = null; renderPromoPicker();
+    try {
+      var root = cursor > 0 ? v.boards[0] : projected ? await analyzer.recordPosition(rec, branchPly) : rec.boards[branchPly];
+      var next = cursor > 0 ? { id: v.id, branchPly: branchPly, moves: v.moves.slice(0, cursor), san: v.san.slice(0, cursor),
+          boards: v.boards.slice(0, cursor + 1), grades: {}, displayGrades: {}, cursor: 0 }
+        : { id: ++varSeq, branchPly: branchPly, moves: [], san: [], boards: [root], grades: {}, displayGrades: {}, cursor: 0 };
+      if (cursor > 0) for (var g = 0; g < cursor; g++) if (v.grades[g]) next.grades[g] = v.grades[g]; // keep the shared prefix's grades
+      var queue = (cursor > 0 ? [] : seed).concat(uci);
+      for (var i = 0; i < queue.length; i++) {
+        var before = next.boards[next.boards.length - 1], m = queue[i];
+        if (Array.isArray(before.legal) && before.legal.indexOf(m) < 0) throw new Error("Illegal move");
+        var line = next.moves.concat(m);
+        var after = projected ? await analyzer.position(root.fen, line) : await analyzer.position(rec.startFen, rec.moves.slice(0, branchPly).concat(line));
+        if (epoch !== state.epoch || rec !== state.record) return;
+        next.san.push(SFAnalysis.sanCore(before, m) + (after.inCheck ? after.legal.length ? "+" : "#" : ""));
+        next.moves.push(m); next.boards.push(after);
+      }
+      state.varGradeToken++; // a cut or replaced branch makes pending grades stale
+      if (state.varGradeAnalyzer) { state.varGradeAnalyzer.dispose(); state.varGradeAnalyzer = null; }
+      var shownBefore = next.boards[next.boards.length - 2];
+      clearAlternative(); clearTrapPreview();
+      state.variation = next; state.inVariation = true; next.cursor = next.moves.length; state.ply = branchPly;
+      state.varSelectedSq = null; state.shapes = []; state.drawing = null;
+      reclassifyVariationGrades();
+      state.varPending = false;
+      render(true); scrollMoveIntoView(); scheduleEval(true);
+      if (window.SFSound) SFSound.move(shownBefore, uci, next.boards[next.boards.length - 1]);
+      gradeVariation();
+    } catch (err) {
+      if (err.name !== "AbortError") setError("Could not play that move: " + (err.message || err));
+    } finally {
+      state.varPending = false;
+      if (epoch === state.epoch) renderBoard();
+    }
+  }
+  // Grade branch moves in order with the same settings as the game itself.
+  async function gradeVariation() {
+    var v = state.variation, rec = state.record;
+    if (!v || !rec || !$("grade-toggle").checked || !isSupported(rec)) return;
+    if (state.varGradeAnalyzer) return; // a running pass picks up newly appended moves
+    var token = state.varGradeToken, analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    state.varGradeAnalyzer = analyzer;
+    function current() { return token === state.varGradeToken && state.variation === v && state.record === rec && $("grade-toggle").checked; }
+    try {
+      for (var i = 0; i < v.moves.length; i++) {
+        if (!current()) return;
+        if (v.grades[i]) continue;
+        var built = buildVariationRecord(v), grade;
+        try {
+          grade = await analyzer.grade(built.record, built.offset + i, {
+            specialMoves: specialOn(), difficulty: true, movetime: analysisTime(),
+            style: currentStyle(), targetElo: currentTargetElo(), moveMeta: null
+          });
+        } catch (err) {
+          if (err.name === "AbortError") return;
+          grade = { unavailable: true, reason: err.message || "Could not grade this move." };
+        }
+        if (!current()) return;
+        v.grades[i] = grade;
+        reclassifyVariationGrades();
+        renderMoves(); renderDetail();
+        if (state.inVariation && v.cursor === i + 1) {
+          updateOverlay(true); drawTacticalArrows();
+          var shown = activeVariationGrade();
+          if (shown && window.SFSound && typeof SFSound.playGrade === "function") SFSound.playGrade(gradeKey(shown));
+        }
+      }
+    } finally {
+      analyzer.dispose();
+      if (state.varGradeAnalyzer === analyzer) state.varGradeAnalyzer = null;
     }
   }
 
@@ -1548,12 +1927,16 @@
   }
   async function evaluatePosition() {
     if (!evalOn()) return;
-    var token = ++state.evalToken, epoch = state.epoch, ply = state.ply;
+    var token = ++state.evalToken, epoch = state.epoch, ply = state.ply, target = state.alternative ? state.alternative.record : state.record;
+    if (state.inVariation && state.variation) {
+      var built = buildVariationRecord(state.variation);
+      target = built.record; ply = built.offset + state.variation.cursor;
+    }
     if (!state.evalAnalyzer) state.evalAnalyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
     state.evalBusy = true; renderControls();
     try {
       var live = function (e) { if (token === state.evalToken && epoch === state.epoch) showEvaluation(e, true); };
-      var e = await state.evalAnalyzer.evaluate(state.alternative ? state.alternative.record : state.record, ply, { movetime: analysisTime(), onProgress: live });
+      var e = await state.evalAnalyzer.evaluate(target, ply, { movetime: analysisTime(), onProgress: live });
       if (token !== state.evalToken || epoch !== state.epoch) return;
       showEvaluation(e, false);
     } catch (err) {
@@ -1653,7 +2036,10 @@
       return {
         ply: state.ply, flipped: state.flipped, shapes: state.shapes.slice(), grading: state.grading,
         style: currentStyle(), targetElo: currentTargetElo(), gradeFx: gradeFxOn(),
-        trapPreview: !!state.trapPreview, puzzleActive: !!state.puzzle
+        trapPreview: !!state.trapPreview, puzzleActive: !!state.puzzle,
+        variation: state.variation ? { branchPly: state.variation.branchPly, moves: state.variation.moves.slice(), san: state.variation.san.slice(),
+          cursor: state.variation.cursor, active: state.inVariation,
+          grades: state.variation.moves.map(function (_, i) { var g = state.variation.displayGrades[i] || state.variation.grades[i]; return g ? gradeKey(g) : null; }) } : null
       };
     }
   };
@@ -1661,7 +2047,7 @@
   // ------------------------------------------------------------ Games
   async function openRecord(record) {
     if (window.SFSound) SFSound.stop();
-    state.epoch++; stopGrading(false); stopEval(); clearAlternative(); clearTrapPreview();
+    state.epoch++; stopGrading(false); stopEval(); clearAlternative(); clearTrapPreview(); clearVariation();
     if (state.puzzle) { state.puzzle = null; $("puzzle-banner").hidden = true; }
     state.record = record; state.ply = 0; state.shapes = []; state.drawing = null; setError("");
     var supported = isSupported(record);
@@ -1799,10 +2185,10 @@
       renderControls();
     } else gradeAll();
   };
-  $("first").onclick = function () { goTo(0); };
-  $("prev").onclick = function () { goTo(state.ply - 1); };
-  $("next").onclick = function () { goTo(state.ply + 1); };
-  $("last").onclick = function () { goTo(moveCount()); };
+  $("first").onclick = function () { stepNav(-Infinity); };
+  $("prev").onclick = function () { stepNav(-1); };
+  $("next").onclick = function () { stepNav(1); };
+  $("last").onclick = function () { stepNav(Infinity); };
   $("flip").onclick = function () { state.flipped = !state.flipped; render(); };
   $("alternative-move").onclick = toggleAlternative;
   $("trap-move").onclick = toggleTrapPreview;
@@ -1875,11 +2261,14 @@
     var step = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity }[e.key];
     if (step === undefined || !state.record) return;
     e.preventDefault();
-    goTo(step === Infinity ? moveCount() : step === -Infinity ? 0 : state.ply + step);
+    stepNav(step);
   });
   window.addEventListener("pagehide", function () {
     state.resumeGradingOnRestore = state.grading;
     stopGrading(state.paused); stopEval(); clearAlternative(); clearTrapPreview();
+    state.varGradeToken++;
+    if (state.varGradeAnalyzer) { state.varGradeAnalyzer.dispose(); state.varGradeAnalyzer = null; }
+    if (state.varAnalyzer) { state.varAnalyzer.dispose(); state.varAnalyzer = null; }
     if (state.puzzleAnalyzer) { state.puzzleAnalyzer.dispose(); state.puzzleAnalyzer = null; }
     if (state.evalAnalyzer) state.evalAnalyzer.dispose();
     state.evalAnalyzer = null;
@@ -1889,6 +2278,7 @@
     render();
     if (state.resumeGradingOnRestore && $("grade-toggle").checked) gradeAll();
     state.resumeGradingOnRestore = false;
+    gradeVariation();
     scheduleEval(true);
   });
 

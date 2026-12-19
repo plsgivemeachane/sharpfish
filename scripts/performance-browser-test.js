@@ -34,8 +34,8 @@ const origin = (process.argv[3] || "http://localhost:8096/variants/classic").rep
     await page.waitForFunction(() => document.getElementById("performance-progress").textContent === "All 12 moves analyzed.");
     assert.equal(await page.locator("#performance-white-accuracy").innerText(), "90.5%");
     assert.equal(await page.locator("#performance-black-accuracy").innerText(), "77.9%");
-    assert.equal(await page.locator("#performance-white-elo").innerText(), "≈ 2050");
-    assert.equal(await page.locator("#performance-black-elo").innerText(), "≈ 1550");
+    assert.equal(await page.locator("#performance-white-elo").innerText(), "≈ 1700"); // stricter single-match estimate
+    assert.equal(await page.locator("#performance-black-elo").innerText(), "≈ 1100");
     assert.equal(await page.locator("#performance-white-name").innerText(), "Player <one>");
     assert.equal(await page.locator("#performance-white-name one").count(), 0);
     assert.equal(await page.evaluate(() => __gradeAttempts.filter(a => a.index === 8).length), 2, "review retries the failed move automatically");

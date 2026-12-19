@@ -68,11 +68,44 @@ function setTag(el, who, engineName, selectedBot) {
   tagState.set(el, key);
   var avatarClass = who === "you" ? "avatar-you" : displayBot.id === "stockfish" ? "avatar-engine" : "avatar-bot";
   el.innerHTML = '<span class="avatar ' + avatarClass + '"></span><span class="tag-name"></span>' +
-    '<span class="tag-rating"></span>';
+    '<span class="tag-rating"></span><span class="tag-material"></span>';
   if (who === "you") el.firstChild.innerHTML = YOU_AVATAR;
   else el.firstChild.appendChild(avatarImg(displayBot));
   el.children[1].textContent = name;
   el.children[2].textContent = rating ? "(" + rating + ")" : "";
+}
+
+function renderMaterial(board, flipped) {
+  if (!window.SFAnalysis || !SFAnalysis.materialSummary) return;
+  var startBoard = game.boards && game.boards[0] && game.boards[0].board || null;
+  var mat = SFAnalysis.materialSummary(board, startBoard);
+  function fill(tagId, side) {
+    var host = $(tagId);
+    if (!host) return;
+    var el = host.querySelector(".tag-material");
+    if (!el) return;
+    var caps = mat.captured[side] || [], adv = mat.advantage[side] || 0;
+    var key = caps.join("") + "|" + adv;
+    if (el.dataset.matKey === key) return;
+    el.dataset.matKey = key;
+    if (!caps.length && !adv) { el.innerHTML = ""; el.removeAttribute("aria-label"); return; }
+    var html = "", prev = null;
+    for (var i = 0; i < caps.length; i++) {
+      var pc = caps[i], type = pc.toUpperCase();
+      if (type !== prev) {
+        if (prev !== null) html += "</span>";
+        html += '<span class="mat-group">';
+        prev = type;
+      }
+      html += '<img class="mat-piece" src="' + pieceImg(pc) + '" alt="" aria-hidden="true">';
+    }
+    if (prev !== null) html += "</span>";
+    if (adv > 0) html += '<span class="mat-diff">+' + adv + "</span>";
+    el.innerHTML = html;
+    el.setAttribute("aria-label", (adv > 0 ? "Up " + adv + " material" : "Material even"));
+  }
+  fill("tag-top", flipped ? "w" : "b");
+  fill("tag-bottom", flipped ? "b" : "w");
 }
 
 function avatarImg(b) {
@@ -482,7 +515,7 @@ function playMove(uci, opts) {
     else if (next.inCheck) game.san[i] += "+";
 
     checkGameOver();
-    if (window.SFSound && game.view === null) SFSound.move(before, uci, next, !!game.over);
+    if (window.SFSound && game.view === null) SFSound.move(before, uci, next, !!game.over, !game.botMatch && before.turn !== game.playerColor);
     persistGame();
     turnStartedAt = performance.now();
     if (game.over) clearPremoves();
@@ -781,6 +814,7 @@ function premoveMoves(from) {
 
 function queuePremove(uci) {
   premoves.push(uci);
+  if (window.SFSound) SFSound.play("premove");
   selected = null;
   noAnimSq = null;
   render();
@@ -1223,6 +1257,7 @@ function render() {
     setTag($("tag-top"), youTop ? "you" : "engine", engineName);
     setTag($("tag-bottom"), youTop ? "engine" : "you", engineName);
   }
+  renderMaterial(board, flipped);
 
   // Status line
   var status;
