@@ -98,6 +98,30 @@ async function verifyVariant(browser, variant) {
     assert.deepEqual(await synchronized(host, guest, state.moves.length), state);
     assert.equal(await host.evaluate(() => game.playerColor), "w");
     assert.equal(await guest.evaluate(() => game.playerColor), "b");
+
+    // Verify Viewer + Rematch on seeded variants (chess960, scp-096, courier) and classic.
+    if (["classic", "chess960", "scp-096", "courier"].includes(variant)) {
+      const viewer = await browser.newPage();
+      viewer.setDefaultTimeout(15000);
+      viewer.on("pageerror", error => errors.push(error.message));
+      try {
+        await viewer.goto(invite);
+        await viewer.getByRole("button", { name: "Watch live", exact: true }).click();
+        assert.deepEqual(await boardState(viewer, state.moves.length), state);
+        await host.getByRole("button", { name: "Rematch", exact: true }).click();
+        await guest.getByRole("button", { name: "Accept rematch", exact: true }).click();
+        await Promise.all([
+          host.waitForFunction(() => game.duo?.round === 2 && game.playerColor === "b" && !pos?.pending),
+          guest.waitForFunction(() => game.duo?.round === 2 && game.playerColor === "w" && !pos?.pending),
+          viewer.waitForFunction(() => game.duo?.round === 2 && game.duo?.color === "v" && !pos?.pending)
+        ]);
+        const r2State = await synchronized(guest, host, 0);
+        assert.deepEqual(await boardState(viewer, 0), r2State);
+      } finally {
+        await viewer.close();
+      }
+    }
+
     assert.deepEqual(errors, []);
     console.log(`PASS ${variant}: variant-bound invite, synchronized board and legal moves, refresh replay`);
   } finally {

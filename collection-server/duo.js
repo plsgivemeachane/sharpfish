@@ -48,7 +48,9 @@
           <button id="duo-code-join" class="btn" type="submit">Join</button>
         </form>
       </div>
-      <div id="duo-active-bar" class="row" hidden>
+      <div id="duo-active-bar" class="row duo-active-bar" hidden>
+        <button id="duo-rematch" class="btn" type="button" hidden>Rematch</button>
+        <button id="duo-share-link" class="btn quiet" type="button" hidden>Copy link</button>
         <button id="duo-back" class="btn" type="button" hidden>Back to bots</button>
       </div>
       <div id="duo-status" class="hint" role="status"></div>
@@ -60,6 +62,8 @@
   var create = location.hash === "#duo-create";
   var duoAvailable = false;
   var hasMultipleVariants = false;
+  var roomInfo = null;
+  var roomNotFound = false;
 
   // Fragment-only navigation does not rerun the page's room initialization.
   window.addEventListener("hashchange", function (event) {
@@ -86,6 +90,8 @@
   var codeJoin = $("duo-code-join");
   var activeBar = $("duo-active-bar");
   var start = $("duo-start");
+  var rematchBtn = $("duo-rematch");
+  var shareLinkBtn = $("duo-share-link");
   var back = $("duo-back");
   var variantsLink = $("duo-variants");
   var link = $("duo-link");
@@ -107,6 +113,23 @@
     return new URL("/d/" + code, location.origin).href;
   }
 
+  function headingFor(room) {
+    if (room.color === "v") return "Watching · Live";
+    return "Duo · " + (room.color === "w" ? "White" : "Black");
+  }
+
+  function plural(count, singular) {
+    return count + " " + (count === 1 ? singular : singular + "s");
+  }
+
+  function statusFor(room) {
+    var viewerSuffix = room.viewers > 0 ? " · " + plural(room.viewers, "viewer") : "";
+    var roundPrefix = room.round > 1 ? "Round " + room.round + " · " : "";
+    if (room.color === "v") return roundPrefix + "Watching live · untimed" + viewerSuffix;
+    if (room.joined) return roundPrefix + "Friend joined · untimed" + viewerSuffix;
+    return "Scan the QR code, share the link, or send code " + room.id + ".";
+  }
+
   function renderQr(url) {
     if (!qrBox || !qrWrap) return;
     if (window.DuoQR) {
@@ -120,22 +143,50 @@
   }
 
   function syncDuoUi() {
-    var active = Boolean(game.duo);
-    var waitingHost = active && !game.duo.joined && game.duo.color === "w";
+    var room = game.duo;
+    var active = Boolean(room);
+    var isViewer = active && room.color === "v";
+    var waitingHost = active && !isViewer && !room.joined && room.color === "w";
     var invitePending = !active && Boolean(roomId);
     var creatingPending = !active && create;
     var duoMode = active || invitePending || creatingPending;
+    var oppColor = active && !isViewer ? (room.color === "w" ? "b" : "w") : null;
+    var rematchList = active ? (room.rematch || []) : [];
+    var selfRematch = active && !isViewer && rematchList.includes(room.color);
+    var oppRematch = active && !isViewer && rematchList.includes(oppColor);
+    var isOver = active && Boolean(game.over);
+    var showRematchBanner = active && !isViewer && room.joined && (isOver || oppRematch || selfRematch);
 
     document.body.classList.toggle("duo-mode", duoMode);
     document.body.classList.toggle("duo-invite-pending", invitePending || creatingPending);
     document.body.classList.toggle("duo-waiting", waitingHost);
     document.body.classList.toggle("duo-active", active);
-    if (modePill) modePill.hidden = !duoMode;
+    document.body.classList.toggle("duo-viewer", isViewer);
+    document.body.classList.toggle("duo-rematch-open", showRematchBanner);
+
+    if (modePill) {
+      modePill.hidden = !duoMode;
+      modePill.classList.toggle("is-viewer", isViewer);
+      if (isViewer) {
+        modePill.textContent = room.viewers > 1 ? "Spectating · " + room.viewers + " watching" : "Spectating";
+      } else if (active && room.viewers > 0) {
+        modePill.textContent = "Multiplayer · " + room.viewers + " watching";
+      } else {
+        modePill.textContent = "Multiplayer";
+      }
+    }
 
     if ((invitePending || creatingPending) && banner) {
       banner.hidden = false;
       controls.hidden = true;
-      bannerTitle.textContent = creatingPending ? "Starting Duo room" : "Duo invite";
+      rematchBtn.hidden = true;
+      shareLinkBtn.hidden = true;
+      var willWatch = Boolean(roomInfo && roomInfo.joined && roomInfo.variant === variant);
+      if (creatingPending) bannerTitle.textContent = "Starting Duo room";
+      else if (roomNotFound) bannerTitle.textContent = "Room unavailable";
+      else if (willWatch) bannerTitle.textContent = "Live match";
+      else bannerTitle.textContent = "Duo invite";
+
       if (roomId) {
         codeBadge.textContent = roomId;
         codeBadge.hidden = false;
@@ -143,16 +194,28 @@
       } else {
         codeBadge.hidden = true;
       }
-      bannerCopy.textContent = creatingPending
-        ? "Creating your room…"
-        : (duoAvailable ? "Your friend invited you to play Black." : "Checking Duo room…");
+
+      if (creatingPending) {
+        bannerCopy.textContent = "Creating your room…";
+      } else if (roomNotFound) {
+        bannerCopy.textContent = "This room expired or no longer exists.";
+      } else if (willWatch) {
+        var extra = roomInfo.viewers > 0 ? " · " + plural(roomInfo.viewers, "viewer") : "";
+        bannerCopy.textContent = "Both seats are taken. Watch this match live" + extra + ".";
+      } else {
+        bannerCopy.textContent = duoAvailable ? "Your friend invited you to play Black." : "Checking Duo room…";
+      }
       bannerCopy.hidden = false;
       shareBox.hidden = true;
       copy.hidden = true;
       bannerActions.hidden = false;
       start.className = "btn primary";
-      start.innerHTML = '<span class="side-dot b" aria-hidden="true"></span>Join Duo';
-      start.hidden = creatingPending || !duoAvailable;
+      if (willWatch) {
+        start.textContent = "Watch live";
+      } else {
+        start.innerHTML = '<span class="side-dot b" aria-hidden="true"></span>Join Duo';
+      }
+      start.hidden = creatingPending || roomNotFound || !duoAvailable;
       back.hidden = false;
       bannerActions.append(start, back);
       banner.append(status);
@@ -162,8 +225,10 @@
     if (waitingHost && banner) {
       banner.hidden = false;
       controls.hidden = true;
+      rematchBtn.hidden = true;
+      shareLinkBtn.hidden = true;
       bannerTitle.textContent = "Invite a friend";
-      codeBadge.textContent = game.duo.id;
+      codeBadge.textContent = room.id;
       codeBadge.hidden = false;
       if (bannerHead) bannerHead.append(codeBadge);
       bannerCopy.hidden = true;
@@ -177,7 +242,6 @@
       return;
     }
 
-    if (banner) banner.hidden = true;
     shareBox.hidden = true;
     copy.hidden = true;
 
@@ -187,18 +251,56 @@
       activeBar.hidden = false;
       start.hidden = true;
       back.hidden = false;
-      codeBadge.textContent = game.duo.id;
+      shareLinkBtn.hidden = false;
+      codeBadge.textContent = room.id;
       codeBadge.hidden = false;
       if (controlsHead) controlsHead.append(codeBadge);
-      activeBar.append(back);
+
+      if (showRematchBanner && banner) {
+        banner.hidden = false;
+        bannerTitle.textContent = oppRematch ? "Rematch offer" : (isOver ? "Game over" : "Rematch requested");
+        if (oppRematch) bannerCopy.textContent = "Your friend wants a rematch. Colors will swap.";
+        else if (selfRematch) bannerCopy.textContent = "Waiting for your friend to accept the rematch…";
+        else bannerCopy.textContent = "Play another round with swapped colors.";
+        bannerCopy.hidden = false;
+        bannerActions.hidden = false;
+        rematchBtn.hidden = false;
+        if (oppRematch) {
+          rematchBtn.className = "btn primary";
+          rematchBtn.textContent = "Accept rematch";
+          rematchBtn.disabled = Boolean(room.rematching);
+        } else if (selfRematch) {
+          rematchBtn.className = "btn";
+          rematchBtn.textContent = "Rematch requested…";
+          rematchBtn.disabled = true;
+        } else {
+          rematchBtn.className = "btn primary";
+          rematchBtn.textContent = "Rematch";
+          rematchBtn.disabled = Boolean(room.rematching);
+        }
+        bannerActions.append(rematchBtn);
+      } else {
+        if (banner) banner.hidden = true;
+        var canMidRematch = !isViewer && room.joined && game.moves.length > 0;
+        rematchBtn.hidden = !canMidRematch;
+        rematchBtn.className = "btn";
+        rematchBtn.textContent = "Rematch";
+        rematchBtn.disabled = Boolean(room.rematching);
+        if (canMidRematch) activeBar.prepend(rematchBtn);
+      }
+
+      activeBar.append(shareLinkBtn, back);
       controls.append(status);
       return;
     }
 
     // Idle solo state
+    if (banner) banner.hidden = true;
     controls.hidden = !duoAvailable;
     idleActions.hidden = false;
     activeBar.hidden = true;
+    rematchBtn.hidden = true;
+    shareLinkBtn.hidden = true;
     codeBadge.hidden = true;
     if (bannerHead) bannerHead.append(codeBadge);
     start.className = "btn";
@@ -207,7 +309,7 @@
     back.hidden = true;
     variantsLink.hidden = !hasMultipleVariants;
     idleRow.prepend(start);
-    activeBar.append(back);
+    activeBar.append(rematchBtn, shareLinkBtn, back);
     controls.append(status);
   }
 
@@ -244,8 +346,28 @@
   }
 
   async function applyState(room, state) {
-    var changed = !room.online || room.joined !== state.joined;
+    var prevOnline = room.online;
+    var prevJoined = room.joined;
+    var prevRound = room.round;
+    var prevColor = room.color;
+    var prevViewers = room.viewers;
+    var prevRematch = (room.rematch || []).join(",");
+    var prevOver = Boolean(room.over);
+    var prevMoves = game.moves.length;
+
     room.joined = state.joined;
+    room.viewers = state.viewers || 0;
+    room.rematch = state.rematch || [];
+
+    if (state.round && state.round !== room.round) {
+      room.round = state.round;
+      room.color = state.color;
+      room.seed = state.seed;
+      room.rematching = false;
+      $("game-heading").textContent = headingFor(room);
+      await room.board.start(state);
+    }
+
     for (var move of state.moves.slice(game.moves.length)) {
       if (game.over || !pos.legal.includes(move)) {
         room.closed = true;
@@ -255,14 +377,18 @@
       }
       await room.board.move(move);
     }
+
     room.online = true;
+    room.over = Boolean(game.over);
+    var changed = !prevOnline || prevJoined !== room.joined || prevRound !== room.round ||
+      prevColor !== room.color || prevViewers !== room.viewers ||
+      prevRematch !== room.rematch.join(",") || prevOver !== room.over ||
+      (prevMoves === 0 && game.moves.length > 0);
     if (changed) {
       syncDuoUi();
       render();
     }
-    var message = state.joined
-      ? "Friend joined · untimed"
-      : "Scan the QR code, share the link, or send code " + room.id + ".";
+    var message = statusFor(room);
     if (status.textContent !== message) status.textContent = message;
   }
 
@@ -287,16 +413,34 @@
   }
 
   async function submit(room, move) {
+    if (room.color === "v") return;
     room.sending = true;
     var ply = game.moves.length;
     try {
-      var state = await request("/" + room.id + "/move", room.seat, { move: move, ply: ply });
+      var state = await request("/" + room.id + "/move", room.seat, { move: move, ply: ply, round: room.round });
       await sync(room, state);
     } catch (error) {
       await sync(room);
       if (room.online && game.moves.length === ply) status.textContent = error.message || "Move not sent. Try again.";
     } finally {
       room.sending = false;
+    }
+  }
+
+  async function requestRematch() {
+    var room = game.duo;
+    if (!room || room.color === "v" || room.rematching) return;
+    room.rematching = true;
+    syncDuoUi();
+    try {
+      var state = await request("/" + room.id + "/rematch", room.seat, { round: room.round });
+      await sync(room, state);
+    } catch (error) {
+      await sync(room);
+      if (room.online) status.textContent = error.message || "Couldn't send rematch request.";
+    } finally {
+      room.rematching = false;
+      syncDuoUi();
     }
   }
 
@@ -312,12 +456,20 @@
       var state = await request(joinId ? "/" + joinId + "/join" : "", seat, {});
       roomId = state.room;
       create = false;
+      roomInfo = null;
+      roomNotFound = false;
       sessionStorage.setItem("sharpfish.duo." + state.room, seat);
       var room = {
         id: state.room,
         color: state.color,
         seat: seat,
         joined: state.joined,
+        round: state.round || 1,
+        seed: state.seed,
+        viewers: state.viewers || 0,
+        rematch: state.rematch || [],
+        over: false,
+        rematching: false,
         online: false,
         board: window.installDuoVariant(variant),
         submit: function (move) { return submit(room, move); }
@@ -329,7 +481,7 @@
       var sharedUrl = inviteUrlFor(room.id);
       link.value = sharedUrl;
       if (state.color === "w" && !state.joined) renderQr(sharedUrl);
-      $("game-heading").textContent = "Duo · " + (state.color === "w" ? "White" : "Black");
+      $("game-heading").textContent = headingFor(room);
       $("sel-clock").disabled = true;
       $("bots-heading").closest(".bots-card").hidden = true;
       variantsLink.hidden = true;
@@ -351,6 +503,7 @@
   }
 
   start.onclick = function () { connect(); };
+  rematchBtn.onclick = requestRematch;
   back.onclick = function () {
     history.replaceState(null, "", location.pathname + location.search);
     location.reload();
@@ -393,6 +546,20 @@
     }
   };
 
+  var shareReset;
+  shareLinkBtn.onclick = async function () {
+    if (!game.duo) return;
+    clearTimeout(shareReset);
+    try {
+      await navigator.clipboard.writeText(inviteUrlFor(game.duo.id));
+      shareLinkBtn.textContent = "Copied!";
+      shareReset = setTimeout(function () { shareLinkBtn.textContent = "Copy link"; }, 1800);
+    } catch (error) {
+      shareLinkBtn.textContent = "Copy failed";
+      shareReset = setTimeout(function () { shareLinkBtn.textContent = "Copy link"; }, 1800);
+    }
+  };
+
   if (codeBadge) {
     var badgeReset;
     codeBadge.onclick = async function () {
@@ -410,10 +577,17 @@
   // Apply dedicated multiplayer layout immediately to avoid flashing bot UI.
   if (roomId || create) syncDuoUi();
 
-  request("").then(function (data) {
+  request("").then(async function (data) {
     if (!data.duo) return;
     duoAvailable = true;
     hasMultipleVariants = Boolean(data.variants && data.variants.length >= 2);
+    if (roomId && !sessionStorage.getItem("sharpfish.duo." + roomId)) {
+      try {
+        roomInfo = await request("/" + roomId + "/info");
+      } catch (error) {
+        if (error.status === 404) roomNotFound = true;
+      }
+    }
     syncDuoUi();
     if (create || (roomId && sessionStorage.getItem("sharpfish.duo." + roomId))) connect();
   }).catch(function () {

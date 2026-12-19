@@ -23,15 +23,18 @@ async function apiRequest(route, seat, body) {
 
 async function verifyApi() {
   const seat = () => randomBytes(16).toString("hex");
-  const white = seat(), black = seat(), stranger = seat();
+  const white = seat(), black = seat(), viewer = seat(), stranger = seat();
   const created = await apiRequest("", white, {});
   assert.equal(created.status, 201);
-  const code = (await created.json()).room;
+  const createdBody = await created.json();
+  const code = createdBody.room;
   assert.match(code, SHORT_CODE, `expected 6-char room code, got ${code}`);
+  assert.equal(createdBody.round, 1);
+  assert.equal(createdBody.role, "player");
 
   const info = await apiRequest("/" + code.toLowerCase() + "/info");
   assert.equal(info.status, 200);
-  assert.deepEqual(await info.json(), { room: code, variant: "classic", joined: false });
+  assert.deepEqual(await info.json(), { room: code, variant: "classic", joined: false, round: 1, viewers: 0 });
   assert.equal((await apiRequest("/ZZZZZZ/info")).status, 404);
 
   const shortRedirect = await fetch(base + "/d/" + code.toLowerCase(), { redirect: "manual" });
@@ -40,17 +43,53 @@ async function verifyApi() {
 
   const room = "/" + code;
   const move = room + "/move";
-  const opening = { move: "e2e4", ply: 0 };
+  const rematch = room + "/rematch";
+  const opening = { move: "e2e4", ply: 0, round: 1 };
   assert.equal((await apiRequest(room, stranger)).status, 403);
   assert.equal((await apiRequest(move, white, opening)).status, 409);
+  assert.equal((await apiRequest(rematch, white, { round: 1 })).status, 409);
   assert.equal((await apiRequest(room + "/join", black, {})).status, 200);
-  assert.equal((await apiRequest(room + "/join", stranger, {})).status, 409);
-  assert.equal((await apiRequest(move, stranger, opening)).status, 403);
+
+  // Third person joining after both seats are filled becomes a live viewer.
+  const viewerJoin = await apiRequest(room + "/join", viewer, {});
+  assert.equal(viewerJoin.status, 200);
+  const viewerState = await viewerJoin.json();
+  assert.equal(viewerState.color, "v");
+  assert.equal(viewerState.role, "viewer");
+  assert.equal(viewerState.viewers, 1);
+  assert.equal((await apiRequest(room, stranger)).status, 403);
+  assert.equal((await apiRequest(move, viewer, opening)).status, 403);
+  assert.equal((await apiRequest(rematch, viewer, { round: 1 })).status, 403);
+
   assert.equal((await apiRequest(move, black, opening)).status, 409);
   assert.equal((await apiRequest(move, white, { move: "invalid", ply: 0 })).status, 400);
   const concurrent = await Promise.all([apiRequest(move, white, opening), apiRequest(move, white, opening)]);
   assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 409]);
   assert.deepEqual((await (await apiRequest(room, black)).json()).moves, ["e2e4"]);
+  assert.deepEqual((await (await apiRequest(room, viewer)).json()).moves, ["e2e4"]);
+
+  // Mutual rematch swaps colors, increments round, and resets moves for players and viewers.
+  assert.equal((await apiRequest(rematch, white, { round: 99 })).status, 409);
+  const r1 = await apiRequest(rematch, white, { round: 1 });
+  assert.equal(r1.status, 200);
+  assert.deepEqual((await r1.json()).rematch, ["w"]);
+
+  const r2 = await apiRequest(rematch, black, { round: 1 });
+  assert.equal(r2.status, 200);
+  const r2Body = await r2.json();
+  assert.equal(r2Body.round, 2);
+  assert.equal(r2Body.color, "w");
+  assert.deepEqual(r2Body.moves, []);
+  assert.deepEqual(r2Body.rematch, []);
+
+  const whiteR2 = await (await apiRequest(room, white)).json();
+  assert.equal(whiteR2.round, 2);
+  assert.equal(whiteR2.color, "b");
+  const viewerR2 = await (await apiRequest(room, viewer)).json();
+  assert.equal(viewerR2.round, 2);
+  assert.equal(viewerR2.color, "v");
+  assert.equal((await apiRequest(move, black, { move: "d2d4", ply: 0, round: 1 })).status, 409);
+  assert.equal((await apiRequest(move, black, { move: "d2d4", ply: 0, round: 2 })).status, 200);
 }
 
 async function boardMove(page, from, to) {
@@ -69,7 +108,7 @@ async function main() {
   try {
     const pages = await Promise.all([browser.newPage(), browser.newPage(), browser.newPage(), browser.newPage()]);
     for (const page of pages) page.on("pageerror", error => errors.push(error.message));
-    const [host, guest, third, mobile] = pages;
+    const [host, guest, viewer, mobile] = pages;
     await mobile.setViewportSize({ width: 390, height: 844 });
 
     await host.goto(base + "/variants/classic/");
@@ -139,6 +178,7 @@ async function main() {
     assert.equal(await host.locator("#duo-banner").isVisible(), false);
     assert.equal(await host.locator("#duo-back").isVisible(), true);
 
+    // Play opening moves before Viewer joins mid-game.
     await boardMove(host, "e2", "e4");
     await guest.waitForFunction(() => canMove());
     assert.equal(await guest.evaluate(() => game.moves[0]), "e2e4");
@@ -150,25 +190,81 @@ async function main() {
     assert.equal(await host.locator("#btn-undo").isDisabled(), true);
     assert.equal(await host.evaluate(() => thinking), false);
 
-    // Third person joining via homepage code box hits the room and is rejected cleanly.
-    await third.goto(base);
-    await third.locator("#duo-home-code").fill(code.toLowerCase());
-    await third.locator("#duo-join-home button").click();
-    await third.getByRole("button", { name: "Join Duo", exact: true }).click();
-    await third.getByText("Both seats are already taken.", { exact: true }).waitFor();
+    // Third person joins via homepage code box after the game started -> becomes a live Viewer!
+    await viewer.goto(base);
+    await viewer.locator("#duo-home-code").fill(code.toLowerCase());
+    await viewer.locator("#duo-join-home button").click();
+    const watchBtn = viewer.getByRole("button", { name: "Watch live", exact: true });
+    await watchBtn.waitFor({ state: "visible" });
+    await watchBtn.click();
+    await viewer.getByRole("heading", { name: "Watching · Live", exact: true }).waitFor();
+    await moveCount(viewer, 2);
+    assert.equal(await viewer.locator("#duo-mode-pill").textContent(), "Spectating");
+    assert.equal(await viewer.locator("#tag-top .tag-name").textContent(), "Black");
+    assert.equal(await viewer.locator("#tag-bottom .tag-name").textContent(), "White");
+    assert.equal(await viewer.evaluate(() => canMove()), false);
+    assert.equal(await viewer.locator("#duo-rematch").isVisible(), false);
+    await host.waitForFunction(() => document.getElementById("duo-mode-pill").textContent.includes("1 watching"));
 
+    // Offline reconnect while host plays a move, then continue to Scholar's mate so Rematch banner appears!
     await guest.context().setOffline(true);
     await guest.getByText("Connection interrupted. Retrying…", { exact: true }).waitFor();
-    await boardMove(host, "g1", "f3");
-    await moveCount(host, 3);
+    await boardMove(host, "d1", "h5");
+    await Promise.all([moveCount(host, 3), moveCount(viewer, 3)]);
     await guest.context().setOffline(false);
     await moveCount(guest, 3);
 
-    await Promise.all([host.reload(), guest.reload()]);
-    await Promise.all([moveCount(host, 3), moveCount(guest, 3)]);
-    assert.equal(await host.evaluate(() => game.playerColor), "w");
-    assert.equal(await guest.evaluate(() => game.playerColor), "b");
+    await guest.waitForFunction(() => canMove());
+    await boardMove(guest, "b8", "c6");
+    await Promise.all([moveCount(host, 4), moveCount(guest, 4), moveCount(viewer, 4)]);
+    await host.waitForFunction(() => canMove());
+    await boardMove(host, "f1", "c4");
+    await Promise.all([moveCount(host, 5), moveCount(guest, 5), moveCount(viewer, 5)]);
+    await guest.waitForFunction(() => canMove());
+    await boardMove(guest, "g8", "f6");
+    await Promise.all([moveCount(host, 6), moveCount(guest, 6), moveCount(viewer, 6)]);
+    await host.waitForFunction(() => canMove());
+    await boardMove(host, "h5", "f7");
+    await Promise.all([moveCount(host, 7), moveCount(guest, 7), moveCount(viewer, 7)]);
+    assert.match(await viewer.locator("#status").textContent(), /checkmate/i);
+
+    // Rematch flow: Host clicks Rematch, Guest accepts -> colors swap & Viewer follows Round 2 live!
+    const hostRematch = host.getByRole("button", { name: "Rematch", exact: true });
+    await hostRematch.waitFor({ state: "visible" });
+    await hostRematch.click();
+    await host.getByRole("button", { name: "Rematch requested…", exact: true }).waitFor({ state: "visible" });
+
+    const acceptRematch = guest.getByRole("button", { name: "Accept rematch", exact: true });
+    await acceptRematch.waitFor({ state: "visible" });
+    await acceptRematch.click();
+
+    await Promise.all([
+      host.waitForFunction(() => game.duo?.round === 2 && game.playerColor === "b" && game.moves.length === 0 && !pos?.pending),
+      guest.waitForFunction(() => game.duo?.round === 2 && game.playerColor === "w" && game.moves.length === 0 && !pos?.pending),
+      viewer.waitForFunction(() => game.duo?.round === 2 && game.duo?.color === "v" && game.moves.length === 0 && !pos?.pending)
+    ]);
+    await guest.getByRole("heading", { name: "Duo · White", exact: true }).waitFor();
+    await host.getByRole("heading", { name: "Duo · Black", exact: true }).waitFor();
+    assert.equal(await host.locator("#duo-banner").isVisible(), false);
+    assert.equal(await guest.locator("#duo-banner").isVisible(), false);
+
+    // Swapped colors play Round 2 and Viewer sees every move live.
+    await guest.waitForFunction(() => canMove());
+    await boardMove(guest, "d2", "d4");
+    await Promise.all([moveCount(host, 1), moveCount(guest, 1), moveCount(viewer, 1)]);
+    await host.waitForFunction(() => canMove());
+    await boardMove(host, "d7", "d5");
+    await Promise.all([moveCount(host, 2), moveCount(guest, 2), moveCount(viewer, 2)]);
+    assert.deepEqual(await viewer.evaluate(() => game.moves), ["d2d4", "d7d5"]);
+
+    // Reload all three tabs: players keep swapped Round 2 seats and Viewer keeps watching seamlessly.
+    await Promise.all([host.reload(), guest.reload(), viewer.reload()]);
+    await Promise.all([moveCount(host, 2), moveCount(guest, 2), moveCount(viewer, 2)]);
+    assert.equal(await host.evaluate(() => game.playerColor), "b");
+    assert.equal(await guest.evaluate(() => game.playerColor), "w");
+    assert.equal(await viewer.evaluate(() => game.duo.color), "v");
     assert.equal(await host.evaluate(() => pos.fen), await guest.evaluate(() => pos.fen));
+    assert.equal(await viewer.evaluate(() => pos.fen), await guest.evaluate(() => pos.fen));
 
     // Also verify joining directly by typing a 6-char room code on the board page.
     await host.getByRole("button", { name: "Back to bots", exact: true }).click();
@@ -176,10 +272,10 @@ async function main() {
     await host.locator("#duo-start").click();
     await host.locator("#duo-code-badge").waitFor({ state: "visible" });
     const code2 = await host.locator("#duo-code-badge").textContent();
-    await third.goto(base + "/variants/classic/");
-    await third.locator("#duo-code-input").fill(code2.toLowerCase());
-    await third.locator("#duo-code-join").click();
-    await third.getByRole("heading", { name: "Duo · Black", exact: true }).waitFor();
+    await viewer.goto(base + "/variants/classic/");
+    await viewer.locator("#duo-code-input").fill(code2.toLowerCase());
+    await viewer.locator("#duo-code-join").click();
+    await viewer.getByRole("heading", { name: "Duo · Black", exact: true }).waitFor();
     await host.waitForFunction(() => canMove());
 
     await host.getByRole("button", { name: "Back to bots", exact: true }).click();
@@ -191,7 +287,7 @@ async function main() {
     await moveCount(host, 2);
     assert.equal(await host.evaluate(() => game.moves[0]), "d2d4");
     assert.deepEqual(errors, []);
-    console.log("PASS Duo short IDs/links, QR code, dedicated multiplayer UI (with eval+grading), desktop+mobile Join, sync, reconnect, refresh, and return to bots");
+    console.log("PASS Duo short IDs/links, QR, Viewer mode, Rematch with color swap, dedicated multiplayer UI, reconnect, refresh, and return to bots");
   } finally {
     await browser.close();
   }

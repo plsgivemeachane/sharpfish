@@ -15,6 +15,11 @@
   background: rgba(31, 163, 184, 0.16);
   border: 1px solid rgba(52, 191, 211, 0.4);
 }
+.duo-mode-pill.is-viewer {
+  color: #f4d37a;
+  background: rgba(244, 211, 122, 0.14);
+  border-color: rgba(244, 211, 122, 0.42);
+}
 body.duo-mode .tagline { display: none; }
 
 /* Balanced 2-column centered layout for multiplayer (no empty bot-setup column on wide screens). */
@@ -59,7 +64,8 @@ body.duo-waiting .controls {
   overflow: hidden;
 }
 .duo-card[hidden] { display: none; }
-body.duo-invite-pending .duo-card::before {
+body.duo-invite-pending .duo-card::before,
+body.duo-rematch-open .duo-card::before {
   content: "";
   position: absolute;
   left: 0; top: 0; bottom: 0;
@@ -159,6 +165,9 @@ body.duo-invite-pending .duo-card::before {
 #duo-controls { display: flex; flex-direction: column; gap: 8px; }
 #duo-controls[hidden] { display: none; }
 .duo-stack { display: flex; flex-direction: column; gap: 8px; }
+.duo-active-bar { flex-wrap: wrap; }
+.duo-active-bar .btn { flex: 1 1 auto; }
+body.duo-viewer .piece { cursor: default; }
 
 @media (max-width: 860px) {
   body.duo-mode .layout {

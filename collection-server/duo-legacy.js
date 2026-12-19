@@ -31,8 +31,16 @@ window.installDuoVariant = function (variant) {
     boardRender();
     if (game.duo && pos) {
       $("btn-undo").disabled = true;
-      if (!game.duo.joined) $("status").textContent = "Waiting for a friend…";
-      else if (!game.over && game.view === null && pos.turn !== game.playerColor) {
+      if ($("moves-empty") && !game.san.length) {
+        $("moves-empty").textContent = "No moves yet. White plays first.";
+      }
+      if (game.duo.color === "v") {
+        if (!game.over && game.view === null) {
+          $("status").textContent = (pos.turn === "w" ? "White" : "Black") + " to move" + (pos.inCheck ? " — check!" : "");
+        }
+      } else if (!game.duo.joined) {
+        $("status").textContent = "Waiting for a friend…";
+      } else if (!game.over && game.view === null && pos.turn !== game.playerColor) {
         $("status").textContent = "Friend's move";
       }
     }
@@ -43,7 +51,7 @@ window.installDuoVariant = function (variant) {
     return boardMove(move);
   };
   canMove = function () {
-    return boardCanMove() && (!game.duo || (game.duo.joined && game.duo.online && !game.duo.sending));
+    return boardCanMove() && (!game.duo || (game.duo.color !== "v" && game.duo.joined && game.duo.online && !game.duo.sending));
   };
   canPremove = function () { return !game.duo && boardCanPremove(); };
   maybeEngineTurn = function () { if (!game.duo) return boardEngineTurn(); };
@@ -52,7 +60,10 @@ window.installDuoVariant = function (variant) {
     if (game.duo) clock.base = clock.inc = clock.left = 0;
   };
   setTag = function (element, who, name, selectedBot) {
-    if (game.duo && who === "engine") {
+    if (game.duo && game.duo.color === "v") {
+      boardTag(element, "you", name, selectedBot);
+      element.querySelector(".tag-name").textContent = who === "you" ? "White" : "Black";
+    } else if (game.duo && who === "engine") {
       boardTag(element, "you", name, selectedBot);
       element.querySelector(".tag-name").textContent = "Friend";
     } else boardTag(element, who, name, selectedBot);
@@ -60,7 +71,12 @@ window.installDuoVariant = function (variant) {
   historyRecord = function () {
     var record = boardHistory();
     if (!game.duo || !record) return record;
-    record.headers[game.playerColor === "w" ? "Black" : "White"] = "Friend";
+    if (game.duo.color === "v") {
+      record.headers.White = "White";
+      record.headers.Black = "Black";
+    } else {
+      record.headers[game.playerColor === "w" ? "Black" : "White"] = "Friend";
+    }
     record.headers.Event += " Duo";
     record.meta.bot = null;
     return record;
@@ -76,6 +92,7 @@ window.installDuoVariant = function (variant) {
 
   return {
     async start(state) {
+      var boardColor = state.color === "v" ? "w" : state.color;
       var configured = Promise.resolve();
       var ready = afterPosition(0, function () {
         if (variant === "scp-096" || variant === "alternating-colors") {
@@ -92,18 +109,18 @@ window.installDuoVariant = function (variant) {
             });
             return result;
           };
-          try { boardStart(state.color, false, true); } finally { engine.request = request; }
+          try { boardStart(boardColor, false, true); } finally { engine.request = request; }
         } else if (variant === "chess960") {
           $("chess960-position").value = state.seed % 960;
           $("chess960-position").disabled = true;
-          boardStart(state.color, false, true);
+          boardStart(boardColor, false, true);
         } else if (variant === "courier") {
           var randomFen = randomCourierFen;
           randomCourierFen = function () {
             return START_FEN + " courier=" + FILES[state.seed & 7] + "2," + FILES[(state.seed >>> 3) & 7] + "7";
           };
-          try { boardStart(state.color, false, true); } finally { randomCourierFen = randomFen; }
-        } else boardStart(state.color, false, true);
+          try { boardStart(boardColor, false, true); } finally { randomCourierFen = randomFen; }
+        } else boardStart(boardColor, false, true);
       });
       await Promise.all([ready, configured]);
     },

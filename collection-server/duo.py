@@ -11,11 +11,13 @@ from urllib.parse import urlsplit
 DUO_PATH = "/api/duo"
 ROOM_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 ROOM_CODE_LEN = 6
-ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info))?")
+ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch))?")
 SHORT_DUO = re.compile(r"/d/([A-Za-z0-9]{6})/?")
 MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbn]?")
 SEAT = re.compile(r"[a-f0-9]{32}")
 ROOM_TTL = 6 * 60 * 60
+VIEWER_ACTIVE_TTL = 20
+MAX_VIEWERS_PER_ROOM = 128
 
 
 class DuoRooms:
@@ -27,6 +29,10 @@ class DuoRooms:
         for expired in [key for key, room in self.rooms.items() if room["expires"] <= now]:
             del self.rooms[expired]
 
+    @staticmethod
+    def _active_viewers(room, now):
+        return sum(1 for seen in room["viewers"].values() if now - seen <= VIEWER_ACTIVE_TTL)
+
     def _new_code(self):
         while True:
             code = "".join(secrets.choice(ROOM_CHARS) for _ in range(ROOM_CODE_LEN))
@@ -35,12 +41,19 @@ class DuoRooms:
 
     def lookup(self, room_id):
         with self.lock:
-            self._prune(time.monotonic())
+            now = time.monotonic()
+            self._prune(now)
             code = room_id.upper()
             room = self.rooms.get(code)
             if room is None:
                 return None
-            return {"room": code, "variant": room["variant"], "joined": room["b"] is not None}
+            return {
+                "room": code,
+                "variant": room["variant"],
+                "joined": room["b"] is not None,
+                "round": room["round"],
+                "viewers": self._active_viewers(room, now),
+            }
 
     def request(self, room_id, action, variant, seat, body):
         with self.lock:
@@ -53,45 +66,114 @@ class DuoRooms:
                 if len(self.rooms) >= 4096:
                     return 503, {"error": "Too many active rooms. Try again later."}
                 room_id = self._new_code()
-                self.rooms[room_id] = {"w": seat, "b": None, "moves": [], "expires": now + ROOM_TTL,
-                                       "variant": variant, "seed": secrets.randbits(32)}
-                return 201, self.state(room_id, self.rooms[room_id], "w")
+                self.rooms[room_id] = {
+                    "w": seat,
+                    "b": None,
+                    "moves": [],
+                    "expires": now + ROOM_TTL,
+                    "variant": variant,
+                    "seed": secrets.randbits(32),
+                    "round": 1,
+                    "rematch": set(),
+                    "viewers": {},
+                }
+                return 201, self.state(room_id, self.rooms[room_id], "w", now)
 
             room_id = room_id.upper()
             room = self.rooms.get(room_id)
             if room is None:
                 return 404, {"error": "This room expired or no longer exists."}
             if action == "info":
-                return 200, {"room": room_id, "variant": room["variant"], "joined": room["b"] is not None}
+                return 200, {
+                    "room": room_id,
+                    "variant": room["variant"],
+                    "joined": room["b"] is not None,
+                    "round": room["round"],
+                    "viewers": self._active_viewers(room, now),
+                }
             if room["variant"] != variant:
                 return 409, {"error": "This invite is for a different variant. Open the original invite link."}
             if not SEAT.fullmatch(seat):
                 return 403, {"error": "A private seat token is required."}
-            color = next((color for color in ("w", "b") if hmac.compare_digest(room[color] or "", seat)), None)
+
+            color = next((c for c in ("w", "b") if hmac.compare_digest(room[c] or "", seat)), None)
+            is_viewer = color is None and seat in room["viewers"]
+
             if action == "join" and color is None:
-                if room["b"] is not None:
-                    return 409, {"error": "Both seats are already taken."}
-                room["b"] = seat
-                color = "b"
+                if room["b"] is None:
+                    room["b"] = seat
+                    color = "b"
+                else:
+                    if not is_viewer and len(room["viewers"]) >= MAX_VIEWERS_PER_ROOM:
+                        stale = [key for key, seen in room["viewers"].items() if now - seen > VIEWER_ACTIVE_TTL]
+                        for key in stale:
+                            del room["viewers"][key]
+                        if len(room["viewers"]) >= MAX_VIEWERS_PER_ROOM:
+                            return 503, {"error": "This room has too many viewers right now."}
+                    room["viewers"][seat] = now
+                    color = "v"
+                    is_viewer = True
+            elif is_viewer:
+                room["viewers"][seat] = now
+                color = "v"
+
             if color is None:
                 return 403, {"error": "This seat was not recognized."}
+
             if action == "move":
+                if color not in ("w", "b"):
+                    return 403, {"error": "Viewers cannot make moves."}
                 moves = room["moves"]
                 move = body.get("move")
                 ply = body.get("ply")
+                req_round = body.get("round")
                 if not isinstance(move, str) or not MOVE.fullmatch(move) or type(ply) is not int:
                     return 400, {"error": "Expected a UCI move and move count."}
+                if req_round is not None and (type(req_round) is not int or req_round != room["round"]):
+                    return 409, {"error": "Move belongs to a previous round."}
                 if not room["b"] or ply != len(moves) or color != ("b" if ply % 2 else "w"):
                     return 409, {"error": "Move out of sync or not your turn."}
                 if len(moves) >= 1024:
                     return 409, {"error": "This room reached its move limit."}
                 moves.append(move)
-            return 200, self.state(room_id, room, color)
+                room["rematch"].clear()
 
-    @staticmethod
-    def state(room_id, room, color):
-        return {"room": room_id, "color": color, "joined": room["b"] is not None,
-                "variant": room["variant"], "seed": room["seed"], "moves": room["moves"][:]}
+            elif action == "rematch":
+                if color not in ("w", "b"):
+                    return 403, {"error": "Only players can request a rematch."}
+                if room["b"] is None:
+                    return 409, {"error": "Wait for a friend to join before requesting a rematch."}
+                req_round = body.get("round")
+                if type(req_round) is not int:
+                    return 400, {"error": "Expected the current round number."}
+                if req_round != room["round"]:
+                    return 409, {"error": "This rematch request is for a previous round."}
+                room["rematch"].add(color)
+                if room["rematch"] == {"w", "b"}:
+                    room["w"], room["b"] = room["b"], room["w"]
+                    room["moves"] = []
+                    room["rematch"].clear()
+                    room["round"] += 1
+                    room["seed"] = secrets.randbits(32)
+                    room["expires"] = now + ROOM_TTL
+                    color = "b" if color == "w" else "w"
+
+            return 200, self.state(room_id, room, color, now)
+
+    @classmethod
+    def state(cls, room_id, room, color, now):
+        return {
+            "room": room_id,
+            "color": color,
+            "role": "viewer" if color == "v" else "player",
+            "joined": room["b"] is not None,
+            "variant": room["variant"],
+            "seed": room["seed"],
+            "round": room["round"],
+            "rematch": sorted(room["rematch"]),
+            "viewers": cls._active_viewers(room, now),
+            "moves": room["moves"][:],
+        }
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -138,7 +220,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_json(404, {"error": "Unknown Duo endpoint."})
             return True
         room_id, action = match.groups() if match else (None, None)
-        if match and (self.command == "POST") != (action in ("join", "move")):
+        if match and (self.command == "POST") != (action in ("join", "move", "rematch")):
             self.send_json(405, {"error": "Method not allowed."})
             return True
         body = {}
