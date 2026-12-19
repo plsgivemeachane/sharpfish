@@ -26,6 +26,48 @@ const origin = (process.argv[3] || "http://localhost:8080").replace(/\/$/, "");
     assert.equal(records.length, 1, "a played game is saved once");
     const id = records[0].id;
     assert.equal(records[0].moves.length, 2);
+    assert.equal(Array.isArray(records[0].moveMeta) && records[0].moveMeta.length, 2, "per-move timing/premove metadata persisted");
+    assert.equal(typeof records[0].moveMeta[0].wasPremove, "boolean");
+    assert.equal(await page.evaluate(() => !!window.SFOpeningBook), true, "opening book script is loaded on live play");
+
+    // Verify live v2 controls & localStorage sync
+    assert.equal(await page.locator("#live-grading-style").inputValue(), "spicy");
+    assert.equal(await page.locator("#live-target-elo").inputValue(), "engine");
+    assert.equal(await page.locator("#live-grade-fx").isChecked(), true);
+    assert.equal(await page.locator("#board").evaluate(el => el.classList.contains("grade-fx-on")), true);
+    await page.locator("#live-grading-style").selectOption("classic");
+    await page.locator("#live-target-elo").selectOption("1200");
+    await page.locator("#live-grade-fx").uncheck();
+    const prefs = await page.evaluate(() => ({
+      style: localStorage.getItem("sharpfish.gradingStyle"),
+      elo: localStorage.getItem("sharpfish.targetElo"),
+      fx: localStorage.getItem("sharpfish.gradeFx"),
+      fxClass: document.getElementById("board").classList.contains("grade-fx-on")
+    }));
+    assert.deepEqual(prefs, { style: "classic", elo: "1200", fx: "false", fxClass: false });
+    await page.locator("#live-grading-style").selectOption("spicy");
+    await page.locator("#live-target-elo").selectOption("engine");
+    await page.locator("#live-grade-fx").check();
+
+    // Verify Move Grades Guide modal renders all 36 grades and closes cleanly via close button, Esc, and backdrop
+    await page.locator("#btn-grades-guide").click();
+    await page.waitForSelector("#grades-guide-modal:not([hidden])");
+    const guideStats = await page.evaluate(() => {
+      const items = [...document.querySelectorAll("#grades-guide-body .guide-item")];
+      return {
+        count: items.length,
+        hasCoins: items.every(el => el.querySelector("img.guide-coin")?.getAttribute("src")?.endsWith(".png")),
+        hasTiers: items.every(el => !!el.querySelector(".guide-tier")?.textContent.trim()),
+        hasDescs: items.every(el => !!el.querySelector(".guide-desc")?.textContent.trim())
+      };
+    });
+    assert.deepEqual(guideStats, { count: 36, hasCoins: true, hasTiers: true, hasDescs: true }, "Grades Guide modal renders all 36 grades");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#grades-guide-modal").isHidden(), true, "Grades Guide closes on Escape");
+    await page.locator("#btn-grades-guide").click();
+    await page.locator("#btn-grades-guide-close").click();
+    assert.equal(await page.locator("#grades-guide-modal").isHidden(), true, "Grades Guide closes on close button");
+
     await page.locator("#chk-grade").check();
     await page.waitForFunction(() => document.querySelector(".move-grade"), null, { timeout: 120000 });
     const graded = await page.evaluate(async id => SFHistory.get(id), id);

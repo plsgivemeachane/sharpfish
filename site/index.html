@@ -24,6 +24,7 @@
   <section class="board-wrap" aria-label="Chess board">
     <div class="player-row">
       <div class="player-tag" id="tag-top"></div>
+      <span id="streak-top" class="streak-pill" hidden></span>
       <div id="clock-top" class="clock" role="timer" aria-label="Your clock" hidden></div>
     </div>
     <div class="board-row">
@@ -35,6 +36,7 @@
     </div>
     <div class="player-row">
       <div class="player-tag" id="tag-bottom"></div>
+      <span id="streak-bottom" class="streak-pill" hidden></span>
       <div id="clock-bottom" class="clock" role="timer" aria-label="Your clock" hidden></div>
     </div>
   </section>
@@ -164,7 +166,29 @@
       <label class="field switch sub" title="Look for Great and Brilliant moves. Off keeps ordinary grades and skips that extra check.">Great / Brilliant moves
         <input type="checkbox" id="chk-special-grades" checked>
       </label>
-      <div id="grade-status" class="hint" role="status"></div>
+      <label class="field sub" for="live-grading-style">Grading style
+        <select id="live-grading-style">
+          <option value="classic">Classic</option>
+          <option value="expressive">Expressive</option>
+          <option value="spicy" selected>Spicy</option>
+        </select>
+      </label>
+      <label class="field sub" for="live-target-elo">Grade as
+        <select id="live-target-elo">
+          <option value="800">800 Elo</option>
+          <option value="1200">1200 Elo</option>
+          <option value="1600">1600 Elo</option>
+          <option value="2000">2000 Elo</option>
+          <option value="engine" selected>Engine</option>
+        </select>
+      </label>
+      <label class="field switch sub" title="Animate grade badges when they land on the board.">Board micro-FX
+        <input type="checkbox" id="live-grade-fx" checked>
+      </label>
+      <div class="grading-footer">
+        <div id="grade-status" class="hint" role="status"></div>
+        <button id="btn-grades-guide" class="btn btn-sm quiet grades-guide-btn" type="button" title="Move Grades Guide" aria-haspopup="dialog" aria-controls="grades-guide-modal"><span class="guide-badge" aria-hidden="true">?</span>Grades guide</button>
+      </div>
     </section>
 
     <details class="card tips">
@@ -185,8 +209,22 @@
   Pieces: <a href="https://github.com/lichess-org/lila/issues/5647">Staunty by sadsnake1</a> (<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>). Avatars: <a href="https://www.dicebear.com/styles/avataaars/">DiceBear Avataaars by Pablo Stanley</a> (free for personal and commercial use). Martin portrait: <a href="https://www.chess.com/member/martin-bot">Chess.com</a>. <a id="source-link" href="https://github.com/nmrugg/stockfish.js">Source code</a></p>
 </footer>
 
+<div id="grades-guide-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="grades-guide-title" hidden>
+  <div class="modal-dialog card">
+    <div class="modal-head">
+      <div>
+        <h2 id="grades-guide-title" class="modal-title">Move Grades Guide</h2>
+        <p class="hint modal-sub">All 36 Sharpfish move grades, grouped by category and style tier.</p>
+      </div>
+      <button id="btn-grades-guide-close" class="btn btn-sm modal-close" type="button" aria-label="Close grades guide">&times;</button>
+    </div>
+    <div id="grades-guide-body" class="modal-body"></div>
+  </div>
+</div>
+
 <div id="promo" class="promo" hidden></div>
 <script src="bots.js"></script>
+<script src="opening-book.js"></script>
 <script src="analysis-core.js"></script>
 <script src="game-history.js"></script>
 <script src="live-analysis.js"></script>
