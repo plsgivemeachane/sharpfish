@@ -1,5 +1,177 @@
-#duo-controls { margin-top: 10px; }
-#duo-controls [hidden] { display: none; }
-.duo-share:not([hidden]) { display: grid; gap: 4px; margin: 8px 0; font-size: 13px; }
-.duo-share input { width: 100%; min-width: 0; font: inherit; }
+/* Dedicated Duo multiplayer interface: matches Sharpfish's Deep-Sea palette
+   while removing bot/solo-only controls and keeping eval bar + move grading. */
+#duo-banner [hidden],
+#duo-controls [hidden],
+#duo-mode-pill[hidden] { display: none; }
 .controls .mode-select[hidden] { display: none; }
+
+.duo-mode-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--accent-hi);
+  background: rgba(31, 163, 184, 0.16);
+  border: 1px solid rgba(52, 191, 211, 0.4);
+}
+body.duo-mode .tagline { display: none; }
+
+/* Balanced 2-column centered layout for multiplayer (no empty bot-setup column on wide screens). */
+body.duo-mode .layout {
+  grid-template-columns: auto minmax(300px, 340px);
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "board game" "board setup";
+}
+body.duo-mode .board-wrap {
+  width: min(calc(100vw - 404px), calc(100vh - 150px), 680px);
+}
+
+/* Strip out bot selection, bot mode switch, bot timing, solo clock, premove tips,
+   and disabled Take back in multiplayer — while keeping Sharpfish's eval bar & move grading! */
+body.duo-mode .bots-card,
+body.duo-mode .tips,
+body.duo-mode .mode-select,
+body.duo-mode .controls .row.split,
+body.duo-mode #bot-match-options,
+body.duo-mode #btn-undo,
+body.duo-mode .settings .setting {
+  display: none;
+}
+
+/* Focused invite / waiting screens: keep the board and Duo action front and center. */
+body.duo-invite-pending .status-card,
+body.duo-invite-pending .player-row,
+body.duo-invite-pending .moves-panel,
+body.duo-invite-pending .controls,
+body.duo-invite-pending .panel-setup,
+body.duo-waiting .moves-panel,
+body.duo-waiting .controls {
+  display: none;
+}
+
+.duo-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+  overflow: hidden;
+}
+.duo-card[hidden] { display: none; }
+body.duo-invite-pending .duo-card::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--accent);
+}
+.duo-banner-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.duo-code-badge {
+  font: 700 13px/1.2 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  letter-spacing: 0.14em;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.duo-code-badge:hover {
+  background: var(--surface-3);
+  border-color: rgba(140, 200, 240, 0.45);
+}
+
+.duo-share {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.duo-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--inset);
+  border: 1px solid var(--border);
+}
+.duo-qr {
+  width: 164px;
+  height: 164px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+.duo-qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.duo-qr-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.duo-link-row {
+  display: flex;
+}
+.duo-join-form {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.duo-input {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 10px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--inset);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.duo-input:focus {
+  outline: none;
+  border-color: var(--accent-hi);
+  box-shadow: var(--ring);
+}
+.duo-input::placeholder { color: var(--faint); }
+.duo-code-input {
+  font: 600 13px/1.2 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.duo-join-form .btn {
+  flex: none;
+  min-height: 38px;
+  padding: 7px 12px;
+}
+
+#duo-controls { display: flex; flex-direction: column; gap: 8px; }
+#duo-controls[hidden] { display: none; }
+.duo-stack { display: flex; flex-direction: column; gap: 8px; }
+
+@media (max-width: 860px) {
+  body.duo-mode .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: "board" "game" "setup";
+  }
+  body.duo-mode .board-wrap {
+    width: min(100%, 640px);
+    min-width: 0;
+  }
+  body.duo-invite-pending .layout,
+  body.duo-waiting .layout {
+    grid-template-areas: "game" "board" "setup";
+  }
+}

@@ -24,19 +24,29 @@
           <a class="button primary" href="variants/classic/">Play Classic</a>
           <a class="button" href="#variants">Browse variants</a>
         </div>
-        <form class="duo-launch" id="duo-launch" action="variants/classic/" method="get">
-          <div>
-            <h2>Start a multiplayer game</h2>
-            <p>Choose a variant, then share the invite link. No account needed.</p>
-          </div>
-          <label for="duo-variant">Variant</label>
-          <div class="duo-launch-controls">
-            <select id="duo-variant" name="variant">
-              {{DUO_OPTIONS}}
-            </select>
-            <button class="button primary" type="submit">Play a friend</button>
-          </div>
-        </form>
+        <div class="duo-launch-box">
+          <form class="duo-launch" id="duo-launch" action="variants/classic/" method="get">
+            <div>
+              <h2>Start a multiplayer game</h2>
+              <p>Choose a variant to get a QR code &amp; short link, or join with a 6-character code.</p>
+            </div>
+            <label for="duo-variant">Variant</label>
+            <div class="duo-launch-controls">
+              <select id="duo-variant" name="variant">
+                {{DUO_OPTIONS}}
+              </select>
+              <button class="button primary" type="submit">Play a friend</button>
+            </div>
+          </form>
+          <form class="duo-join-home" id="duo-join-home" autocomplete="off">
+            <label for="duo-home-code">Have a room code?</label>
+            <div class="duo-launch-controls">
+              <input id="duo-home-code" type="text" placeholder="Enter 6-letter code (e.g. K7M9P2)" maxlength="64" spellcheck="false" autocapitalize="characters">
+              <button class="button" type="submit">Join room</button>
+            </div>
+            <p class="duo-home-error" id="duo-home-error" role="status" hidden></p>
+          </form>
+        </div>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="board-art"></div>
@@ -71,6 +81,22 @@
     document.getElementById("duo-launch").addEventListener("submit", function (event) {
       event.preventDefault();
       location.href = "variants/" + document.getElementById("duo-variant").value + "/#duo-create";
+    });
+    document.getElementById("duo-join-home").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var input = document.getElementById("duo-home-code");
+      var error = document.getElementById("duo-home-error");
+      var raw = String(input.value || "").trim();
+      var match = /\/d\/([A-Za-z0-9]{6})(?:\/|$|[?#])/.exec(raw) || /#(?:d|duo)=([A-Za-z0-9]{6})$/.exec(raw);
+      var code = match ? match[1].toUpperCase() : raw.replace(/[\s-]+/g, "").toUpperCase();
+      if (!/^[A-Za-z0-9]{6}$/.test(code)) {
+        error.textContent = "Enter a 6-character room code or invite link.";
+        error.hidden = false;
+        input.focus();
+        return;
+      }
+      error.hidden = true;
+      location.href = "/d/" + code;
     });
   </script>
 </body>

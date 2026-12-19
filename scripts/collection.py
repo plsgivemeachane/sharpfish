@@ -125,7 +125,7 @@ def build():
         site = staging / 'site'
         site.mkdir(parents=True)
         analysis_engines = {}
-        duo_assets = ('duo.css', 'duo-legacy.js', 'duo.js')
+        duo_assets = ('duo.css', 'duo-legacy.js', 'duo-qr.js', 'duo.js')
         duo_version = hashlib.sha256(b''.join(
             (ROOT / 'collection-server' / name).read_bytes() for name in duo_assets
         )).hexdigest()[:16]
@@ -196,6 +196,7 @@ def build():
             play = target / 'index.html'
             prefix = '/duo/' + duo_version
             scripts = (f'<script src="{prefix}/duo-legacy.js"></script>\n'
+                       f'<script src="{prefix}/duo-qr.js"></script>\n'
                        f'<script src="{prefix}/duo.js" data-variant="{entry["slug"]}"></script>\n')
             play.write_text(play.read_text().replace(
                 '</head>', f'<link rel="stylesheet" href="{prefix}/duo.css">\n</head>', 1

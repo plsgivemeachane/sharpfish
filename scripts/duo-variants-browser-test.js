@@ -56,9 +56,10 @@ async function verifyVariant(browser, variant) {
     await link.waitFor({ state: "visible" });
     const invite = await link.inputValue();
     assert.equal(new URL(invite).origin, new URL(base).origin);
-    assert.equal(new URL(invite).pathname, `/variants/${variant}/`);
+    assert.match(invite, /\/d\/[2-9A-HJ-NP-Z]{6}$/);
+    await host.locator("#duo-qr svg").waitFor({ state: "visible" });
+    const room = invite.slice(-6);
     if (variant !== "classic") {
-      const room = new URL(invite).hash.split("=")[1];
       const response = await fetch(`${base}/api/duo/${room}/join`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Duo-Seat": randomBytes(16).toString("hex") },
@@ -68,6 +69,7 @@ async function verifyVariant(browser, variant) {
       assert.match((await response.json()).error, /different variant/);
     }
     await guest.goto(invite);
+    assert.equal(new URL(guest.url()).pathname, `/variants/${variant}/`);
     await guest.getByRole("button", { name: "Join Duo" }).click();
     let state = await synchronized(host, guest, 0);
     if (variant === "scp-096") assert.match(state.fen, /\*/);
