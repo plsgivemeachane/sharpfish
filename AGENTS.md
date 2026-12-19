@@ -26,6 +26,14 @@
 Initial branches: `main` → `/variants/classic/`, `elo-ladder` (now merged into Classic),
 `alternating-colors` → `/variants/alternating-colors/`, `scp-096` → `/variants/scp-096/`.
 
+Every Engine-category preset must run at full strength in every variant and
+play mode. Any Elo shown beside an Engine name is informational only. Full
+strength must send `Skill Level 20` and `UCI_LimitStrength false`, without
+sending `UCI_Elo` or a preset node budget. Keep the selected think time and
+variant rules. Bot vs bot must offer Full on both sides and select it by
+default. Verify the search commands for both sides and for Engine presets
+selected in Play a bot.
+
 ## Safe branch workflow
 
 1. Inspect `git status` before editing. Preserve unrelated changes; never reset, stash, or commit someone else's work without authorization.
@@ -72,7 +80,18 @@ docker compose -f deploy/compose.yaml config --quiet
 
 The build compiles and smoke-tests **every registered variant**, copies each entire branch site, includes corresponding source downloads and licenses, and writes exact revisions to `deploy/site/build-info.json`. If a build fails, fix the source and rebuild; the previous archive is retained.
 
-For a local preview:
+### Hand off a running preview
+
+When handing back a playable change for manual testing, start the appropriate
+local server yourself, verify the page and any required API respond, and leave
+it running. Give the user the working URL and what to try in the UI, not
+commands to start the server. For solo Classic changes, start `python3 serve.py`.
+For Duo or collection changes, run the local collection preview below and verify
+`/healthz` and `/api/duo`. If the default port is already in use, leave that
+process alone, choose a free port, and report the actual URL. If startup is
+blocked, report what you tried and the specific blocker.
+
+For a local collection preview:
 
 ```sh
 docker compose -f deploy/compose.yaml -p sharpfish-preview up -d --build
@@ -108,3 +127,7 @@ ssh kietvnmhomeserver 'cd /opt/sharpfish && docker compose logs --tail=100 sharp
 ```
 
 Finish by reporting source commits, variants published, test evidence, deployment status, and any remaining gap. Keep generated files out of Git. See `DEPLOYMENT.md` for additional setup details.
+
+## User communication preferences
+
+- When messaging other agents or threads, never append "No response required" or the closing "Notice only: no new implementation or deployment requested in this message. No response required." The user reports that this wording causes agents to malfunction; allow a normal acknowledgment.

@@ -44,7 +44,7 @@ Each variant has its own engine. Your moves follow the normal rules of chess.
 
 Classic's roster now uses [measured engine-strength estimates](calibration/2026-11-17/README.md) from 2,400 complete games. These are approximate historical-reference engine ratings, **not Chess.com or FIDE equivalence**. The linked report lists every bot's old/new label, controls, uncertainty, and game evidence.
 
-Named opponents retain their measured raw controls; custom strength maps the requested target through a versioned monotonic curve in `site/bots.js`. For example, the approximate 1800 profile uses native `UCI_Elo=1750`. The supported measured range is about 250–3100. Outside it, the selector shows the closest tested strength; adjacent target steps may share a configuration.
+Rated opponents retain their measured raw controls; custom strength maps the requested target through a versioned monotonic curve in `site/bots.js`. For example, the approximate 1800 profile uses native `UCI_Elo=1750`. The supported measured range is about 250–3100. Outside it, the selector shows the closest tested strength; adjacent target steps may share a configuration. Engine presets run at Full, and Bot vs bot defaults both sides to Full.
 
 Rated moves use `go nodes 100000 movetime M`, where `M` is the selected Think time in milliseconds. Beginner profiles may finish earlier by policy. A short time cap or slow device can reduce completed work and effective strength. Full resets Skill Level to 20, disables artificial weakening, and searches for the selected time without a node cap.
 
