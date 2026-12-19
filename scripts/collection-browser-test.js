@@ -74,7 +74,8 @@ const base = process.argv[3] || "http://localhost:8096";
       assert.deepEqual(roster.engineCommands, fullCommands);
       assert.deepEqual(roster.fullCommands, fullCommands);
       assert(await page.evaluate(() => ["white-bot", "black-bot"].every(id => findBot(document.getElementById(id).value).elo === FULL)));
-      assert.equal(await page.locator('.bot[data-id="stockfish"]').getAttribute("aria-label"), "Stockfish (" + rating + ")");
+      const expectedEngineName = link === "variants/stylefish/" ? "StyleFish" : "Stockfish";
+      assert.equal(await page.locator('.bot[data-id="stockfish"]').getAttribute("aria-label"), expectedEngineName + " (" + rating + ")");
       if (atomic) {
         assert.deepEqual(await page.evaluate(() => [variantInfo().slug, variantInfo().analysisMode]), ["atomic", "atomic"]);
       }
