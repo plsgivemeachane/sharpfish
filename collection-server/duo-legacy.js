@@ -2,7 +2,7 @@
 
 window.installDuoVariant = function (variant) {
   var boardStart = newGame, boardMove = playMove, boardRender = render;
-  var boardCanMove = canMove, boardCanPremove = canPremove, boardEngineTurn = maybeEngineTurn;
+  var boardCanMove = canMove, boardCanPremove = canPremove, boardEngineTurn = maybeEngineTurn, boardRunPremove = runPremove;
   var boardResetClock = resetClock, boardTag = setTag, boardHistory = historyRecord;
   var boardMode = syncGameMode;
   var waiting;
@@ -53,7 +53,26 @@ window.installDuoVariant = function (variant) {
   canMove = function () {
     return boardCanMove() && (!game.duo || (game.duo.color !== "v" && game.duo.joined && game.duo.online && !game.duo.sending));
   };
-  canPremove = function () { return !game.duo && boardCanPremove(); };
+  // Players can queue premoves while their friend thinks. Viewers cannot.
+  canPremove = function () {
+    return boardCanPremove() && (!game.duo || (game.duo.color !== "v" && game.duo.joined && game.duo.online));
+  };
+  // A friend's move arrives inside a room sync that waits for this render.
+  // Sending the premove synchronously would make that sync wait on itself,
+  // so let the remote move finish rendering and send the premove next tick.
+  var premoveTimer = 0;
+  runPremove = function () {
+    if (!game.duo) return boardRunPremove();
+    if (premoves.length && !premoveTimer) {
+      premoveTimer = setTimeout(function () {
+        premoveTimer = 0;
+        if (!game.duo) return;
+        boardRunPremove();
+        render();
+      }, 0);
+    }
+    return false;
+  };
   maybeEngineTurn = function () { if (!game.duo) return boardEngineTurn(); };
   resetClock = function () {
     boardResetClock();

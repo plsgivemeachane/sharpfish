@@ -32,7 +32,7 @@ body.duo-mode .board-wrap {
   width: min(calc(100vw - 404px), calc(100vh - 150px), 680px);
 }
 
-/* Strip out bot selection, bot mode switch, bot timing, solo clock, premove tips,
+/* Strip out bot selection, bot mode switch, bot timing, solo clock, bot tips,
    and disabled Take back in multiplayer — while keeping Sharpfish's eval bar & move grading! */
 body.duo-mode .bots-card,
 body.duo-mode .tips,
