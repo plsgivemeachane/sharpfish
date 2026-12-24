@@ -21,7 +21,7 @@ assert.equal(core.engineForRecord(own("crazyhouse")), null, "no engine without a
 globalThis.SHARPFISH_ANALYSIS_ENGINES = { crazyhouse: "/zh.js" }; globalThis.STOCK_ENGINE_FILE = "stock.js";
 assert.equal(core.engineForRecord(own("crazyhouse")), "/zh.js");
 assert.equal(core.engineForRecord(own("antichess")), null, "never falls back to the wrong rules");
-assert.equal(core.engineForRecord(own("courier")), "stock.js", "other variants keep stock Stockfish");
+assert.equal(core.engineForRecord(own("alternating-colors")), "stock.js", "engine-only rules keep stock Stockfish");
 globalThis.SHARPFISH_RULES = "antichess"; globalThis.ENGINE_FILE = "engine/local.js";
 assert.equal(core.engineForRecord(own("antichess")), "engine/local.js", "single-variant pages use their own engine");
 assert.notEqual(core.historyKey(own("crazyhouse"), 1), core.historyKey({ moves: ["e2e4"] }, 1));
@@ -47,16 +47,18 @@ const performance = core.performanceSummary({ moves: Array(10).fill("e2e4"), boa
 assert.equal(performance.b.analyzed, 10, "performance uses analysis-side metadata");
 assert.equal(performance.b.decisions, 10, "performance uses standard legal choices");
 assert.equal(performance.b.elo, 2800);
-// Remorse: ordinary analysis, but guilt is part of the game.
-const remorse = (guilty, ready) => ({ variant: { slug: "remorse", analysisMode: "standard-snapshot" }, moves: ["e2e4"], boards: [{ fen: core.START_FEN, guilty, ready }] });
-assert(core.supportsRecord(remorse(["e4"], ["a1"])));
-assert(core.snapshotAnalysis(remorse([], [])));
-const remorseEp = { variant: { slug: "remorse" }, moves: ["d7d5"], boards: [null, {
-  fen: "7k/8/8/3pP3/8/8/8/7K w - - 0 2", guilty: ["e5"]
-}] };
-assert.equal(core.analysisFen(remorseEp, 1), "7k/8/8/3pP3/8/8/8/7K w - d6 0 2", "stock analysis can consider an en passant capture barred by guilt");
-assert.throws(() => core.analysisFen({ variant: { slug: "remorse" }, boards: [{
-  fen: "4k3/8/8/8/8/8/4R3/K7 w - - 0 2", guilty: ["e2"]
-}] }, 0), /check/i, "stock analysis must not receive an orthodox position with the wrong king in check");
-assert.notEqual(core.historyKey(remorse(["e4"], []), 1), core.historyKey(remorse(["d4"], []), 1), "guilt state changes history identity");
+// Courier and Remorse: rules bind both players, so records saved for stock
+// analysis upgrade to their own engine.
+const start = core.START_FEN + " courier=d2,f7";
+const courier = extra => own("courier", Object.assign({ boards: [{ fen: start }] }, extra));
+for (const slug of ["courier", "remorse"]) assert.equal(core.snapshotAnalysis(own(slug)), false, slug + " is graded by its own engine");
+assert.equal(core.startFenOf(courier()), start, "saved games name their couriers on the first board");
+assert.equal(core.startFenOf(courier({ startFen: start, boards: [] })), start);
+assert.equal(core.startFenOf(own("remorse", { boards: [{ fen: core.START_FEN }] })), null);
+assert.equal(core.historyKey(courier(), 1), core.historyKey(courier({ boards: [], meta: { courierFen: start } }), 1));
+assert.notEqual(core.historyKey(courier(), 1), core.historyKey(courier({ boards: [{ fen: start.replace("d2", "a2") }] }), 1), "other couriers, other game");
+assert.match(core.courierStart(), / courier=[a-h]2,[a-h]7$/);
+assert.deepEqual(core.guiltAfter({ board: { e4: "P", d5: "p", a1: "R" }, guilty: [] }, "e4d5").guilty, ["d5"]);
+assert.deepEqual(core.guiltAfter({ board: { d5: "Q", e4: "B" }, guilty: ["d5"] }, "d5d4").guilty, [], "recovers beside a bishop");
+assert.deepEqual(core.guiltAfter({ board: { d5: "Q", e4: "B" }, guilty: ["d5"] }, "d5d8").guilty, ["d8"], "must also end beside it");
 console.log("PASS own-engine variants, legacy variant support, SCP projection/validation, metadata repair, immutable snapshots, distinct fingerprints and standard performance decisions");
