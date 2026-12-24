@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 "use strict";
-// Antichess, Atomic and Crazyhouse pages analyzed by their own engine.
+// Pages of variants whose rules bind both players (RULES in analysis-core.js), analyzed by their own engine.
 //   node scripts/variant-rules-browser-test.js <playwright-tools> <page root with {slug}> [slug...]
 //   e.g. ... http://localhost:8096/variants/{slug}
 const assert = require("node:assert/strict"), path = require("node:path");
 const { chromium } = require(path.resolve(process.argv[2], "node_modules/playwright"));
 const template = (process.argv[3] || "http://localhost:8096/variants/{slug}").replace(/\/$/, "");
-const slugs = process.argv.length > 4 ? process.argv.slice(4) : ["antichess", "atomic", "crazyhouse"];
-const TITLE = { antichess: "Antichess", crazyhouse: "Crazyhouse", atomic: "Atomic Chess" };
+const slugs = process.argv.length > 4 ? process.argv.slice(4) : ["antichess", "atomic", "courier", "crazyhouse", "remorse"];
+const TITLE = { antichess: "Antichess", crazyhouse: "Crazyhouse", atomic: "Atomic Chess", courier: "Courier", remorse: "Remorse Chess" };
 const OBJECTIVE = ["best", "excellent", "good", "ok", "inaccuracy", "mistake", "blunder", "disaster", "catastrophe"];
 const PGN = {
   // White takes the king on move 3 and the game goes on.
   antichess: '[Variant "Antichess"]\n[White "Alice"]\n[Black "Bob"]\n\n1. e3 d6 2. Bb5 a6 3. Bxe8 Qxe8 4. Nh3 *',
   atomic: '[Variant "Atomic"]\n[White "Alice"]\n[Black "Bob"]\n\n1. Nf3 f6 2. e4 e6 3. Nd4 a6 4. Nb5 axb5 *',
+  courier: '[Variant "Courier"]\n[White "Alice"]\n[Black "Bob"]\n[SetUp "1"]\n[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 courier=d2,f7"]\n\n1. Cd3 Cf6 2. Nf3 e6 3. Cd4 Cf5 4. Nc3 Nc6 *',
+  remorse: '[Variant "Remorse"]\n[White "Alice"]\n[Black "Bob"]\n\n1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. d4 Nf6 *',
   crazyhouse: '[Variant "Crazyhouse"]\n[White "Alice"]\n[Black "Bob"]\n\n1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. @e4 Nf6 *'
 };
 async function check(browser, slug) {
@@ -70,6 +72,13 @@ async function check(browser, slug) {
     await page.mouse.move(to.x + 20, to.y + 20, { steps: 5 }); await page.mouse.up();
     await page.waitForFunction(() => { const v = SFReviewHooks.state().variation; return v && v.moves.join(" ") === "P@d4 P@e6"; });
     await page.waitForFunction(() => SFReviewHooks.state().variation.grades.every(Boolean), null, { timeout: 30000 });
+  } else if (slug === "courier") {
+    assert.equal(await page.locator('[data-sq="d4"] img[src*="wC.svg"]').count(), 1);
+    assert.equal(await page.locator('[data-sq="f5"] img[src*="bC.svg"]').count(), 1);
+    assert.match(await page.locator("#moves").textContent(), /Cd3/);
+  } else if (slug === "remorse") {
+    assert.equal(await page.locator("#remorse-key").isVisible(), true);
+    assert.equal(await page.locator('[data-sq="a5"].remorse-guilty').count(), 1, "the queen that captured is marked");
   } else if (slug === "atomic") {
     // 4...axb5 takes the knight and removes the pawn that took it.
     await page.waitForFunction(() => !document.querySelector('[data-sq="b5"] img:not(.move-grade-overlay)') && !document.querySelector('[data-sq="a6"] img:not(.move-grade-overlay)'), null, { timeout: 5000 });
@@ -85,11 +94,14 @@ async function check(browser, slug) {
   await page.locator("#new-board").click();
   await page.waitForFunction(() => SFReviewHooks.state().isScratch && SFReviewHooks.state().moveCount === 0);
   assert.equal(await page.locator("#board-rules").inputValue(), slug);
-  const line = slug === "atomic" ? [["g1", "f3"], ["a7", "a6"], ["f3", "e5"], ["h7", "h6"], ["e5", "d7"]] : slug === "antichess" ? [["e2", "e4"], ["b7", "b5"]] : [["e2", "e4"], ["d7", "d5"], ["e4", "d5"], ["d8", "d5"], ["P@", "e4"]];
+  const line = slug === "atomic" ? [["g1", "f3"], ["a7", "a6"], ["f3", "e5"], ["h7", "h6"], ["e5", "d7"]] : slug === "antichess" ? [["e2", "e4"], ["b7", "b5"]] : slug === "courier" ? [["g1", "f3"], ["g8", "f6"]] : slug === "remorse" ? [["e2", "e4"], ["d7", "d5"], ["e4", "d5"], ["d8", "d5"]] : [["e2", "e4"], ["d7", "d5"], ["e4", "d5"], ["d8", "d5"], ["P@", "e4"]];
   for (let i = 0; i < line.length; i++) {
     await (line[i][0] === "P@" ? page.locator('#tag-bottom .pocket-piece[data-drop="P@"]') : page.locator(`[data-sq="${line[i][0]}"]`)).click();
     await page.locator(`[data-sq="${line[i][1]}"]`).click();
     await page.waitForFunction(n => SFReviewHooks.state().moveCount === n, i + 1);
+  }
+  if (slug === "courier") {
+    assert.equal(await page.locator('#board img[src*="C.svg"]').count(), 2, "new boards get random couriers");
   }
   if (slug === "antichess") {
     await page.locator('[data-sq="a2"]').click();
