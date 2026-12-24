@@ -1415,8 +1415,8 @@ function renderMoves() {
 }
 
 function pgn() {
-  var out = analysisRules() ? '[Variant "' + analysisRules().title + '"]\n\n' :
-    SFAnalysis.snapshotAnalysis({ variant: variantInfo() }) ? '[Variant "' + variantInfo().slug + '"]\n\n' : "";
+  // The FEN names both random couriers, so the game can be replayed elsewhere.
+  var out = '[Variant "' + analysisRules().title + '"]\n[SetUp "1"]\n[FEN "' + game.boards[0].fen + '"]\n\n';
   game.san.forEach(function (s, i) { out += (i % 2 === 0 ? (i / 2 + 1) + ". " : "") + s + " "; });
   if (game.over) {
     out += /White wins/.test(game.over) ? "1-0" : /Black wins/.test(game.over) ? "0-1" : "1/2-1/2";

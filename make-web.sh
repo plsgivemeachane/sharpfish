@@ -61,6 +61,8 @@ cp "src/$ENGINE_JS" "src/$ENGINE_WASM" site/engine/
 cat > site/engine-file.js <<EOF2
 window.ENGINE_FILE = "engine/$ENGINE_JS";
 window.STOCK_ENGINE_FILE = "stock-engine/stockfish-stock.js";
+window.SHARPFISH_RULES = "courier";
+window.SHARPFISH_VARIANT = {slug:"courier",title:"Courier",supported:true,analysisMode:"standard-snapshot"};
 EOF2
 echo ">> Engine copied to site/engine/$ENGINE_JS (+ .wasm, $(du -h "site/engine/$ENGINE_WASM" | cut -f1))"
 
