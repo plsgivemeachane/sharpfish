@@ -57,6 +57,36 @@ const history = require("../site/game-history.js");
   assert.equal(graded.grades[0].label, "Good", "storage accepts the shared variant snapshot fingerprint");
   const rejected = await memoryOnly.updateGrades(variant.id, 1, { 0: { label: "Blunder", historyKey: fingerprint + "different-board" } });
   assert.equal(rejected.grades[0].label, "Good", "a mismatched variant board cannot overwrite the grade");
+
+  // Per-move timing and premove metadata persists cleanly and remains backwards-compatible with legacy records.
+  const metaRecord = await memoryOnly.save({
+    id: "with-meta",
+    createdAt: 12,
+    revision: 1,
+    moves: ["e2e4", "e7e5"],
+    san: ["e4", "e5"],
+    moveMeta: [
+      { movetimeMs: 1450, clockRemainingMs: 178550, wasPremove: false },
+      { movetimeMs: 0, clockRemainingMs: null, wasPremove: true }
+    ],
+    grades: {}
+  });
+  assert.equal(metaRecord.moveMeta.length, 2);
+  assert.deepEqual(metaRecord.moveMeta[0], { movetimeMs: 1450, clockRemainingMs: 178550, wasPremove: false });
+  assert.deepEqual(metaRecord.moveMeta[1], { movetimeMs: 0, clockRemainingMs: null, wasPremove: true });
+  const reloadedMeta = await memoryOnly.get("with-meta");
+  assert.deepEqual(reloadedMeta.moveMeta, metaRecord.moveMeta, "moveMeta round-trips through storage");
+  const metaGradeKey = core.historyKey(reloadedMeta, 1);
+  const metaGraded = await memoryOnly.updateGrades("with-meta", 1, { 0: { key: "best", label: "Best", historyKey: metaGradeKey } });
+  assert.deepEqual(metaGraded.moveMeta, metaRecord.moveMeta, "updating grades preserves moveMeta");
+  const sameRevMerge = await memoryOnly.save({ id: "with-meta", createdAt: 12, revision: 1, moves: ["e2e4", "e7e5"], san: ["e4", "e5"], grades: {} });
+  assert.deepEqual(sameRevMerge.moveMeta, metaRecord.moveMeta, "same-revision merge retains existing moveMeta");
+
+  const legacy = memoryOnly.normalize({ id: "legacy-v1", createdAt: 1, revision: 1, moves: ["e2e4"], san: ["e4"] });
+  assert.deepEqual(legacy.moveMeta, [], "legacy records without moveMeta normalize cleanly");
+  const savedLegacy = await memoryOnly.save({ id: "legacy-v1", createdAt: 1, revision: 1, moves: ["e2e4"], san: ["e4"] });
+  assert.deepEqual((await memoryOnly.get(savedLegacy.id)).moveMeta, [], "legacy records load cleanly without moveMeta");
+
   delete global.indexedDB;
-  console.log("PASS game history revision safety and fallback persistence");
+  console.log("PASS game history revision safety, moveMeta persistence, legacy compatibility and fallback persistence");
 })().catch(err => { console.error(err); process.exitCode = 1; });
