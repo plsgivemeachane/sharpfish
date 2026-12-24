@@ -390,10 +390,15 @@ class Worker {
     ContinuationHistory (&continuationHistory)[2][2];
 
    private:
-    bool iterative_deepening();
+    bool  iterative_deepening();
     Value variant_search_root();
-    Value variant_negamax(Position&, int, Value, Value, std::vector<Move>&, int);
-    Value variant_evaluate(const Position&, int legalMoves) const;
+    Value variant_negamax(Position&, int depth, Value alpha, Value beta, int ply, bool pvNode);
+    Value variant_evaluate(const Position&, int ply, int legalMoves) const;
+    bool  variant_out_of_time();
+    Move  antiKillers[MAX_PLY + 4][2];
+    int   antiHistory[COLOR_NB][SQUARE_NB][SQUARE_NB];
+    Move  antiPv[MAX_PLY + 4][MAX_PLY + 4];
+    int   antiPvLen[MAX_PLY + 4];
 
     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
     void

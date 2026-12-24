@@ -48,6 +48,9 @@
 #include "tt.h"
 #include "types.h"
 #include "uci.h"
+#if !defined(VARIANT_STOCK)
+    #include "variant/antichess_nnue.h"
+#endif
 #include "variant/hooks.h"
 #include "ucioption.h"
 
@@ -197,21 +200,101 @@ void Search::Worker::ensure_network_replicated() {
     (void) (network[numaAccessToken]);
 }
 
-// Antichess search. Stockfish's NNUE, SEE, check logic and pruning assume
-// orthodox chess, so this path uses legal move generation (which already
-// enforces compulsory captures) with a small alpha-beta and a hand-written
-// evaluation. Capture sequences are forced, so they are always resolved at
-// the horizon (no stand pat while a capture is compulsory).
-Value Search::Worker::variant_evaluate(const Position& pos, int legalMoves) const {
+// Antichess search with Fairy-Stockfish NNUE evaluation, Transposition Table,
+// PVS, MultiPV-aware root windowing, aspiration windows, killer/history move
+// ordering, safe LMR/RFP, and incremental NNUE accumulator updates.
+namespace {
+#if !defined(VARIANT_STOCK)
+alignas(64) Variant::AntichessNNUE::Acc gAntiAcc[MAX_PLY + 4];
+struct AntiAccStep {
+    Move  m;
+    Piece moved;
+    Piece captured;
+    Color us;
+    bool  computed;
+};
+AntiAccStep gAntiStep[MAX_PLY + 4];
+
+inline void anti_ensure_acc(int ply) {
+    if (gAntiStep[ply].computed)
+        return;
+    int p = ply;
+    while (p > 0 && !gAntiStep[p].computed)
+        --p;
+    const auto& nnue = Variant::AntichessNNUE::instance();
+    for (; p < ply; ++p)
+    {
+        const auto& s = gAntiStep[p + 1];
+        nnue.apply_step(s.us, s.m, s.moved, s.captured, gAntiAcc[p], gAntiAcc[p + 1]);
+        gAntiStep[p + 1].computed = true;
+    }
+}
+#endif
+
+constexpr int AntiPieceOrder[PIECE_TYPE_NB] = {0, 100, 320, 300, 500, 900, 250, 0};
+
+inline int anti_lmr(int depth, int moveIdx) {
+    static int table[64][64];
+    static bool inited = false;
+    if (!inited)
+    {
+        for (int d = 1; d < 64; ++d)
+            for (int m = 1; m < 64; ++m)
+                table[d][m] = int(0.75 + std::log(double(d)) * std::log(double(m)) / 2.15);
+        inited = true;
+    }
+    return table[std::min(depth, 63)][std::min(moveIdx, 63)];
+}
+
+struct AntiScoredMove {
+    Move m;
+    int  score;
+};
+
+inline Value anti_value_to_tt(Value v, int ply) {
+    return v >= VALUE_TB_WIN_IN_MAX_PLY  ? v + ply
+         : v <= VALUE_TB_LOSS_IN_MAX_PLY ? v - ply
+                                         : v;
+}
+
+inline Value anti_value_from_tt(Value v, int ply) {
+    if (v == VALUE_NONE)
+        return VALUE_NONE;
+    if (v >= VALUE_TB_WIN_IN_MAX_PLY)
+        return v - ply;
+    if (v <= VALUE_TB_LOSS_IN_MAX_PLY)
+        return v + ply;
+    return v;
+}
+
+inline Move anti_pick_best(AntiScoredMove* list, int n, int idx) {
+    int best = idx;
+    for (int j = idx + 1; j < n; ++j)
+        if (list[j].score > list[best].score)
+            best = j;
+    if (best != idx)
+        std::swap(list[idx], list[best]);
+    return list[idx].m;
+}
+}  // namespace
+
+Value Search::Worker::variant_evaluate(const Position& pos, int ply, int legalMoves) const {
+#if !defined(VARIANT_STOCK)
+    const auto& nnue = Variant::AntichessNNUE::instance();
+    if (nnue.ready())
+    {
+        anti_ensure_acc(ply);
+        return nnue.evaluate(pos, gAntiAcc[ply]);
+    }
+#else
+    (void) ply;
+#endif
     Color us = pos.side_to_move(), them = ~us;
-    // Fewer pieces is better; pawns close to promotion and many options help.
-    int score = 100 * (pos.count<ALL_PIECES>(them) - pos.count<ALL_PIECES>(us));
+    int   score = 100 * (pos.count<ALL_PIECES>(them) - pos.count<ALL_PIECES>(us));
     score += 4 * std::min(legalMoves, 30);
     for (Color c : {us, them})
     {
         int sign = c == us ? 1 : -1;
-        // Heavy pieces are liabilities that get forced into captures less
-        // easily than they force others; kings and knights are good defenders.
         score -= sign * 10 * popcount(pos.pieces(c, QUEEN));
         score -= sign * 5 * popcount(pos.pieces(c, ROOK));
         score += sign * 10 * popcount(pos.pieces(c, KING));
@@ -219,91 +302,430 @@ Value Search::Worker::variant_evaluate(const Position& pos, int legalMoves) cons
     return Value(score);
 }
 
-Value Search::Worker::variant_negamax(Position& pos,
-                                      int depth, Value alpha, Value beta,
-                                      std::vector<Move>& pv, int ply) {
-    ++nodes;
-    const auto budget = limits.movetime ? limits.movetime : main_manager()->tm.maximum();
-    if (threads.stop || (limits.nodes && nodes >= limits.nodes)
-        || (!limits.infinite && (nodes & 255) == 0 && main_manager()->tm.elapsed_time() >= budget))
-    {
+bool Search::Worker::variant_out_of_time() {
+    if (threads.stop)
+        return true;
+    if (limits.nodes && nodes >= limits.nodes)
         threads.stop = true;
-        return VALUE_DRAW;
+    else if (!limits.infinite && (nodes & 1023) == 0)
+    {
+        const auto budget = limits.movetime ? limits.movetime : main_manager()->tm.maximum();
+        if (main_manager()->tm.elapsed_time() >= budget)
+            threads.stop = true;
     }
-    MoveList<LEGAL> moves(pos);
-    // No legal move (including no pieces left): the side to move wins.
-    if (!moves.size())
-        return VALUE_MATE - ply;
+    return threads.stop;
+}
+
+Value Search::Worker::variant_negamax(Position& pos,
+                                      int       depth,
+                                      Value     alpha,
+                                      Value     beta,
+                                      int       ply,
+                                      bool      pvNode) {
+    antiPvLen[ply] = 0;
+    ++nodes;
+    if (ply > selDepth)
+        selDepth = ply;
+    if (variant_out_of_time())
+        return VALUE_DRAW;
+
+    // Mate distance pruning
+    alpha = std::max(mated_in(ply), alpha);
+    beta  = std::min(mate_in(ply + 1), beta);
+    if (alpha >= beta)
+        return alpha;
+
     if (pos.is_draw(ply))
         return VALUE_DRAW;
 
-    const bool forced = pos.capture(*moves.begin());  // all moves are captures
-    if (ply >= MAX_PLY - 1 || depth <= -10)
-        return variant_evaluate(pos, int(moves.size()));
-    Value best = -VALUE_INFINITE;
-    if (depth <= 0 && !forced)
-        return variant_evaluate(pos, int(moves.size()));
+    MoveList<LEGAL> moves(pos);
+    // No legal move (including no pieces left): the side to move wins.
+    if (!moves.size())
+        return mate_in(ply);
 
+    const bool forced = pos.capture(*moves.begin());  // all moves are captures
+    if (ply >= MAX_PLY - 2)
+        return variant_evaluate(pos, ply, int(moves.size()));
+
+    // Horizon: resolve compulsory capture chains; keep single-capture chains
+    // free up to rootDepth+12, but bound multi-capture qsearch to -6 plies.
+    if (depth <= 0 && (!forced || (moves.size() > 1 && depth <= -6) || ply >= rootDepth + 14))
+        return variant_evaluate(pos, ply, int(moves.size()));
+
+    const Key   posKey    = pos.key();
+    const Value origAlpha = alpha;
+    auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
+    const Move  ttMove    = ttHit ? ttData.move : Move::none();
+    const Value ttValue   = ttHit ? anti_value_from_tt(ttData.value, ply) : VALUE_NONE;
+
+    if (!pvNode && ttHit && depth >= 0 && ttData.depth >= depth && ttValue != VALUE_NONE)
+    {
+        if (ttData.bound == BOUND_EXACT
+            || (ttData.bound == BOUND_LOWER && ttValue >= beta)
+            || (ttData.bound == BOUND_UPPER && ttValue <= alpha))
+            return ttValue;
+    }
+
+    // Static eval for conservative forward pruning on quiet non-PV nodes
+    Value staticEval = VALUE_NONE;
+    if (!pvNode && !forced && depth > 0 && depth <= 6 && !is_decisive(beta))
+    {
+        staticEval = (ttHit && ttData.eval != VALUE_NONE)
+                       ? ttData.eval
+                       : variant_evaluate(pos, ply, int(moves.size()));
+        if (staticEval - Value(120 * depth) >= beta)
+            return staticEval;
+        if (depth <= 2 && staticEval + Value(260 * depth) <= alpha && !is_decisive(alpha))
+            return staticEval;
+    }
+
+    const Color    us = pos.side_to_move();
+    AntiScoredMove list[MAX_MOVES];
+    int            n = 0;
     for (const auto& m : moves)
     {
+        int sc = 0;
+        if (m == ttMove)
+            sc = 1 << 30;
+        else if (forced)
+        {
+            const bool isPromo = Position::is_king_promotion(m) || m.type_of() == PROMOTION;
+            PieceType  att     = type_of(pos.piece_on(m.from_sq()));
+            Piece      vicPc   = m.type_of() == EN_PASSANT ? make_piece(~us, PAWN) : pos.piece_on(m.to_sq());
+            PieceType  vic     = type_of(vicPc);
+            sc = 200000 + (isPromo ? 15000 : 0) + AntiPieceOrder[att] - AntiPieceOrder[vic] / 2
+               + antiHistory[us][m.from_sq()][m.to_sq()];
+        }
+        else if (m == antiKillers[ply][0])
+            sc = 900000;
+        else if (m == antiKillers[ply][1])
+            sc = 800000;
+        else
+        {
+            const bool isPromo = Position::is_king_promotion(m) || m.type_of() == PROMOTION;
+            sc                 = (isPromo ? 400000 : 0) + antiHistory[us][m.from_sq()][m.to_sq()];
+        }
+        list[n++] = {m, sc};
+    }
+
+    const bool singleReply = (n == 1) && (ply < rootDepth + 12);
+    Value      best        = -VALUE_INFINITE;
+    Move       bestMove    = list[0].m;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const Move m = anti_pick_best(list, n, i);
+
+        // Conservative futility / late-move pruning on quiet non-PV nodes
+        if (!pvNode && !forced && depth > 0 && depth <= 3 && i >= 4 + 3 * depth * depth
+            && !is_decisive(alpha) && !Position::is_king_promotion(m)
+            && m.type_of() != PROMOTION)
+            break;
+
+        if (!pvNode && !forced && depth > 0 && depth <= 2 && i >= 4 + 3 * depth
+            && !is_decisive(alpha) && staticEval != VALUE_NONE
+            && staticEval + Value(160 * depth) <= alpha && !Position::is_king_promotion(m)
+            && m.type_of() != PROMOTION)
+            continue;
+
+#if !defined(VARIANT_STOCK)
+        gAntiStep[ply + 1] = {m, pos.piece_on(m.from_sq()),
+                              m.type_of() == EN_PASSANT ? make_piece(~us, PAWN) : pos.piece_on(m.to_sq()),
+                              us, false};
+#endif
         StateInfo st;
-        pos.do_move(m, st);
-        std::vector<Move> child;
-        // A single forced reply does not consume depth.
-        int next = moves.size() == 1 ? depth : depth - 1;
-        Value score = -variant_negamax(pos, next, -beta, -alpha, child, ply + 1);
+        pos.do_move(m, st, &tt);
+
+        int   nextDepth = singleReply ? depth : depth - 1;
+        Value score;
+
+        if (i == 0)
+            score = -variant_negamax(pos, nextDepth, -beta, -alpha, ply + 1, pvNode);
+        else
+        {
+            int r = 0;
+            if (!forced && depth >= 3 && i >= 2 && m != antiKillers[ply][0]
+                && m != antiKillers[ply][1] && !Position::is_king_promotion(m)
+                && m.type_of() != PROMOTION)
+            {
+                r = anti_lmr(depth, i + 1) + (!pvNode ? 1 : 0);
+                if (antiHistory[us][m.from_sq()][m.to_sq()] > 1024)
+                    r = std::max(0, r - 1);
+                if (nextDepth - r < 1)
+                    r = std::max(0, nextDepth - 1);
+            }
+
+            score = -variant_negamax(pos, nextDepth - r, -alpha - 1, -alpha, ply + 1, false);
+            if (score > alpha && r > 0 && !threads.stop)
+                score = -variant_negamax(pos, nextDepth, -alpha - 1, -alpha, ply + 1, false);
+            if (score > alpha && score < beta && !threads.stop)
+                score = -variant_negamax(pos, nextDepth, -beta, -alpha, ply + 1, true);
+        }
+
         pos.undo_move(m);
-        if (threads.stop) return VALUE_DRAW;
+        if (threads.stop)
+            return VALUE_DRAW;
+
         if (score > best)
         {
-            best = score;
-            pv = {m};
-            pv.insert(pv.end(), child.begin(), child.end());
+            best     = score;
+            bestMove = m;
+            if (score > alpha)
+            {
+                alpha          = score;
+                antiPv[ply][0] = m;
+                for (int k = 0; k < antiPvLen[ply + 1]; ++k)
+                    antiPv[ply][k + 1] = antiPv[ply + 1][k];
+                antiPvLen[ply] = antiPvLen[ply + 1] + 1;
+
+                if (alpha >= beta)
+                {
+                    if (!forced && antiKillers[ply][0] != m)
+                    {
+                        antiKillers[ply][1] = antiKillers[ply][0];
+                        antiKillers[ply][0] = m;
+                    }
+                    int  bonus = std::min(depth * depth * 16, 4096);
+                    int& h     = antiHistory[us][m.from_sq()][m.to_sq()];
+                    h += bonus - (h * bonus) / 16384;
+                    break;
+                }
+            }
         }
-        alpha = std::max(alpha, score);
-        if (alpha >= beta) break;
+    }
+
+    if (depth >= 0)
+    {
+        Bound bound = best >= beta ? BOUND_LOWER : (best > origAlpha ? BOUND_EXACT : BOUND_UPPER);
+        ttWriter.write(posKey, anti_value_to_tt(best, ply), pvNode, bound, Depth(depth), bestMove,
+                       staticEval, tt.generation());
     }
     return best;
 }
 
 Value Search::Worker::variant_search_root() {
     Skill skill(options["Skill Level"], bool(options["UCI_LimitStrength"]), int(options["UCI_Elo"]));
-    int maxDepth = limits.depth ? limits.depth : 30;
+    int   maxDepth = limits.depth ? limits.depth : 64;
     if (skill.enabled())
         maxDepth = std::min(maxDepth, skill.beginner() ? 1 : 1 + int(skill.level) / 3);
-    maxDepth = std::clamp(maxDepth, 1, 30);
-    for (int depth = 1; depth <= maxDepth && !threads.stop; ++depth)
+    maxDepth = std::clamp(maxDepth, 1, 64);
+
+    usize multiPV = usize(options["MultiPV"]);
+    if (skill.enabled())
+        multiPV = std::max(multiPV, skill.beginner() ? rootMoves.size() : usize(4));
+    multiPV = std::min(multiPV, rootMoves.size());
+
+    for (auto& k : antiKillers)
+        k[0] = k[1] = Move::none();
+    for (int c = 0; c < COLOR_NB; ++c)
+        for (int s1 = 0; s1 < SQUARE_NB; ++s1)
+            for (int s2 = 0; s2 < SQUARE_NB; ++s2)
+                antiHistory[c][s1][s2] /= 4;
+
+#if !defined(VARIANT_STOCK)
+    const auto& nnue = Variant::AntichessNNUE::instance();
+    if (nnue.ready())
     {
-        // Publish only complete iterations; interruption keeps the last
-        // complete ranking, including all MultiPV scores.
-        auto iteration = rootMoves;
-        for (auto& rm : iteration)
-        {
-            Move rootMove = rm.pv[0];
-            StateInfo st;
-            rootPos.do_move(rootMove, st);
-            std::vector<Move> child;
-            Value score = -variant_negamax(rootPos, depth - 1, -VALUE_INFINITE, VALUE_INFINITE, child, 1);
-            rootPos.undo_move(rootMove);
-            if (threads.stop) break;
-            rm.score = rm.uciScore = score;
-            rm.pv.clear();
-            rm.pv.push_back(rootMove);
-            rm.pv.insert(rm.pv.end(), child.begin(), child.end());
-        }
-        if (threads.stop) break;
-        std::stable_sort(iteration.begin(), iteration.end());
-        rootMoves = std::move(iteration);
-        main_manager()->output_pv(*this, threads, tt, depth);
-        if (std::abs(rootMoves[0].score) >= VALUE_MATE_IN_MAX_PLY) break;
-        if (!limits.infinite && main_manager()->tm.elapsed_time() >= main_manager()->tm.optimum()) break;
+        nnue.refresh(rootPos, gAntiAcc[0]);
+        gAntiStep[0].computed = true;
     }
+#endif
+
+    const Color rootUs        = rootPos.side_to_move();
+    const Key   rootKey       = rootPos.key();
+    int         completedDepth = 0;
+
+    for (rootDepth = 1; rootDepth <= maxDepth && !threads.stop; ++rootDepth)
+    {
+        selDepth = 0;
+        for (auto& rm : rootMoves)
+        {
+            rm.previousScore = rm.score;
+            rm.previousPV    = rm.pv;
+            rm.score         = -VALUE_INFINITE;
+        }
+
+        // At depth 1, score all root moves so MultiPV>=2 starts in sorted order.
+        if (rootDepth == 1)
+        {
+            for (auto& rm : rootMoves)
+            {
+                Move rootMove = rm.pv[0];
+#if !defined(VARIANT_STOCK)
+                gAntiStep[1] = {rootMove, rootPos.piece_on(rootMove.from_sq()),
+                                rootMove.type_of() == EN_PASSANT ? make_piece(~rootUs, PAWN)
+                                                                 : rootPos.piece_on(rootMove.to_sq()),
+                                rootUs, false};
+#endif
+                StateInfo st;
+                rootPos.do_move(rootMove, st, &tt);
+                Value score = -variant_negamax(rootPos, 0, -VALUE_INFINITE, VALUE_INFINITE, 1, true);
+                rootPos.undo_move(rootMove);
+                if (threads.stop)
+                    break;
+                rm.score = rm.uciScore = score;
+                rm.selDepth            = selDepth;
+                rm.pv.assign(1, rootMove);
+                for (int k = 0; k < antiPvLen[1]; ++k)
+                    rm.pv.push_back(antiPv[1][k]);
+            }
+            if (threads.stop)
+                break;
+            std::stable_sort(rootMoves.begin(), rootMoves.end());
+            completedDepth = 1;
+            main_manager()->output_pv(*this, threads, tt, 1);
+            if (std::abs(rootMoves[0].score) >= VALUE_MATE_IN_MAX_PLY && maxDepth <= 1)
+                break;
+            continue;
+        }
+
+        usize pvCompleted = 0;
+        for (pvIdx = 0; pvIdx < multiPV && !threads.stop; ++pvIdx)
+        {
+            Value alpha = -VALUE_INFINITE;
+            Value beta  = VALUE_INFINITE;
+            Value delta = Value(60);
+            if (rootDepth >= 5 && pvIdx == 0 && !is_decisive(rootMoves[0].previousScore)
+                && rootMoves[0].previousScore != -VALUE_INFINITE)
+            {
+                alpha = std::max(Value(-VALUE_INFINITE), rootMoves[0].previousScore - delta);
+                beta  = std::min(Value(VALUE_INFINITE), rootMoves[0].previousScore + delta);
+            }
+
+            while (!threads.stop)
+            {
+                const Value origAlpha = alpha;
+                Value       curAlpha  = alpha;
+                Value       bestScore = -VALUE_INFINITE;
+                usize       bestIdx   = pvIdx;
+
+                for (usize i = pvIdx; i < rootMoves.size() && !threads.stop; ++i)
+                {
+                    Move rootMove = rootMoves[i].pv[0];
+#if !defined(VARIANT_STOCK)
+                    gAntiStep[1] = {rootMove, rootPos.piece_on(rootMove.from_sq()),
+                                    rootMove.type_of() == EN_PASSANT ? make_piece(~rootUs, PAWN)
+                                                                     : rootPos.piece_on(rootMove.to_sq()),
+                                    rootUs, false};
+#endif
+                    StateInfo st;
+                    rootPos.do_move(rootMove, st, &tt);
+
+                    Value score;
+                    if (i == pvIdx)
+                    {
+                        score = -variant_negamax(rootPos, rootDepth - 1, -beta, -curAlpha, 1, true);
+                    }
+                    else
+                    {
+                        Value scoutAlpha = std::max(curAlpha, bestScore);
+                        score = -variant_negamax(rootPos, rootDepth - 1, -scoutAlpha - 1,
+                                                 -scoutAlpha, 1, false);
+                        if (score > scoutAlpha && !threads.stop)
+                            score = -variant_negamax(rootPos, rootDepth - 1, -beta, -scoutAlpha, 1,
+                                                     true);
+                    }
+
+                    rootPos.undo_move(rootMove);
+                    if (threads.stop)
+                        break;
+
+                    if (score > bestScore)
+                    {
+                        bestScore             = score;
+                        bestIdx               = i;
+                        rootMoves[i].score    = rootMoves[i].uciScore = score;
+                        rootMoves[i].selDepth = selDepth;
+                        if (antiPvLen[1] > 0 || rootMoves[i].pv.size() <= 1)
+                        {
+                            rootMoves[i].pv.assign(1, rootMove);
+                            for (int k = 0; k < antiPvLen[1]; ++k)
+                                rootMoves[i].pv.push_back(antiPv[1][k]);
+                        }
+
+                        if (score > curAlpha)
+                            curAlpha = score;
+                        if (score >= beta)
+                            break;
+                    }
+                    else if (i == pvIdx)
+                    {
+                        rootMoves[i].score = rootMoves[i].uciScore = score;
+                    }
+                }
+
+                if (threads.stop)
+                    break;
+
+                if (bestIdx != pvIdx)
+                    std::rotate(rootMoves.begin() + pvIdx, rootMoves.begin() + bestIdx,
+                                rootMoves.begin() + bestIdx + 1);
+
+                if (bestScore <= origAlpha && origAlpha > -VALUE_INFINITE)
+                {
+                    alpha = std::max(Value(-VALUE_INFINITE), origAlpha - delta);
+                    delta = Value(std::min(int(delta) * 2, int(VALUE_INFINITE)));
+                    continue;
+                }
+                if (bestScore >= beta && beta < VALUE_INFINITE)
+                {
+                    beta  = std::min(Value(VALUE_INFINITE), beta + delta);
+                    delta = Value(std::min(int(delta) * 2, int(VALUE_INFINITE)));
+                    continue;
+                }
+
+                pvCompleted = pvIdx + 1;
+                break;
+            }
+        }
+
+        if (threads.stop)
+        {
+            if (pvCompleted == multiPV)
+            {
+                std::stable_sort(rootMoves.begin(), rootMoves.begin() + multiPV);
+                completedDepth = rootDepth;
+                main_manager()->output_pv(*this, threads, tt, rootDepth);
+            }
+            else
+            {
+                for (auto& rm : rootMoves)
+                {
+                    if (rm.previousScore != -VALUE_INFINITE)
+                    {
+                        rm.score = rm.uciScore = rm.previousScore;
+                        rm.pv                  = rm.previousPV;
+                    }
+                }
+            }
+            break;
+        }
+
+        std::stable_sort(rootMoves.begin(), rootMoves.begin() + multiPV);
+        completedDepth = rootDepth;
+        auto [rHit, rData, rWriter] = tt.probe(rootKey);
+        (void) rHit;
+        (void) rData;
+        rWriter.write(rootKey, anti_value_to_tt(rootMoves[0].score, 0), true, BOUND_EXACT,
+                      Depth(rootDepth), rootMoves[0].pv[0], VALUE_NONE, tt.generation());
+
+        main_manager()->output_pv(*this, threads, tt, rootDepth);
+        if (std::abs(rootMoves[0].score) >= VALUE_MATE_IN_MAX_PLY && rootDepth >= 4)
+            break;
+        if (!limits.infinite && main_manager()->tm.elapsed_time() >= main_manager()->tm.optimum())
+            break;
+    }
+
+    if (completedDepth == 0)
+        main_manager()->output_pv(*this, threads, tt, 1);
+
     if (skill.enabled() && rootMoves.size() > 1)
     {
-        Move choice = skill.pick_best(rootPos, rootMoves, rootMoves.size());
+        Move choice   = skill.pick_best(rootPos, rootMoves, std::min(multiPV, rootMoves.size()));
         auto selected = std::find_if(rootMoves.begin(), rootMoves.end(),
-                                    [choice](const auto& rm) { return rm.pv[0] == choice; });
-        if (selected != rootMoves.end()) std::iter_swap(rootMoves.begin(), selected);
+                                     [choice](const auto& rm) { return rm.pv[0] == choice; });
+        if (selected != rootMoves.end())
+            std::iter_swap(rootMoves.begin(), selected);
     }
     return rootMoves[0].score;
 }
