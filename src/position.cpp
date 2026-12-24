@@ -610,8 +610,8 @@ void Position::normalize_atomic_ep() {
     while (candidates)
         if (legal(Move::make<EN_PASSANT>(pop_lsb(candidates), st->epSquare)))
             return;
+    st->key ^= Zobrist::enpassant[file_of(st->epSquare)];
     st->epSquare = SQ_NONE;
-    set_state();
 }
 
 Key Position::compute_material_key() const {
@@ -1198,14 +1198,8 @@ void Position::do_move(Move                      m,
             st->atomicCapture = true;
             // The capturing piece and every adjacent non-pawn are removed.
             // Pawns adjacent to the blast centre survive by Atomic rule.
-            Bitboard blast = 0;
-            for (int dr = -1; dr <= 1; ++dr)
-                for (int df = -1; df <= 1; ++df)
-                {
-                    int f = int(file_of(to)) + df, r = int(rank_of(to)) + dr;
-                    if (f >= FILE_A && f <= FILE_H && r >= RANK_1 && r <= RANK_8)
-                        blast |= make_square(File(f), Rank(r));
-                }
+            Bitboard blast = Attacks::attacks_bb<KING>(to) | square_bb(to);
+            int      oldCr = st->castlingRights;
             while (blast)
             {
                 Square s = pop_lsb(blast);
@@ -1215,9 +1209,12 @@ void Position::do_move(Move                      m,
                     if (s != to)
                         atomic_record(p, s);
                     st->castlingRights &= ~castlingRightsMask[s];
+                    st->key ^= Zobrist::psq[p][s];
                     remove_piece(s, &dts);
                 }
             }
+            if (st->castlingRights != oldCr)
+                st->key ^= Zobrist::castling[oldCr] ^ Zobrist::castling[st->castlingRights];
         }
     }
 
@@ -1234,8 +1231,9 @@ void Position::do_move(Move                      m,
     // Update king attacks used for fast check detection
     if constexpr (Variant::Atomic)
     {
-        set_state();
-        normalize_atomic_ep();
+        st->checkersBB = atomic_checkers(sideToMove);
+        if (st->epSquare != SQ_NONE)
+            normalize_atomic_ep();
     }
     else
         set_check_info();

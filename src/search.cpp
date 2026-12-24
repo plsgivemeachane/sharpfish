@@ -197,105 +197,625 @@ void Search::Worker::ensure_network_replicated() {
     (void) (network[numaAccessToken]);
 }
 
-// Small, deliberately conservative Atomic search. Orthodox Stockfish's NNUE,
-// SEE and pruning assume two kings and a single captured piece; Atomic removes
-// an arbitrary blast set and may end with one king, so this path uses legal
-// move generation plus a material/king-terminal evaluation instead.
-Value Search::Worker::atomic_negamax(Position& pos,
-                                     int depth, Value alpha, Value beta,
-                                     std::vector<Move>& pv, int ply) {
-    if (!pos.count<KING>(pos.side_to_move()))
-        return -VALUE_MATE + ply;
-    if (!pos.count<KING>(~pos.side_to_move()))
-        return VALUE_MATE - ply;
-    ++nodes;
-    const auto budget = limits.movetime ? limits.movetime : main_manager()->tm.maximum();
-    if (threads.stop || (limits.nodes && nodes >= limits.nodes)
-        || (!limits.infinite && main_manager()->tm.elapsed_time() >= budget))
+// Atomic search with Transposition Table, PVS, MultiPV-aware root windowing,
+// aspiration windows, killer/history move ordering, blast-aware capture
+// ordering, safe LMR/RFP, and an Atomic-specific bitboard evaluation.
+namespace {
+constexpr int AtomicPieceVal[PIECE_TYPE_NB] = {0, 140, 390, 350, 520, 1100, 0, 0};
+
+// Piece-square bonuses from White's perspective (rank 1 -> rank 8)
+constexpr int AtomicPawnRank[RANK_NB] = {0, 0, 12, 24, 42, 75, 145, 0};
+constexpr int AtomicCenterFile[FILE_NB] = {-6, 0, 8, 14, 14, 8, 0, -6};
+
+inline Bitboard atomic_passed_span(Color c, Square s) {
+    int      f     = int(file_of(s));
+    int      r     = int(rank_of(s));
+    Bitboard files = file_bb(File(f))
+                   | (f > FILE_A ? file_bb(File(f - 1)) : Bitboard(0))
+                   | (f < FILE_H ? file_bb(File(f + 1)) : Bitboard(0));
+    Bitboard ranks = (c == WHITE) ? (r < RANK_8 ? (~Bitboard(0) << (8 * (r + 1))) : Bitboard(0))
+                                  : (r > RANK_1 ? ((Bitboard(1) << (8 * r)) - 1) : Bitboard(0));
+    return files & ranks;
+}
+
+inline int atomic_lmr(int depth, int moveIdx) {
+    static int  table[64][64];
+    static bool inited = false;
+    if (!inited)
     {
-        threads.stop = true;
-        return VALUE_DRAW;
+        for (int d = 1; d < 64; ++d)
+            for (int m = 1; m < 64; ++m)
+                table[d][m] = int(0.75 + std::log(double(d)) * std::log(double(m)) / 2.25);
+        inited = true;
     }
-    if (pos.is_draw(ply))
+    return table[std::min(depth, 63)][std::min(moveIdx, 63)];
+}
+
+struct AtomicScoredMove {
+    Move m;
+    int  score;
+};
+
+inline Value atomic_value_to_tt(Value v, int ply) {
+    return v >= VALUE_TB_WIN_IN_MAX_PLY  ? v + ply
+         : v <= VALUE_TB_LOSS_IN_MAX_PLY ? v - ply
+                                         : v;
+}
+
+inline Value atomic_value_from_tt(Value v, int ply) {
+    if (v == VALUE_NONE)
+        return VALUE_NONE;
+    if (v >= VALUE_TB_WIN_IN_MAX_PLY)
+        return v - ply;
+    if (v <= VALUE_TB_LOSS_IN_MAX_PLY)
+        return v + ply;
+    return v;
+}
+
+inline Move atomic_pick_best(AtomicScoredMove* list, int n, int idx) {
+    int best = idx;
+    for (int j = idx + 1; j < n; ++j)
+        if (list[j].score > list[best].score)
+            best = j;
+    if (best != idx)
+        std::swap(list[idx], list[best]);
+    return list[idx].m;
+}
+
+inline int atomic_capture_score(const Position& pos, Move m) {
+    const Color    us    = pos.side_to_move();
+    const Color    them  = ~us;
+    const Square   to    = m.to_sq();
+    const Bitboard blast = Attacks::attacks_bb<KING>(to) | square_bb(to);
+    // Immediate king-blast win gets highest capture priority.
+    if (blast & pos.pieces(them, KING))
+        return 5000000;
+    // Net blasted material: enemy pieces lost minus our pieces lost.
+    int      gain = 0;
+    Bitboard b    = blast & pos.pieces();
+    while (b)
+    {
+        Square    s  = pop_lsb(b);
+        Piece     pc = pos.piece_on(s);
+        PieceType pt = type_of(pc);
+        if (s != to && pt == PAWN)
+            continue;
+        gain += (color_of(pc) == them ? 1 : -1) * AtomicPieceVal[pt];
+    }
+    gain -= AtomicPieceVal[type_of(pos.piece_on(m.from_sq()))];
+    return 1000000 + gain;
+}
+}  // namespace
+
+Value Search::Worker::atomic_evaluate(const Position& pos) const {
+    const Color us   = pos.side_to_move();
+    const Color them = ~us;
+    if (!pos.count<KING>(us))
+        return -VALUE_MATE + 1;
+    if (!pos.count<KING>(them))
+        return VALUE_MATE - 1;
+
+    const Square   wksq      = pos.square<KING>(WHITE);
+    const Square   bksq      = pos.square<KING>(BLACK);
+    const bool     connected = bool(Attacks::attacks_bb<KING>(wksq) & square_bb(bksq));
+    const Bitboard occ       = pos.pieces();
+
+    int score[COLOR_NB] = {0, 0};
+
+    for (Color c : {WHITE, BLACK})
+    {
+        const Color    opp   = ~c;
+        const Square   eksq  = (c == WHITE) ? bksq : wksq;
+        const Bitboard eZone = Attacks::attacks_bb<KING>(eksq) | square_bb(eksq);
+
+        // Pawns (blast-immune, huge endgame value)
+        Bitboard pawns = pos.pieces(c, PAWN);
+        while (pawns)
+        {
+            Square s = pop_lsb(pawns);
+            Rank   r = relative_rank(c, s);
+            score[c] += AtomicPieceVal[PAWN] + AtomicPawnRank[r] + AtomicCenterFile[file_of(s)];
+            // Passed pawn bonus
+            if (!(atomic_passed_span(c, s) & pos.pieces(opp, PAWN)))
+                score[c] += 25 + int(r) * int(r) * 7;
+        }
+
+        // Non-pawn pieces: material + mobility + enemy king proximity/blast pressure
+        for (PieceType pt : {KNIGHT, BISHOP, ROOK, QUEEN})
+        {
+            Bitboard pieces = pos.pieces(c, pt);
+            while (pieces)
+            {
+                Square   s   = pop_lsb(pieces);
+                Bitboard att = Attacks::attacks_bb(pt, s, occ);
+                int      mob = popcount(att & ~pos.pieces(c));
+                score[c] += AtomicPieceVal[pt] + mob * (pt == QUEEN ? 4 : pt == KNIGHT ? 6 : 5);
+                if (!connected)
+                {
+                    int dist = std::max(std::abs(int(file_of(s)) - int(file_of(eksq))),
+                                        std::abs(int(rank_of(s)) - int(rank_of(eksq))));
+                    if (pt == KNIGHT)
+                        score[c] += (7 - dist) * 14;
+                    else if (pt == QUEEN)
+                        score[c] += (7 - dist) * 18;
+                    else
+                        score[c] += (7 - dist) * 6;
+
+                    Bitboard zoneHits = att & eZone;
+                    if (zoneHits)
+                    {
+                        score[c] += popcount(zoneHits) * (pt == QUEEN ? 35 : 22);
+                        // Attacking an occupied square next to enemy king is a direct blast threat
+                        if (zoneHits & occ)
+                            score[c] += 55;
+                    }
+                }
+            }
+        }
+
+        // King safety (when kings are not connected)
+        if (!connected)
+        {
+            const Square   ksq  = (c == WHITE) ? wksq : bksq;
+            const Bitboard kAtt = Attacks::attacks_bb<KING>(ksq);
+            // Friendly pawns adjacent to king act as blast-proof shields
+            score[c] += 18 * popcount(kAtt & pos.pieces(c, PAWN));
+            // Penalty for enemy pieces attacking our king's immediate blast ring
+            int threats = 0;
+            for (Bitboard ring = kAtt | square_bb(ksq); ring;)
+            {
+                Square s = pop_lsb(ring);
+                if (pos.attackers_to(s, occ) & pos.pieces(opp) & ~pos.pieces(opp, KING))
+                    threats += (occ & square_bb(s)) ? 2 : 1;
+            }
+            score[c] -= threats * 16 + threats * threats * 3;
+        }
+    }
+
+    int eval = score[us] - score[them] + 25;  // tempo bonus
+    // Scale slightly to match Stockfish 19's UCIEngine::to_cp (~312/pawn)
+    eval = (eval * 3) / 2;
+    eval = std::clamp(eval, int(VALUE_TB_LOSS_IN_MAX_PLY) + 1, int(VALUE_TB_WIN_IN_MAX_PLY) - 1);
+    return Value(eval);
+}
+
+bool Search::Worker::atomic_out_of_time() {
+    if (threads.stop)
+        return true;
+    if (limits.nodes && nodes >= limits.nodes)
+        threads.stop = true;
+    else if (!limits.infinite && (nodes & 1023) == 0)
+    {
+        const auto budget = limits.movetime ? limits.movetime : main_manager()->tm.maximum();
+        if (main_manager()->tm.elapsed_time() >= budget)
+            threads.stop = true;
+    }
+    return threads.stop;
+}
+
+Value Search::Worker::atomic_qsearch(Position& pos, Value alpha, Value beta, int ply, int qdepth) {
+    atomicPvLen[ply] = 0;
+    if (!pos.count<KING>(pos.side_to_move()))
+        return mated_in(ply);
+    if (!pos.count<KING>(~pos.side_to_move()))
+        return mate_in(ply);
+
+    ++nodes;
+    if (ply > selDepth)
+        selDepth = ply;
+    if (atomic_out_of_time())
         return VALUE_DRAW;
+    if (ply >= MAX_PLY - 2)
+        return atomic_evaluate(pos);
+
+    const bool inCheck = bool(pos.checkers());
+    Value      best    = -VALUE_INFINITE;
+    if (!inCheck)
+    {
+        best = atomic_evaluate(pos);
+        if (best >= beta || qdepth <= -8)
+            return best;
+        if (best > alpha)
+            alpha = best;
+    }
+    else if (qdepth <= -6)
+        return atomic_evaluate(pos);
+
     MoveList<LEGAL> moves(pos);
     if (!moves.size())
-        return pos.checkers() ? -VALUE_MATE + ply : VALUE_DRAW;
+        return inCheck ? mated_in(ply) : VALUE_DRAW;
 
-    Value material = 0;
-    for (Color c : {WHITE, BLACK})
-        for (PieceType pt = PAWN; pt < KING; ++pt)
-            material += (c == pos.side_to_move() ? 1 : -1)
-                      * PieceValue[make_piece(c, pt)] * popcount(pos.pieces(c, pt));
-    // Resolve a bounded sequence of explosions at the horizon. In check,
-    // examine evasions instead of accepting a material-only stand pat.
-    if (depth <= -3 || ply >= MAX_PLY - 1)
-        return material;
-    Value best = -VALUE_INFINITE;
-    if (depth <= 0 && !pos.checkers())
-    {
-        best = material;
-        if (best >= beta) return best;
-        alpha = std::max(alpha, best);
-    }
+    AtomicScoredMove list[MAX_MOVES];
+    int              n = 0;
     for (const auto& m : moves)
     {
-        if (depth <= 0 && !pos.checkers() && !pos.capture(m)) continue;
-        StateInfo st;
+        const bool cap   = pos.capture(m);
+        const bool promo = m.type_of() == PROMOTION && m.promotion_type() == QUEEN;
+        if (!inCheck && !cap && !promo)
+            continue;
+        list[n++] = {m, cap ? atomic_capture_score(pos, m) : (promo ? 900000 : 0)};
+    }
+
+    for (int i = 0; i < n; ++i)
+    {
+        const Move m = atomic_pick_best(list, n, i);
+        StateInfo  st;
         pos.do_move(m, st, &tt);
-        std::vector<Move> child;
-        Value score = -atomic_negamax(pos, depth - 1, -beta, -alpha, child, ply + 1);
+        Value score = -atomic_qsearch(pos, -beta, -alpha, ply + 1, qdepth - 1);
         pos.undo_move(m);
-        if (threads.stop) return VALUE_DRAW;
+        if (threads.stop)
+            return VALUE_DRAW;
         if (score > best)
         {
             best = score;
-            pv = {m};
-            pv.insert(pv.end(), child.begin(), child.end());
+            if (score > alpha)
+            {
+                alpha = score;
+                if (alpha >= beta)
+                    break;
+            }
         }
-        alpha = std::max(alpha, score);
-        if (alpha >= beta) break;
     }
+    return best;
+}
+
+Value Search::Worker::atomic_negamax(Position& pos,
+                                     int       depth,
+                                     Value     alpha,
+                                     Value     beta,
+                                     int       ply,
+                                     bool      pvNode) {
+    atomicPvLen[ply] = 0;
+    if (!pos.count<KING>(pos.side_to_move()))
+        return mated_in(ply);
+    if (!pos.count<KING>(~pos.side_to_move()))
+        return mate_in(ply);
+
+    const bool inCheck = bool(pos.checkers());
+    if (inCheck && ply < 2 * rootDepth)
+        ++depth;
+    if (depth <= 0)
+        return atomic_qsearch(pos, alpha, beta, ply, 0);
+
+    ++nodes;
+    if (ply > selDepth)
+        selDepth = ply;
+    if (atomic_out_of_time())
+        return VALUE_DRAW;
+    if (ply >= MAX_PLY - 2)
+        return atomic_evaluate(pos);
+
+    alpha = std::max(mated_in(ply), alpha);
+    beta  = std::min(mate_in(ply + 1), beta);
+    if (alpha >= beta)
+        return alpha;
+
+    if (pos.is_draw(ply))
+        return VALUE_DRAW;
+
+    const Key   posKey    = pos.key();
+    const Value origAlpha = alpha;
+    auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
+    const Move  ttMove    = ttHit ? ttData.move : Move::none();
+    const Value ttValue   = ttHit ? atomic_value_from_tt(ttData.value, ply) : VALUE_NONE;
+
+    if (!pvNode && ttHit && ttData.depth >= depth && ttValue != VALUE_NONE)
+    {
+        if (ttData.bound == BOUND_EXACT
+            || (ttData.bound == BOUND_LOWER && ttValue >= beta)
+            || (ttData.bound == BOUND_UPPER && ttValue <= alpha))
+            return ttValue;
+    }
+
+    MoveList<LEGAL> moves(pos);
+    if (!moves.size())
+        return inCheck ? mated_in(ply) : VALUE_DRAW;
+
+    Value staticEval = VALUE_NONE;
+    if (!pvNode && !inCheck && depth <= 5 && !is_decisive(beta))
+    {
+        staticEval = (ttHit && ttData.eval != VALUE_NONE) ? ttData.eval : atomic_evaluate(pos);
+        // Wide margin because Atomic explosions can swing huge material in 1 move
+        if (staticEval - Value(240 * depth) >= beta)
+            return staticEval;
+    }
+
+    const Color      us = pos.side_to_move();
+    AtomicScoredMove list[MAX_MOVES];
+    int              n = 0;
+    for (const auto& m : moves)
+    {
+        int sc = 0;
+        if (m == ttMove)
+            sc = 1 << 30;
+        else if (pos.capture(m))
+            sc = atomic_capture_score(pos, m);
+        else if (m.type_of() == PROMOTION)
+            sc = 950000 + AtomicPieceVal[m.promotion_type()];
+        else if (m == atomicKillers[ply][0])
+            sc = 900000;
+        else if (m == atomicKillers[ply][1])
+            sc = 850000;
+        else
+            sc = atomicHistory[us][m.from_sq()][m.to_sq()];
+        list[n++] = {m, sc};
+    }
+
+    Value best     = -VALUE_INFINITE;
+    Move  bestMove = list[0].m;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const Move m     = atomic_pick_best(list, n, i);
+        const bool quiet = !pos.capture(m) && m.type_of() != PROMOTION;
+
+        StateInfo st;
+        pos.do_move(m, st, &tt);
+        const bool givesChk = bool(pos.checkers());
+
+        Value score;
+        if (i == 0)
+            score = -atomic_negamax(pos, depth - 1, -beta, -alpha, ply + 1, pvNode);
+        else
+        {
+            int r = 0;
+            if (depth >= 3 && i >= 2 && quiet && !inCheck && !givesChk
+                && m != atomicKillers[ply][0] && m != atomicKillers[ply][1])
+            {
+                r = atomic_lmr(depth, i + 1) + (!pvNode ? 1 : 0);
+                if (atomicHistory[us][m.from_sq()][m.to_sq()] > 1024)
+                    r = std::max(0, r - 1);
+                if (depth - 1 - r < 1)
+                    r = std::max(0, depth - 2);
+            }
+
+            score = -atomic_negamax(pos, depth - 1 - r, -alpha - 1, -alpha, ply + 1, false);
+            if (score > alpha && r > 0 && !threads.stop)
+                score = -atomic_negamax(pos, depth - 1, -alpha - 1, -alpha, ply + 1, false);
+            if (score > alpha && score < beta && !threads.stop)
+                score = -atomic_negamax(pos, depth - 1, -beta, -alpha, ply + 1, true);
+        }
+
+        pos.undo_move(m);
+        if (threads.stop)
+            return VALUE_DRAW;
+
+        if (score > best)
+        {
+            best     = score;
+            bestMove = m;
+            if (score > alpha)
+            {
+                alpha            = score;
+                atomicPv[ply][0] = m;
+                for (int k = 0; k < atomicPvLen[ply + 1]; ++k)
+                    atomicPv[ply][k + 1] = atomicPv[ply + 1][k];
+                atomicPvLen[ply] = atomicPvLen[ply + 1] + 1;
+
+                if (alpha >= beta)
+                {
+                    if (quiet)
+                    {
+                        if (atomicKillers[ply][0] != m)
+                        {
+                            atomicKillers[ply][1] = atomicKillers[ply][0];
+                            atomicKillers[ply][0] = m;
+                        }
+                        int  bonus = std::min(depth * depth * 16, 4096);
+                        int& h     = atomicHistory[us][m.from_sq()][m.to_sq()];
+                        h += bonus - (h * bonus) / 16384;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    Bound bound = best >= beta ? BOUND_LOWER : (best > origAlpha ? BOUND_EXACT : BOUND_UPPER);
+    ttWriter.write(posKey, atomic_value_to_tt(best, ply), pvNode, bound,
+                   Depth(std::max(depth, 0)), bestMove, staticEval, tt.generation());
     return best;
 }
 
 Value Search::Worker::atomic_search_root() {
     Skill skill(options["Skill Level"], bool(options["UCI_LimitStrength"]), int(options["UCI_Elo"]));
-    int maxDepth = limits.depth ? limits.depth : 12;
+    int   maxDepth = limits.depth ? limits.depth : 64;
     if (skill.enabled())
         maxDepth = std::min(maxDepth, skill.beginner() ? 2 : 2 + int(skill.level) / 4);
-    maxDepth = std::clamp(maxDepth, 1, 12);
-    for (int depth = 1; depth <= maxDepth && !threads.stop; ++depth)
+    maxDepth = std::clamp(maxDepth, 1, 64);
+
+    usize multiPV = usize(options["MultiPV"]);
+    if (skill.enabled())
+        multiPV = std::max(multiPV, skill.beginner() ? rootMoves.size() : usize(4));
+    multiPV = std::min(multiPV, rootMoves.size());
+
+    for (auto& k : atomicKillers)
+        k[0] = k[1] = Move::none();
+    for (int c = 0; c < COLOR_NB; ++c)
+        for (int s1 = 0; s1 < SQUARE_NB; ++s1)
+            for (int s2 = 0; s2 < SQUARE_NB; ++s2)
+                atomicHistory[c][s1][s2] /= 4;
+
+    const Key rootKey        = rootPos.key();
+    int       completedDepth = 0;
+
+    for (rootDepth = 1; rootDepth <= maxDepth && !threads.stop; ++rootDepth)
     {
-        // Publish only complete iterations; interruption retains a legal move
-        // and the last complete ranking, including all MultiPV scores.
-        auto iteration = rootMoves;
-        for (auto& rm : iteration)
+        selDepth = 0;
+        for (auto& rm : rootMoves)
         {
-            Move rootMove = rm.pv[0];
-            StateInfo st;
-            rootPos.do_move(rootMove, st, &tt);
-            std::vector<Move> child;
-            Value score = -atomic_negamax(rootPos, depth - 1, -VALUE_INFINITE, VALUE_INFINITE, child, 1);
-            rootPos.undo_move(rootMove);
-            if (threads.stop) break;
-            rm.score = rm.uciScore = score;
-            rm.pv.clear();
-            rm.pv.push_back(rootMove);
-            rm.pv.insert(rm.pv.end(), child.begin(), child.end());
+            rm.previousScore = rm.score;
+            rm.previousPV    = rm.pv;
+            rm.score         = -VALUE_INFINITE;
         }
-        if (threads.stop) break;
-        std::stable_sort(iteration.begin(), iteration.end());
-        rootMoves = std::move(iteration);
-        main_manager()->output_pv(*this, threads, tt, depth);
-        if (!limits.infinite && main_manager()->tm.elapsed_time() >= main_manager()->tm.optimum()) break;
+
+        // At depth 1, score all root moves so MultiPV>=2 starts in sorted order.
+        if (rootDepth == 1)
+        {
+            for (auto& rm : rootMoves)
+            {
+                Move      rootMove = rm.pv[0];
+                StateInfo st;
+                rootPos.do_move(rootMove, st, &tt);
+                Value score = -atomic_negamax(rootPos, 0, -VALUE_INFINITE, VALUE_INFINITE, 1, true);
+                rootPos.undo_move(rootMove);
+                if (threads.stop)
+                    break;
+                rm.score = rm.uciScore = score;
+                rm.selDepth            = selDepth;
+                rm.pv.assign(1, rootMove);
+                for (int k = 0; k < atomicPvLen[1]; ++k)
+                    rm.pv.push_back(atomicPv[1][k]);
+            }
+            if (threads.stop)
+                break;
+            std::stable_sort(rootMoves.begin(), rootMoves.end());
+            completedDepth = 1;
+            main_manager()->output_pv(*this, threads, tt, 1);
+            continue;
+        }
+
+        usize pvCompleted = 0;
+        for (pvIdx = 0; pvIdx < multiPV && !threads.stop; ++pvIdx)
+        {
+            Value alpha = -VALUE_INFINITE;
+            Value beta  = VALUE_INFINITE;
+            Value delta = Value(70);
+            if (rootDepth >= 5 && pvIdx == 0 && !is_decisive(rootMoves[0].previousScore)
+                && rootMoves[0].previousScore != -VALUE_INFINITE)
+            {
+                alpha = std::max(Value(-VALUE_INFINITE), rootMoves[0].previousScore - delta);
+                beta  = std::min(Value(VALUE_INFINITE), rootMoves[0].previousScore + delta);
+            }
+
+            while (!threads.stop)
+            {
+                const Value origAlpha = alpha;
+                Value       curAlpha  = alpha;
+                Value       bestScore = -VALUE_INFINITE;
+                usize       bestIdx   = pvIdx;
+
+                for (usize i = pvIdx; i < rootMoves.size() && !threads.stop; ++i)
+                {
+                    Move      rootMove = rootMoves[i].pv[0];
+                    StateInfo st;
+                    rootPos.do_move(rootMove, st, &tt);
+
+                    Value score;
+                    if (i == pvIdx)
+                    {
+                        score = -atomic_negamax(rootPos, rootDepth - 1, -beta, -curAlpha, 1, true);
+                    }
+                    else
+                    {
+                        Value scoutAlpha = std::max(curAlpha, bestScore);
+                        score = -atomic_negamax(rootPos, rootDepth - 1, -scoutAlpha - 1,
+                                                -scoutAlpha, 1, false);
+                        if (score > scoutAlpha && !threads.stop)
+                            score = -atomic_negamax(rootPos, rootDepth - 1, -beta, -scoutAlpha, 1,
+                                                    true);
+                    }
+
+                    rootPos.undo_move(rootMove);
+                    if (threads.stop)
+                        break;
+
+                    if (score > bestScore)
+                    {
+                        bestScore             = score;
+                        bestIdx               = i;
+                        rootMoves[i].score    = rootMoves[i].uciScore = score;
+                        rootMoves[i].selDepth = selDepth;
+                        if (atomicPvLen[1] > 0 || rootMoves[i].pv.size() <= 1)
+                        {
+                            rootMoves[i].pv.assign(1, rootMove);
+                            for (int k = 0; k < atomicPvLen[1]; ++k)
+                                rootMoves[i].pv.push_back(atomicPv[1][k]);
+                        }
+
+                        if (score > curAlpha)
+                            curAlpha = score;
+                        if (score >= beta)
+                            break;
+                    }
+                    else if (i == pvIdx)
+                    {
+                        rootMoves[i].score = rootMoves[i].uciScore = score;
+                    }
+                }
+
+                if (threads.stop)
+                    break;
+
+                if (bestIdx != pvIdx)
+                    std::rotate(rootMoves.begin() + pvIdx, rootMoves.begin() + bestIdx,
+                                rootMoves.begin() + bestIdx + 1);
+
+                if (bestScore <= origAlpha && origAlpha > -VALUE_INFINITE)
+                {
+                    alpha = std::max(Value(-VALUE_INFINITE), origAlpha - delta);
+                    delta = Value(std::min(int(delta) * 2, int(VALUE_INFINITE)));
+                    continue;
+                }
+                if (bestScore >= beta && beta < VALUE_INFINITE)
+                {
+                    beta  = std::min(Value(VALUE_INFINITE), beta + delta);
+                    delta = Value(std::min(int(delta) * 2, int(VALUE_INFINITE)));
+                    continue;
+                }
+
+                pvCompleted = pvIdx + 1;
+                break;
+            }
+        }
+
+        if (threads.stop)
+        {
+            if (pvCompleted == multiPV)
+            {
+                std::stable_sort(rootMoves.begin(), rootMoves.begin() + multiPV);
+                completedDepth = rootDepth;
+                main_manager()->output_pv(*this, threads, tt, rootDepth);
+            }
+            else
+            {
+                for (auto& rm : rootMoves)
+                {
+                    if (rm.previousScore != -VALUE_INFINITE)
+                    {
+                        rm.score = rm.uciScore = rm.previousScore;
+                        rm.pv                  = rm.previousPV;
+                    }
+                }
+            }
+            break;
+        }
+
+        std::stable_sort(rootMoves.begin(), rootMoves.begin() + multiPV);
+        completedDepth = rootDepth;
+        auto [rHit, rData, rWriter] = tt.probe(rootKey);
+        (void) rHit;
+        (void) rData;
+        rWriter.write(rootKey, atomic_value_to_tt(rootMoves[0].score, 0), true, BOUND_EXACT,
+                      Depth(rootDepth), rootMoves[0].pv[0], VALUE_NONE, tt.generation());
+
+        main_manager()->output_pv(*this, threads, tt, rootDepth);
+        if (std::abs(rootMoves[0].score) >= VALUE_MATE_IN_MAX_PLY && rootDepth >= 4)
+            break;
+        if (!limits.infinite && main_manager()->tm.elapsed_time() >= main_manager()->tm.optimum())
+            break;
     }
+
+    if (completedDepth == 0)
+        main_manager()->output_pv(*this, threads, tt, 1);
+
     if (skill.enabled() && rootMoves.size() > 1)
     {
-        Move choice = skill.pick_best(rootPos, rootMoves, rootMoves.size());
+        Move choice   = skill.pick_best(rootPos, rootMoves, std::min(multiPV, rootMoves.size()));
         auto selected = std::find_if(rootMoves.begin(), rootMoves.end(),
-                                    [choice](const auto& rm) { return rm.pv[0] == choice; });
-        if (selected != rootMoves.end()) std::iter_swap(rootMoves.begin(), selected);
+                                     [choice](const auto& rm) { return rm.pv[0] == choice; });
+        if (selected != rootMoves.end())
+            std::iter_swap(rootMoves.begin(), selected);
     }
     return rootMoves[0].score;
 }

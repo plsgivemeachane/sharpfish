@@ -390,9 +390,16 @@ class Worker {
     ContinuationHistory (&continuationHistory)[2][2];
 
    private:
-    bool iterative_deepening();
+    bool  iterative_deepening();
     Value atomic_search_root();
-    Value atomic_negamax(Position&, int, Value, Value, std::vector<Move>&, int);
+    Value atomic_negamax(Position&, int depth, Value alpha, Value beta, int ply, bool pvNode);
+    Value atomic_qsearch(Position&, Value alpha, Value beta, int ply, int qdepth);
+    Value atomic_evaluate(const Position&) const;
+    bool  atomic_out_of_time();
+    Move  atomicKillers[MAX_PLY + 4][2];
+    int   atomicHistory[COLOR_NB][SQUARE_NB][SQUARE_NB];
+    Move  atomicPv[MAX_PLY + 4][MAX_PLY + 4];
+    int   atomicPvLen[MAX_PLY + 4];
 
     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
     void
