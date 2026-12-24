@@ -65,14 +65,14 @@
     lifeline:       "Defensive only-move that saves a collapsing position (gap >= 2.0 pawns).",
     great:          "Critical only-move with a sharp gap (>= 1.25 pawns) over the second-best move.",
     flex:           "Flashy sound sacrifice while already up more than a rook (+5 material).",
-    blorn:          "Blunder + Brilliant: unsound sacrifice that tricks shallow search or has only 1 hard refutation.",
+    blorn:          "Blunder + Brilliant: unsound sacrifice that tricks shallow search or has only 1 hard refutation (one few humans find, per Maia when on).",
     double_blorn:   "2-ply retrospective: counter-Blorn immediately following your opponent's Blorn!",
-    tricky:         "Not objectively best, yet creates a steep >= 1.8 pawn cliff where natural replies lose.",
+    tricky:         "Not objectively best, yet creates a steep >= 1.8 pawn cliff where natural replies lose (or that Maia predicts humans fall for).",
     swindle:        "2-ply retrospective: dead lost (<= -3.0), plays a sharp try, opponent flips the game.",
     stalemate_trap: "Down >= 5 pawns of material, sacrifices pieces to force or bait stalemate.",
     miss:           "Had a winning position (>= +2.5 or mate), dropped the win yet stayed roughly equal.",
     poisoned:       "Tempting natural capture that turns out to be a Blunder or Disaster.",
-    cheap_shot:     "Losing move threatening mate-in-1 when opponent has an easy refutation.",
+    cheap_shot:     "Losing move threatening mate-in-1 when opponent has an easy refutation (that most humans find, per Maia when on).",
     botez_gambit:   "Hangs your Queen outright to a trivial 1-move capture with no compensation.",
     mouse_slip:     "King steps 1 square toward castling or slider stops 1 square short, dropping >= 3.0 pawns.",
     reverse_uno:    "Had a forced mate for you and instead handed a forced mate to your opponent.",
@@ -270,6 +270,21 @@
 
   function validGrade(record, index, grade) {
     return !!(window.SFAnalysis && SFAnalysis.isValidGrade(grade, record, index, window.STOCK_ENGINE_FILE, specialOn(), analysisTime()));
+  }
+  // Optional Maia human model: only a model that is already loaded is used, so grading never waits on a download.
+  function maiaProvider() { return window.SFMaiaClient ? SFMaiaClient.provider() : null; }
+  function activeHumanModel() { return window.SFMaiaClient ? SFMaiaClient.activeModel() : null; }
+  // A displayable grade is "current" unless the human model is ready and the grade lacks it (upgrade only).
+  function currentGrade(record, index, grade) {
+    if (!validGrade(record, index, grade)) return false;
+    var active = activeHumanModel();
+    return !active || SFAnalysis.isValidGrade(grade, record, index, window.STOCK_ENGINE_FILE, specialOn(), analysisTime(), active);
+  }
+  function nodeNeedsGrade(node) {
+    if (!node.grade) return true;
+    var active = activeHumanModel();
+    if (!active || node.humanTried === active || node.grade.unavailable || !node.grade.config) return false;
+    return (node.grade.config.humanModel || null) !== SFAnalysis.humanModelFor(state.record, active);
   }
   function hasReclassifiableData(grade) {
     return !!(grade && !grade.unavailable && (
@@ -1292,7 +1307,7 @@
     trapBtn.setAttribute("aria-pressed", String(!!state.trapPreview));
     trapBtn.title = state.trapPreview ? "Return to the recorded move" : "Preview the tempting bait reply and its punishment";
 
-    var remaining = rec && supported && $("grade-toggle").checked && rec.moves.some(function (_, i) { return !validGrade(rec, i, rec.grades && rec.grades[i]); });
+    var remaining = rec && supported && $("grade-toggle").checked && rec.moves.some(function (_, i) { return !currentGrade(rec, i, rec.grades && rec.grades[i]); });
     var evaluating = state.evalBusy || !!state.evalTimer;
     var resume = !state.grading && !evaluating && state.paused && remaining;
     $("cancel").textContent = resume ? "Resume grading" : state.grading ? "Stop grading" : evaluating ? "Stop evaluation" : "Stop";
@@ -1554,6 +1569,10 @@
       var statusText = "Trap preview: if opponent plays " + baitSan;
       if (punishSan) statusText += ", punish with " + punishSan + "!";
       if (trap.baitLossCp) statusText += " (drops ~" + (trap.baitLossCp / 100).toFixed(1) + " pawns)";
+      if (Number.isFinite(trap.baitProb) && trap.humanElo) {
+        var pct = trap.baitProb * 100, pctText = pct < 1 ? "<1" : pct >= 10 ? Math.round(pct) : pct.toFixed(1).replace(/\.0$/, "");
+        statusText += " · Maia: ~" + pctText + "% of " + trap.humanElo + "-rated players play " + baitSan;
+      }
       $("alternative-status").textContent = statusText;
       render();
       if (window.SFSound && afterPos) SFSound.move(afterPos, baitMove, position);
@@ -2231,10 +2250,10 @@
   function nextUngradedNode() {
     // Prioritize the node currently on screen first, then remaining tree nodes.
     var cur = activeNode();
-    if (cur && !cur.grade) return cur;
+    if (cur && nodeNeedsGrade(cur)) return cur;
     var all = allBranchNodes();
     for (var i = 0; i < all.length; i++) {
-      if (!all[i].grade) return all[i];
+      if (nodeNeedsGrade(all[i])) return all[i];
     }
     return null;
   }
@@ -2252,10 +2271,11 @@
         var node = nextUngradedNode();
         if (!node) break;
         var built = buildNodeRecord(node), grade;
+        node.humanTried = activeHumanModel(); // one upgrade attempt per node, even if the model yields nothing
         try {
           grade = await analyzer.grade(built.record, built.moveIndex, {
             specialMoves: specialOn(), difficulty: true, movetime: analysisTime(),
-            style: currentStyle(), targetElo: currentTargetElo(), moveMeta: null
+            style: currentStyle(), targetElo: currentTargetElo(), moveMeta: null, maia: maiaProvider()
           });
         } catch (err) {
           if (err.name === "AbortError") return;
@@ -2784,7 +2804,7 @@
     try {
       for (var i = 0; i < rec.moves.length; i++) {
         if (!current()) break;
-        if (validGrade(rec, i, rec.grades && rec.grades[i])) continue;
+        if (currentGrade(rec, i, rec.grades && rec.grades[i])) continue;
         $("progress").textContent = "Grading move " + (i + 1) + " / " + rec.moves.length + "…";
         var grade;
         var meta = rec.moveMeta && rec.moveMeta[i] || null;
@@ -2796,7 +2816,8 @@
               movetime: movetime,
               style: currentStyle(),
               targetElo: currentTargetElo(),
-              moveMeta: meta
+              moveMeta: meta,
+              maia: maiaProvider()
             });
             break;
           } catch (err) {
@@ -2854,6 +2875,7 @@
   window.SFReviewHooks = {
     setGrade: SFReviewSetGrade,
     displayGrade: function (index) { return state.displayGrades && state.displayGrades[index] || null; },
+    storedGrade: function (index) { return state.record && state.record.grades && state.record.grades[index] || null; },
     insights: function () { return state.insights; },
     puzzle: function () { return state.puzzle ? { idx: state.puzzle.idx, count: state.puzzle.list.length, solved: state.puzzle.solved } : null; },
     openGuide: openGradesGuide,
@@ -2965,9 +2987,47 @@
     return (out + (rec.result || "*")).trim();
   }
 
+  // ------------------------------------------------------------ Human trap model (Maia 3)
+  function maiaStatusText(st) {
+    if (!st.enabled) return "";
+    if (!st.supported) return "Not supported in this browser; grading uses Stockfish only.";
+    if (st.state === "loading") {
+      if (!st.total) return "Loading human model…";
+      return "Downloading human model… " + Math.round(100 * st.loaded / st.total) + "% of " + (st.total / 1048576).toFixed(1) + " MB";
+    }
+    if (st.state === "ready") return st.cached ? "Human model ready (cached)." : "Human model ready (downloaded and cached).";
+    if (st.state === "failed") return "Human model unavailable (" + (st.error || "error") + "); grading uses Stockfish only.";
+    return "Human model will load when grading starts.";
+  }
+  function bindMaiaToggle() {
+    var toggle = $("maia-toggle"), badge = $("maia-status");
+    if (!toggle || !window.SFMaiaClient) { if (toggle) toggle.closest("label").hidden = true; return; }
+    toggle.checked = SFMaiaClient.enabled();
+    var wasReady = false;
+    function show(st) {
+      var text = maiaStatusText(st);
+      badge.hidden = !text; badge.textContent = text;
+      badge.dataset.state = st.state;
+      var ready = st.state === "ready" && st.enabled;
+      if (ready && !wasReady && $("grade-toggle").checked) { gradeAll(); gradeVariation(); } // upgrade Stockfish-only grades
+      wasReady = ready;
+    }
+    SFMaiaClient.onStatus(show);
+    show(SFMaiaClient.status());
+    toggle.onchange = function () {
+      SFMaiaClient.setEnabled(this.checked);
+      if (!this.checked) renderControls();
+    };
+    if (SFMaiaClient.enabled() && $("grade-toggle").checked) SFMaiaClient.load();
+  }
+  $("grade-toggle").addEventListener("change", function () {
+    if (this.checked && window.SFMaiaClient && SFMaiaClient.enabled()) SFMaiaClient.load();
+  });
+
   // ------------------------------------------------------------ Controls & Preferences
   if (window.SFSound) SFSound.bindToggle($("sound-toggle"));
   $("special-toggle").checked = readStorage(SPECIAL_KEY, "1") !== "0";
+  bindMaiaToggle();
   var savedTime = readStorage(TIME_KEY, "2000");
   if (["1000", "2000", "5000", "10000", "30000"].includes(savedTime)) $("analysis-time").value = savedTime;
   var savedStyle = readStorage(STYLE_KEY, "spicy");

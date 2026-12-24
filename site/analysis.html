@@ -200,6 +200,8 @@
         </select>
       </label>
       <label class="field switch sub" title="Run extra tactical probes for special move grades (Brilliant, Blorn, Tricky, Oracle, etc.).">Special move probes <input id="special-toggle" type="checkbox" checked></label>
+      <label class="field switch sub" title="Optional Maia 3 model (AGPL-3.0): an 11 MB model plus its 15 MB WebAssembly runtime, about 13 MB to download when compressed, cached after the first load. Stockfish still decides what is objectively good; Maia estimates how often players at the chosen rating would fall for a trap or find a defense. Off by default; grading falls back to Stockfish-only whenever it is unavailable.">Human trap model <span class="field-note">Maia 3 · ~13 MB</span> <input id="maia-toggle" type="checkbox"></label>
+      <div id="maia-status" class="hint sub-hint" role="status" hidden></div>
       <label class="field switch sub">Board Micro-FX <input id="grade-fx-toggle" type="checkbox" checked></label>
       <label class="field switch sub">Tactical arrows <input id="tactical-arrows-toggle" type="checkbox" checked></label>
       <label class="field switch">Eval bar <span class="field-note">stock Stockfish</span> <input id="eval-toggle" type="checkbox" checked></label>
@@ -261,6 +263,8 @@
 <footer class="foot"><p id="elo-estimate-note">Estimated Elo is always a rough estimate for this single match only.</p><a id="source-link" href="https://github.com/plsgivemeachane/sharpfish">Source code</a> · Stockfish analysis runs locally in your browser. Sounds: <a href="https://kenney.nl/assets/casino-audio">Kenney</a> (<a href="sounds/License.txt">CC0</a>).</footer>
 <script src="opening-book.js"></script>
 <script src="analysis-core.js"></script>
+<script src="maia-core.js"></script>
+<script src="maia-client.js"></script>
 <script src="game-history.js"></script>
 <script src="sound.js"></script>
 <script src="analysis.js"></script>

@@ -4,7 +4,7 @@
   var STYLE_KEY = "sharpfish.gradingStyle";
   var ELO_KEY = "sharpfish.targetElo";
   var specialMoves = true, enabled = false, current = null, analyzer = null, running = null, epoch = 0, failed = {};
-  var style = "spicy", targetElo = "engine";
+  var style = "spicy", targetElo = "engine", humanTried = {};
 
   function normalizeStyle(value) {
     return value === "classic" || value === "expressive" || value === "spicy" ? value : "spicy";
@@ -20,6 +20,16 @@
   function status(text) { if (root.SFAppHooks && root.SFAppHooks.onGradeStatus) root.SFAppHooks.onGradeStatus(text); }
   function valid(grade, record, index) {
     return root.SFAnalysis && root.SFAnalysis.isValidGrade(grade, record, index, root.STOCK_ENGINE_FILE, specialMoves);
+  }
+  // The optional Maia human model (shared opt-in with the review page) is used only once loaded.
+  function maiaClient() { return root.SFMaiaClient && root.SFMaiaClient.enabled() ? root.SFMaiaClient : null; }
+  function activeHumanModel() { var c = maiaClient(); return c ? c.activeModel() : null; }
+  // Grades needing work: invalid ones, plus (once per move) Stockfish-only grades when the model is ready.
+  function current_(grade, record, index) {
+    if (!valid(grade, record, index)) return false;
+    var active = activeHumanModel();
+    if (!active || humanTried[root.SFAnalysis.historyKey(record, index + 1)] === active) return true;
+    return root.SFAnalysis.isValidGrade(grade, record, index, root.STOCK_ENGINE_FILE, specialMoves, undefined, active);
   }
   function gradeSignature(grade) {
     if (!grade) return "";
@@ -92,7 +102,7 @@
     var record = current;
     var index = -1, retry = -1, unavailable = 0;
     for (var i = record.moves.length - 1; i >= 0; i--) {
-      if (valid(record.grades && record.grades[i], record, i)) continue;
+      if (current_(record.grades && record.grades[i], record, i)) continue;
       var attempts = failed[root.SFAnalysis.historyKey(record, i + 1)] || 0;
       if (!attempts) { index = i; break; }
       if (attempts < 2 && retry < 0) retry = i;
@@ -106,12 +116,15 @@
     if (!analyzer) analyzer = new root.SFAnalysis.Analyzer(root.STOCK_ENGINE_FILE);
     var job = { epoch: epoch, id: record.id, index: index, key: root.SFAnalysis.historyKey(record, index + 1) };
     var moveMeta = record.moveMeta && record.moveMeta[index] ? record.moveMeta[index] : null;
+    var maia = activeHumanModel() ? root.SFMaiaClient.provider() : null;
+    if (maia) humanTried[job.key] = maia.model;
     running = job; status((failed[job.key] ? "Retrying move " : "Grading move ") + (index + 1) + "…");
     analyzer.grade(record, index, {
       specialMoves: specialMoves,
       style: style,
       targetElo: targetElo,
-      moveMeta: moveMeta
+      moveMeta: moveMeta,
+      maia: maia
     }).then(async function (grade) {
       if (!enabled || epoch !== job.epoch || !current || current.id !== job.id || root.SFAnalysis.historyKey(current, index + 1) !== job.key) return;
       current.grades = current.grades || {};
@@ -201,6 +214,7 @@
       } catch (_) {}
       if (opts && opts.style !== undefined) style = normalizeStyle(opts.style);
       if (opts && opts.targetElo !== undefined) targetElo = normalizeTargetElo(opts.targetElo);
+      var c = maiaClient(); if (enabled && c) c.load();
       return enabled;
     },
     enabled: function () { return enabled; },
@@ -210,10 +224,22 @@
     options: function () { return { style: style, targetElo: targetElo, specialMoves: specialMoves }; },
     setOptions: setOptions,
     setSpecialMoves: function (value) { specialMoves = !!value; try { root.localStorage.setItem("sharpfish-special-grading", specialMoves ? "1" : "0"); } catch (_) {} interrupt(); failed = {}; drain(); },
-    toggle: function (value) { enabled = !!value; remember(enabled); failed = {}; if (!enabled) { interrupt(); status(""); } else drain(); return enabled; },
+    toggle: function (value) {
+      enabled = !!value; remember(enabled); failed = {};
+      if (!enabled) { interrupt(); status(""); } else { var c = maiaClient(); if (c) c.load(); drain(); }
+      return enabled;
+    },
     schedule: schedule,
     cancel: function () { interrupt(); current = null; failed = {}; status(""); }
   };
+  if (root.SFMaiaClient) {
+    var wasReady = false;
+    root.SFMaiaClient.onStatus(function (st) {
+      var ready = st.enabled && st.state === "ready";
+      if (ready && !wasReady) drain(); // upgrade Stockfish-only grades in the background
+      wasReady = ready;
+    });
+  }
   root.SFLive = api;
   root.SFLiveAnalysis = api;
 })(typeof self === "object" ? self : window);

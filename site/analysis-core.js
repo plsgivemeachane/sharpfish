@@ -89,7 +89,7 @@
       example: { title: "Légal's Mate: 5. Nxe5!!", fen: START_FEN, moves: ["e2e4", "e7e5", "g1f3", "d7d6", "f1c4", "c8g4", "b1c3", "g7g6", "f3e5"], targetIdx: 8, caption: "Nxe5!! offers the White queen on d1 — if Black accepts Bxd1, 6. Bxf7+ Ke7 7. Nd5# is checkmate." }
     },
     oracle: {
-      howToAcquire: "Play Stockfish's Best move (when multiple legal moves exist) in a position where a shallow search (depth 4–7) judges your move >= 1.50 pawns worse than its shallow favorite, yet deep search proves it is Best.",
+      howToAcquire: "Play Stockfish's Best move (when multiple legal moves exist) in a position where a shallow search (depth 4–7) judges your move >= 1.50 pawns worse than its shallow favorite, yet deep search proves it is Best. With the Human trap model on, it also needs fewer than 10% of 2000-rated players (per Maia 3) to find the move.",
       requirements: ["Style: Expressive+", "Special probes ON", "Deep Best vs Shallow dislike"],
       tip: "Spot deep horizon tactics, sacrifices, or prophylaxis whose concrete justification lies beyond depth 7.",
       example: { title: "Kasparov–Topalov 1999: 24. Rxd4!!", fen: "b2r3r/k4p1p/p2q1np1/NppP4/3p1Q2/P4PPB/1PP4P/1K1RR3 w - - 0 24", moves: ["d1d4"], targetIdx: 0, caption: "Rxd4!! looks losing to a shallow search, yet deep calculation reveals an unstoppable king hunt." }
@@ -175,13 +175,13 @@
       example: { title: "Crazy Rook stalemate offer: 1... Rf1+!", fen: "7k/8/6Q1/8/8/8/5r2/2R4K b - - 0 1", moves: ["f2f1"], targetIdx: 0, caption: "Down Q+R vs R (-9), Black sacrifices the rook with 1... Rf1+! — taking it leaves Black's king on h8 stalemated." }
     },
     blorn: {
-      howToAcquire: "Play a Mistake, Blunder, or Disaster (quality loss >= 1.8 pawns) that offers >= 1.5 pawns of material (after immediate recapture) AND either fools shallow search into thinking you are fine (>= -0.50) or leaves only one hard-to-find refutation (cliff >= 1.8 pawns).",
+      howToAcquire: "Play a Mistake, Blunder, or Disaster (quality loss >= 1.8 pawns) that offers >= 1.5 pawns of material (after immediate recapture) AND either fools shallow search into thinking you are fine (>= -0.50) or leaves only one hard-to-find refutation (cliff >= 1.8 pawns). With the Human trap model on, the refutation must be one that at most 30% of players at your grading rating find (or at least 40% fall into a losing reply); if 60%+ would find it, it is not a Blorn.",
       requirements: ["Style: Spicy", "Special probes ON", "Unsound tricky sacrifice"],
       tip: "A 'Blunder + Brilliant': looks terrifyingly brilliant and punishes careless replies, even though Stockfish refutes it.",
       example: { title: "Speculative sacrifice: 4. Bxf7+?!", fen: "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4", moves: ["c4f7"], targetIdx: 0, caption: "Bxf7+?! looks flashy and drags Black's king out, but objectively drops a piece after Kxf7 — classic Blorn." }
     },
     tricky: {
-      howToAcquire: "Play a Good, OK, or Inaccuracy move (loss <= 1.60 pawns) that isn't Stockfish's top choice, yet creates a steep >= 2.20 pawn cliff where a natural or shallow-preferred opponent reply loses badly.",
+      howToAcquire: "Play a Good, OK, or Inaccuracy move (loss <= 1.60 pawns) that isn't Stockfish's top choice, yet creates a steep >= 2.20 pawn cliff where a natural or shallow-preferred opponent reply loses badly. With the Human trap model on, the cliff is judged by people instead of shallow search: players at your grading rating (Maia 3) must pick a losing reply (drop >= 2.0 pawns) at least 35% of the time, or one specific bait at least 20% of the time, while no more than 55% find a safe reply. A mate-in-1 threat that under 45% of them can parry also counts.",
       requirements: ["Style: Expressive+", "Special probes ON", "Trap cliff >= 2.2 pawns"],
       tip: "Offer subtle tactical bait where the obvious capture or natural reply walks into a decisive counter-strike.",
       example: { title: "Poisoned rook offer: 1. Rd4?!", fen: "r4rk1/pp4p1/4p2p/2p5/8/7P/PP4P1/R2R2K1 w - - 0 1", moves: ["d1d4"], targetIdx: 0, caption: "Rd4?! isn't Stockfish's #1 move, yet creates a sharp evaluation cliff if Black misplays the response." }
@@ -194,7 +194,7 @@
       example: { title: "Missed Rxe8#, allowed Rxe1#: 1. Nd5??", fen: "4r1k1/ppp2ppp/2n5/8/8/2N5/PPP2PPP/4R1K1 w - - 0 1", moves: ["c3d5"], targetIdx: 0, caption: "White had forced mate with 1. Rxe8#, but played 1. Nd5?? and walked straight into 1... Rxe1#!" }
     },
     botez_gambit: {
-      howToAcquire: "Play a Blunder or Disaster that hangs your Queen outright to an obvious 1-move capture with no tactical compensation.",
+      howToAcquire: "Play a Blunder or Disaster that hangs your Queen outright to an obvious 1-move capture with no tactical compensation. With the Human trap model on, at least 50% of players at your grading rating (per Maia 3) must actually take the queen.",
       requirements: ["Style: Spicy", "Special probes ON", "Hangs Queen cleanly"],
       tip: "Before moving your queen, scan every enemy piece and pawn defending the target square.",
       example: { title: "Queen hung in 1 move: 3. Qg5??", fen: "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", moves: ["d1h5", "g7g6", "h5g5"], targetIdx: 2, caption: "After 2. Qh5 g6, retreating to 3. Qg5?? places the queen directly in front of Black's queen on d8." }
@@ -206,13 +206,13 @@
       example: { title: "Missed kingside castling: 4. Kf1??", fen: "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4", moves: ["e1f1"], targetIdx: 0, caption: "Stepping Kf1 instead of castling O-O forfeits castling rights, traps the h1 rook, and drops over 3 pawns." }
     },
     poisoned: {
-      howToAcquire: "Make a tempting capture that turns out to be a Blunder or Disaster (without being a Botez Gambit or Blorn).",
+      howToAcquire: "Make a tempting capture that turns out to be a Blunder or Disaster (without being a Botez Gambit or Blorn). With the Human trap model on, the capture must actually tempt players at your grading rating: at least 12% of them (per Maia 3) play it, or it is among their top 3 moves.",
       requirements: ["Style: Spicy", "Capture + Blunder/Disaster"],
       tip: "Ask why a central pawn or piece is undefended before taking it — beware discovered attacks and pins.",
       example: { title: "Poisoned central pawn: 10... Nxd4??", fen: "r1bq1rk1/pp2bppp/2n1pn2/8/3P4/2NB1N2/PP3PPP/R1BQ1RK1 b - - 0 10", moves: ["c6d4"], targetIdx: 0, caption: "Grabbing the d4 pawn with 10... Nxd4?? drops a full piece after Nxd4 — classic Poisoned capture." }
     },
     cheap_shot: {
-      howToAcquire: "While already losing (<= -1.50 pawns), play a worsening move (loss >= 1.0 pawn or allowing mate) that threatens mate-in-1 when the opponent has an easy, natural refutation.",
+      howToAcquire: "While already losing (<= -1.50 pawns), play a worsening move (loss >= 1.0 pawn or allowing mate) that threatens mate-in-1 when the opponent has an easy, natural refutation. With the Human trap model on, at least 60% of players at your grading rating (per Maia 3) must find a defense; if fewer than 45% do, the threat counts as Tricky instead.",
       requirements: ["Style: Spicy", "Losing <= -1.5 + easy-to-refute M1 threat"],
       tip: "One-move hope-chess mate threats when you're behind usually fail to simple defense — look for real counterplay.",
       example: { title: "Hope-chess mate threat: 15. Qg3?", fen: "2r2rk1/ppp2ppp/8/q7/4r3/4Q3/PBP2PPP/6K1 w - - 0 15", moves: ["e3g3"], targetIdx: 0, caption: "Down heavy material, White ignores the e4 rook to threaten Qxg7# — easily refuted by Black." }
@@ -1157,7 +1157,7 @@
     var key = ctx.key, san = ctx.playedSan || ctx.playedMove || "The move";
     var bestSan = ctx.bestSan || ctx.bestMove || "";
     var refSan = ctx.refutation && ctx.refutation.san || "";
-    var trap = ctx.trap;
+    var trap = ctx.trap, human = ctx.human;
     switch (key) {
       case "galaxy_brain":
         return san + "! Only-move sacrifice hidden beyond shallow calculation.";
@@ -1190,10 +1190,23 @@
       case "forced":
         return san + " is the only legal move.";
       case "tricky":
+        if (trap && trap.baitSan && trap.kind === "mate-threat" && trap.trapFailProb != null) {
+          return san + " sets a mate-in-1 trap — ~" + percent(trap.trapFailProb) + " of " + trap.humanElo + " players miss the defense" +
+            (trap.punishSan ? ", e.g. " + trap.baitSan + " allows " + trap.punishSan + "." : ".");
+        }
+        if (trap && trap.baitSan && trap.baitProb != null && trap.humanElo) {
+          return san + " sets a practical trap — ~" + percent(trap.baitProb) + " of " + trap.humanElo + " players fall for " + trap.baitSan +
+            (trap.baitLossCp != null ? ", losing ~" + (Math.min(trap.baitLossCp, 1000) / 100).toFixed(1) + " pawns" : "") +
+            (trap.punishSan ? " to " + trap.punishSan : "") + ".";
+        }
         return trap && trap.baitSan
           ? san + " sets a practical trap — if the opponent plays " + trap.baitSan + ", " + (trap.punishSan || "a tactic") + " punishes it."
           : san + " isn't top engine choice, yet sets a dangerous practical trap.";
       case "blorn":
+        if (human && human.refutationProb != null && refSan) {
+          return san + "?! An unsound sacrifice refuted by " + refSan + ", which only ~" + percent(human.refutationProb) + " of " + human.elo + " players find" +
+            (trap && trap.baitSan && trap.baitMove !== (ctx.refutation && ctx.refutation.move) ? "; " + trap.baitSan + " falls right into the trap." : ".");
+        }
         return san + "?! An unsound sacrifice" + (refSan ? " refuted by " + refSan : "") + (trap && trap.baitSan ? ", though " + trap.baitSan + " falls right into the trap." : " that looks brilliant at a glance.");
       case "double_blorn":
         return san + "?! Counter-sacrifice! Back-to-back unsound sacrifices in a wild melee.";
@@ -1204,8 +1217,16 @@
       case "miss":
         return san + " misses a clearly winning chance" + (bestSan && bestSan !== san ? " (" + bestSan + ")" : "") + ", leaving the position roughly equal.";
       case "poisoned":
+        if (human && human.playedProb != null) {
+          return san + "? Taking that material is poisoned" + (refSan ? " — " + refSan + " punishes it" : "") +
+            " (~" + percent(human.playedProb) + " of " + human.elo + " players would grab it).";
+        }
         return san + "? Taking that material is poisoned" + (refSan ? " — " + refSan + " punishes it." : ".");
       case "cheap_shot":
+        if (human && human.defenseProb != null) {
+          return san + "? A desperate mate-in-1 threat" + (refSan ? " easily met by " + refSan : "") +
+            " (~" + percent(human.defenseProb) + " of " + human.elo + " players find a defense).";
+        }
         return san + "? A desperate mate-in-1 threat easily met" + (refSan ? " by " + refSan : "") + ".";
       case "botez_gambit":
         return san + "?? Hangs the queen outright" + (refSan ? " to " + refSan : "") + ".";
@@ -1239,6 +1260,162 @@
   }
 
   // ------------------------------------------------------------ Core v2 Classifier
+  // ------------------------------------------------------------ Maia 3 human-likelihood helpers
+  // `raw.maia` (written by Analyzer.grade when the optional human model ran) stores compact Maia 3
+  // policies for every Sharpfish rating bucket, so switching "Grade as rating" stays synchronous.
+  // Every rule below falls back to the Stockfish-only logic when `raw.maia` is absent.
+  var MAIA_BUCKETS = [800, 1200, 1600, 2000], MAIA_BASELINE_ELO = 1600;
+  var MAIA_PROBE_MIN_PROB = 0.15, MAIA_MAX_PROBES = 2, MAIA_REPLY_KEEP = 12;
+  function maiaSupportsRecord(record) {
+    if (!record || record.engineUnsupportedReason || snapshotAnalysis(record)) return false;
+    var variant = record.variant;
+    return !variant || ["classic", "elo-ladder"].includes(variant.slug);
+  }
+  // The human model a grade of this record should carry when `model` is the active one.
+  function humanModelFor(record, model) { return model && maiaSupportsRecord(record) ? model : null; }
+  function maiaBucket(targetElo) { return MAIA_BUCKETS.indexOf(targetElo) >= 0 ? targetElo : MAIA_BASELINE_ELO; }
+  function maiaView(raw, bucket) {
+    var maia = raw && raw.maia, entry = maia && maia.byElo && maia.byElo[bucket];
+    if (!entry || !entry.before) return null;
+    return { elo: bucket, before: entry.before, after: entry.after || null, probed: maia.probedReplies || {} };
+  }
+  function roundProb(p) { return Math.round(p * 10000) / 10000; }
+  function topPolicy(policy, n, minProb) {
+    return Object.keys(policy || {}).filter(function (m) { return !minProb || policy[m] >= minProb; })
+      .sort(function (a, b) { return policy[b] - policy[a]; })
+      .slice(0, n).map(function (m) { return { move: m, prob: roundProb(policy[m]) }; });
+  }
+  function listProb(list, move) {
+    if (!list || !move) return null;
+    for (var i = 0; i < list.length; i++) if (list[i].move === move) return list[i].prob;
+    return null;
+  }
+  function humanReplyProb(after, move) {
+    if (!after || !move) return 0;
+    if (after.replyProbs && Object.prototype.hasOwnProperty.call(after.replyProbs, move)) return after.replyProbs[move];
+    var listed = listProb(after.topReplies, move);
+    return listed == null ? 0 : listed;
+  }
+  function humanMoveRank(before, move) {
+    var list = before && before.topMoves || [];
+    for (var i = 0; i < list.length; i++) if (list[i].move === move) return i + 1;
+    return null;
+  }
+  function compactEval(ev) {
+    return ev ? { cp: Number.isFinite(ev.cp) ? ev.cp : null, mate: ev.mate != null ? ev.mate : null,
+      mateWinner: ev.mateWinner || null, depth: ev.depth || 0, pv: (ev.pv || []).slice(0, 6) } : null;
+  }
+  // How many centipawns (opponent's view) a reply gives up versus the engine's best reply.
+  function replyDrop(bestScore, score) {
+    if (bestScore == null || score == null) return null;
+    if (bestScore === score) return 0;
+    if (bestScore === -Infinity) return 0;
+    if (score === -Infinity) return 1000;
+    if (bestScore === Infinity) return score < 300 ? 500 : 150;
+    if (score === Infinity) return 0;
+    return bestScore - score;
+  }
+  // Replies a mate-in-1 threat can't stop: after `reply`, the mover has a mating move.
+  function mateInOneAfter(board, side) {
+    var opp = side === "w" ? "b" : "w", moves = generateLegalMoves(board, side, "-", "-");
+    for (var i = 0; i < moves.length; i++) {
+      var nb = applyBoard(board, moves[i]);
+      if (!nb) continue;
+      var k = findKing(nb, opp === "w");
+      if (k && attacked(nb, k, side === "w") && generateLegalMoves(nb, opp, "-", "-").length === 0) return moves[i];
+    }
+    return null;
+  }
+  // Maia-selected human replies worth a Stockfish searchmoves probe (P >= 15% in any bucket).
+  function maiaProbeCandidates(afterOut, known) {
+    if (!afterOut) return [];
+    var best = Object.create(null);
+    MAIA_BUCKETS.forEach(function (elo) {
+      var policy = afterOut[elo] && afterOut[elo].policy || {};
+      Object.keys(policy).forEach(function (m) { if (policy[m] >= MAIA_PROBE_MIN_PROB) best[m] = Math.max(best[m] || 0, policy[m]); });
+    });
+    return Object.keys(best).sort(function (a, b) { return best[b] - best[a]; }).slice(0, 3)
+      .filter(function (m) { return known.indexOf(m) < 0; }).slice(0, MAIA_MAX_PROBES);
+  }
+  // Serialisable per-bucket human data for raw.maia.
+  function buildMaiaPayload(model, out, pos, afterPos, move, bestMove, raw, probed, side) {
+    var beforeOut = out && out[0], afterOut = out && out[1];
+    if (!beforeOut) return null;
+    var reply1 = raw.afterReply1 && raw.afterReply1.pv && raw.afterReply1.pv[0] || null;
+    var relevant = [reply1, raw.afterReply2 && raw.afterReply2.pv && raw.afterReply2.pv[0]].concat(Object.keys(probed));
+    var queenSquares = [], mateThreat = null;
+    if (afterPos && afterPos.board && afterPos.legal) {
+      var queen = side === "w" ? "Q" : "q";
+      queenSquares = Object.keys(afterPos.board).filter(function (sq) { return afterPos.board[sq] === queen; });
+      var offer = detectMaterialOffer(pos, afterPos, move, side);
+      if (offer) relevant.push(offer.reply);
+      if (threatensMateIn1(afterPos.board, side)) {
+        mateThreat = afterPos.legal.map(function (reply) {
+          var nb = applyBoard(afterPos.board, reply);
+          return { reply: reply, mate: nb ? mateInOneAfter(nb, side) : null };
+        });
+      }
+    }
+    var byElo = {};
+    MAIA_BUCKETS.forEach(function (elo) {
+      var before = beforeOut[elo] && beforeOut[elo].policy;
+      if (!before) return;
+      var entry = { before: { playedProb: roundProb(before[move] || 0), bestProb: roundProb(before[bestMove] || 0), topMoves: topPolicy(before, 5) } };
+      var after = afterOut && afterOut[elo] && afterOut[elo].policy;
+      if (after) {
+        var replyProbs = {};
+        topPolicy(after, MAIA_REPLY_KEEP, 0.01).forEach(function (r) { replyProbs[r.move] = r.prob; });
+        relevant.forEach(function (m) { if (m && after[m] != null) replyProbs[m] = roundProb(after[m]); });
+        entry.after = {
+          refutationProb: reply1 ? roundProb(after[reply1] || 0) : null,
+          topReplies: topPolicy(after, 5),
+          replyProbs: replyProbs,
+          queenCaptureProb: queenSquares.length ? roundProb(Object.keys(after).reduce(function (sum, m) {
+            return sum + (queenSquares.indexOf(m.slice(2, 4)) >= 0 ? after[m] : 0);
+          }, 0)) : null
+        };
+        if (mateThreat) {
+          var defense = 0, fail = null;
+          mateThreat.forEach(function (r) {
+            var p = after[r.reply] || 0;
+            if (!r.mate) defense += p;
+            else if (!fail || p > fail.prob) fail = { reply: r.reply, prob: p, mate: r.mate };
+          });
+          entry.after.mateThreat = { defenseProb: roundProb(defense),
+            failReply: fail ? fail.reply : null, failProb: fail ? roundProb(fail.prob) : 0, mateMove: fail ? fail.mate : null };
+        }
+      }
+      byElo[elo] = entry;
+    });
+    return { model: model, byElo: byElo, probedReplies: probed };
+  }
+  // Human trap statistics over Stockfish-verified replies (afterReply1/2 + Maia-guided probes).
+  function humanTrapStats(view, afterReply1, afterReply2, opponent) {
+    if (!view || !view.after || !afterReply1 || !afterReply1.pv || !afterReply1.pv[0]) return null;
+    var bestScore = moverScore(afterReply1, opponent), evals = Object.create(null);
+    evals[afterReply1.pv[0]] = afterReply1;
+    if (afterReply2 && afterReply2.pv && afterReply2.pv[0]) evals[afterReply2.pv[0]] = afterReply2;
+    Object.keys(view.probed || {}).forEach(function (m) { if (!evals[m]) evals[m] = view.probed[m]; });
+    var stats = { trapFailProb: 0, safeReplyProb: 0, bestBait: null, topFail: null,
+      refutationProb: humanReplyProb(view.after, afterReply1.pv[0]), elo: view.elo };
+    Object.keys(evals).forEach(function (m) {
+      var p = humanReplyProb(view.after, m), ev = evals[m];
+      var drop = m === afterReply1.pv[0] ? 0 : replyDrop(bestScore, moverScore(ev, opponent));
+      if (drop == null) return;
+      if (drop <= 80) stats.safeReplyProb += p;
+      if (drop >= 200) {
+        stats.trapFailProb += p;
+        var bait = { move: m, prob: p, dropCp: Math.round(drop), punishMove: ev.pv && ev.pv[1] || null };
+        if (!stats.topFail || p > stats.topFail.prob) stats.topFail = bait;
+        if (p >= 0.20 && (!stats.bestBait || p > stats.bestBait.prob)) stats.bestBait = bait;
+      }
+    });
+    stats.trapFailProb = roundProb(stats.trapFailProb);
+    stats.safeReplyProb = roundProb(stats.safeReplyProb);
+    return stats;
+  }
+  function percent(p) { return Math.round(p * 100) + "%"; }
+
   function classify(input) {
     input = input || {};
     var side = input.side || "w";
@@ -1320,6 +1497,18 @@
     if (hard >= 1) adjustment = hard >= 4 ? 2 : 1;
     if (!hard && d.discoverability === "very-easy" && d.naturalness === "very-natural" && d.immediate === true && ((loss != null && loss >= 25) || eloIdx >= 6)) {
       adjustment = -1;
+    }
+    // Human findability (Maia 3, active rating bucket) blended into the Stockfish probe heuristic:
+    // forgive natural human moves that miss an obscure resource, punish missing an obvious one.
+    var humanElo = maiaBucket(targetElo);
+    var human = maiaView(input.raw, humanElo);
+    var humanAdjustment = 0;
+    if (human && objective !== "Best") {
+      var hb = human.before.bestProb, hp = human.before.playedProb;
+      if (hp >= 0.20 && hb < 0.03) humanAdjustment = 2;
+      else if (hp >= 0.20 && hb < 0.08) humanAdjustment = 1;
+      else if (hb >= 0.65 && hp < 0.05) humanAdjustment = -1;
+      adjustment = Math.max(-1, Math.min(2, adjustment + humanAdjustment));
     }
     var worst = objective === "Catastrophe" ? 8 : 7;
     var finalIdx = objective === "Best" ? 0 : Math.max(1, Math.min(worst, eloIdx - adjustment));
@@ -1444,6 +1633,9 @@
         if ((sQLoss != null && sQLoss >= 150) || (sPlayed === -Infinity && sBest > -Infinity)) isOracle = true;
       }
     }
+    // Human gate: a move most 2000-rated players would play anyway is no horizon discovery.
+    var expertView = maiaView(input.raw, 2000);
+    if (isOracle && input.oracle !== true && expertView && expertView.before.playedProb >= 0.10) isOracle = false;
     if (isOracle && objIdx === 0) { flags.oracle = true; addTag(spiceTags, "Horizon"); }
 
     // 6. Galaxy Brain trifecta (Brilliant + Oracle + Only Move)
@@ -1506,8 +1698,15 @@
       }
     }
     // Determine best candidate bait move for trap metadata.
-    var baitMove = null, baitLossCp = null, baitReplyScore = null, punishMove = null;
-    if (afterReply1 && afterReply1.pv && afterReply1.pv.length) {
+    var baitMove = null, baitLossCp = null, baitReplyScore = null, punishMove = null, baitProb = null;
+    var humanTrap = humanTrapStats(human, afterReply1, afterReply2, opponent);
+    if (humanTrap) {
+      var humanBait = humanTrap.bestBait || humanTrap.topFail;
+      if (humanBait) {
+        baitMove = humanBait.move; baitLossCp = humanBait.dropCp; baitProb = humanBait.prob;
+        punishMove = humanBait.punishMove;
+      }
+    } else if (afterReply1 && afterReply1.pv && afterReply1.pv.length) {
       var r1Score = moverScore(afterReply1, opponent);
       if (afterShallow && afterShallow.pv && afterShallow.pv[0] && afterShallow.pv[0] !== afterReply1.pv[0]) {
         var shMv = afterShallow.pv[0];
@@ -1546,17 +1745,21 @@
         baitSan: afterPos ? formatSan(afterPos, baitMove) : baitMove,
         punishMove: punishMove || null,
         punishSan: punishMove && baitAfterPos ? formatSan(baitAfterPos, punishMove) : (punishMove || null),
-        baitLossCp: baitLossCp
+        baitLossCp: baitLossCp,
+        baitProb: baitProb,
+        trapFailProb: humanTrap ? humanTrap.trapFailProb : null,
+        humanElo: humanTrap ? humanElo : null
       };
     }
 
     // Tricky: Good/OK/Inaccuracy (loss <= 160cp, objIdx 2..4) + sharp cliff >= 220cp + natural/shallow reply fails badly
-    var isTricky = input.tricky === true || (
-      objIdx >= 2 && objIdx <= 4 &&
-      (qualityLoss != null ? qualityLoss <= 160 : (loss != null && loss <= 160)) &&
-      cliffGap != null && cliffGap >= 220 &&
-      baitMove != null && baitLossCp != null && baitLossCp >= 220
-    );
+    // With Maia: the trap must catch real players (one >= 20% reply losing >= 2 pawns, or >= 35%
+    // combined), and the safe replies must not be the obvious human choice (<= 55%).
+    var trickyWindow = objIdx >= 2 && objIdx <= 4 &&
+      (qualityLoss != null ? qualityLoss <= 160 : (loss != null && loss <= 160));
+    var isTricky = input.tricky === true || (trickyWindow && (humanTrap
+      ? (!!humanTrap.bestBait || humanTrap.trapFailProb >= 0.35) && humanTrap.safeReplyProb <= 0.55 && baitMove != null
+      : cliffGap != null && cliffGap >= 220 && baitMove != null && baitLossCp != null && baitLossCp >= 220));
     if (isTricky) {
       flags.tricky = true;
       trap = buildTrapObject();
@@ -1579,9 +1782,13 @@
       (baitReplyScore != null && baitReplyScore <= 50) ||
       (d.discoverability === "hard" || d.discoverability === "very-hard" || d.naturalness === "unnatural" || d.naturalness === "very-unnatural")
     );
+    // With Maia: humans must actually struggle to refute it; an easily found refutation (>= 60%) stays a plain error.
+    var blornIllusion = humanTrap
+      ? (humanTrap.refutationProb <= 0.30 || humanTrap.trapFailProb >= 0.40) && humanTrap.refutationProb < 0.60
+      : shallowIllusion || singleHardRefutation;
     var isBlorn = input.blorn === true || (
       blornObjective && offerInfo && offerInfo.offeredDeficit <= -150 && offerInfo.recaptureDeficit <= -150 &&
-      (shallowIllusion || singleHardRefutation)
+      blornIllusion
     );
     if (isBlorn) {
       flags.blorn = true;
@@ -1590,7 +1797,10 @@
         baitSan: afterPos ? formatSan(afterPos, offerInfo.reply) : offerInfo.reply,
         punishMove: null,
         punishSan: null,
-        baitLossCp: cliffGap != null ? Math.round(cliffGap) : null
+        baitLossCp: cliffGap != null ? Math.round(cliffGap) : null,
+        baitProb: human && human.after ? humanReplyProb(human.after, offerInfo.reply) : null,
+        trapFailProb: humanTrap ? humanTrap.trapFailProb : null,
+        humanElo: humanTrap ? humanElo : null
       } : null);
       if (!refutation && afterReply1 && afterReply1.pv && afterReply1.pv[0]) {
         refutation = { move: afterReply1.pv[0], san: afterPos ? formatSan(afterPos, afterReply1.pv[0]) : afterReply1.pv[0], pv: afterReply1.pv.slice(0, 6) };
@@ -1615,6 +1825,9 @@
 
     // 14. Botez Gambit (hangs Queen outright to trivial 1-ply capture, Blunder/Disaster)
     var botezInfo = input.botez_gambit === true ? true : (objIdx >= 6 && objIdx <= 7 ? detectBotezGambit(pos, afterPos, move, side, objIdx, d, afterReply1) : false);
+    // With Maia: only a queen most players would simply take counts as a clean hang.
+    if (botezInfo && input.botez_gambit !== true && human && human.after && human.after.queenCaptureProb != null &&
+        human.after.queenCaptureProb < 0.50) botezInfo = false;
     if (botezInfo) {
       flags.botez_gambit = true;
       if (!refutation && botezInfo && botezInfo.move) {
@@ -1641,18 +1854,45 @@
     if (isMiss) { flags.miss = true; }
 
     // 17. Poisoned (tempting capture that turns out to be Blunder/Disaster)
-    if (input.poisoned === true || (objIdx >= 6 && objIdx <= 7 && nat && nat.capture && !flags.botez_gambit && !flags.blorn)) {
+    // With Maia: the capture must have tempted players (>= 12% or one of their top 3 choices).
+    var temptingCapture = !human || human.before.playedProb >= 0.12 || (humanMoveRank(human.before, move) || 99) <= 3;
+    if (input.poisoned === true || (objIdx >= 6 && objIdx <= 7 && nat && nat.capture && temptingCapture && !flags.botez_gambit && !flags.blorn)) {
       flags.poisoned = true;
       addTag(spiceTags, "Greed");
     }
 
     // 18. Cheap Shot (while losing <= -150, threatens mate-in-1 where opponent has an easy natural refutation winning even more)
-    var isCheapShot = input.cheap_shot === true || (
-      vb != null && vb <= -150 && afterPos && afterPos.board &&
-      ((loss != null && loss >= 100) || objIdx >= 5 || (input.played && input.played.mateWinner === opponent)) &&
-      (!d.discoverability || d.discoverability === "very-easy" || d.discoverability === "normal") &&
-      threatensMateIn1(afterPos.board, side)
-    );
+    var hopeChess = vb != null && vb <= -150 && afterPos && afterPos.board &&
+      ((loss != null && loss >= 100) || objIdx >= 5 || (input.played && input.played.mateWinner === opponent));
+    var mateThreat = human && human.after && human.after.mateThreat || null;
+    var isCheapShot = input.cheap_shot === true;
+    if (!isCheapShot && hopeChess && mateThreat) {
+      // With Maia: hope-chess only when most players find a defence (>= 60%). When many miss it
+      // (< 45%), the threat is a genuine practical trap, eligible for Tricky (and Swindle).
+      if (mateThreat.defenseProb >= 0.60) isCheapShot = true;
+      else if (mateThreat.defenseProb < 0.45 && mateThreat.failReply && input.tricky !== false) {
+        flags.tricky = true;
+        if (!trap) {
+          var failBoard = afterPos.board ? applyBoard(afterPos.board, mateThreat.failReply) : null;
+          trap = {
+            kind: "mate-threat",
+            baitMove: mateThreat.failReply,
+            baitSan: formatSan(afterPos, mateThreat.failReply),
+            punishMove: mateThreat.mateMove || null,
+            punishSan: mateThreat.mateMove && failBoard ? formatSan({ board: failBoard, turn: side }, mateThreat.mateMove) : (mateThreat.mateMove || null),
+            baitLossCp: null,
+            baitProb: mateThreat.failProb,
+            trapFailProb: roundProb(1 - mateThreat.defenseProb),
+            humanElo: humanElo
+          };
+        }
+        addTag(spiceTags, "Trap");
+      }
+    } else if (!isCheapShot && !mateThreat) {
+      isCheapShot = hopeChess &&
+        (!d.discoverability || d.discoverability === "very-easy" || d.discoverability === "normal") &&
+        threatensMateIn1(afterPos.board, side);
+    }
     if (isCheapShot) {
       flags.cheap_shot = true;
       addTag(spiceTags, "Trap");
@@ -1707,7 +1947,13 @@
       refutation: refutation,
       trap: trap,
       opening: opening,
-      mouseSlipIntendedSan: mouseSlipIntendedSan
+      mouseSlipIntendedSan: mouseSlipIntendedSan,
+      human: human ? {
+        elo: humanElo,
+        playedProb: human.before.playedProb,
+        refutationProb: humanTrap ? humanTrap.refutationProb : null,
+        defenseProb: mateThreat ? mateThreat.defenseProb : null
+      } : null
     });
 
     return {
@@ -1725,6 +1971,17 @@
       winProbLoss: winProbLoss,
       mateChange: mateChange,
       model: "centipawn",
+      humanModel: input.raw && input.raw.maia ? input.raw.maia.model || null : null,
+      human: human ? {
+        elo: humanElo,
+        playedProb: human.before.playedProb,
+        bestProb: human.before.bestProb,
+        refutationProb: humanTrap ? humanTrap.refutationProb : null,
+        trapFailProb: humanTrap ? humanTrap.trapFailProb : null,
+        safeReplyProb: humanTrap ? humanTrap.safeReplyProb : null,
+        mateDefenseProb: mateThreat ? mateThreat.defenseProb : null,
+        adjustment: humanAdjustment
+      } : null,
       style: style,
       targetElo: targetElo,
       spiceTags: spiceTags,
@@ -2390,12 +2647,16 @@
   }
   // Cache identity covers engine probes only; changing `style` or `targetElo`
   // NEVER invalidates cached grades and reclassifies synchronously via reclassifyMove/reclassifyGame.
-  function isValidGrade(grade, record, index, engine, specialMoves, movetime) {
+  // `humanModel`: undefined accepts grades with or without human data (display callers); a model id
+  // (or null) requires the grade to match what grading this record with that model would produce,
+  // so Stockfish-only grades upgrade once Maia becomes available.
+  function isValidGrade(grade, record, index, engine, specialMoves, movetime, humanModel) {
     return !!(grade && record && record.moves && index >= 0 && index < record.moves.length &&
       grade.version === VERSION && grade.model === "centipawn" && (grade.depth > 0 || grade.unavailable === true) &&
       grade.config && grade.config.model === "centipawn" && grade.config.movetime === gradeTime(movetime) &&
       grade.config.specialMoves === (specialMoves !== false) &&
-      grade.config.engine === engine && grade.historyKey === historyKey(record, index + 1));
+      grade.config.engine === engine && grade.historyKey === historyKey(record, index + 1) &&
+      (humanModel === undefined || (grade.config.humanModel || null) === humanModelFor(record, humanModel)));
   }
   function abortError() { var error = new Error("Analysis cancelled"); error.name = "AbortError"; return error; }
 
@@ -2539,6 +2800,9 @@
       var targetElo = normalizeTargetElo(options.targetElo);
       var specialEnabled = options.specialMoves !== false;
       var moveMeta = options.moveMeta || null;
+      // Optional human model ({ model, predict(positions) }); standard-chess records only.
+      var maia = options.maia && typeof options.maia.predict === "function" && options.maia.model &&
+        maiaSupportsRecord(originalRecord) ? options.maia : null;
 
       return run(async function (token) {
         var budget = gradeTime(options.movetime), scale = budget / GRADE_TIME_MS;
@@ -2559,6 +2823,16 @@
           return evaluate(record, ply, Object.assign({}, settings, { movetime: Math.min(Math.floor(quota), remaining), timeout: remaining + 200 }), token);
         }
 
+        // 0. Maia 3 runs in its own worker on the before/after positions while Stockfish searches.
+        var maiaPromise = null;
+        if (maia) {
+          var maiaAfter = null;
+          try { maiaAfter = stepPosition(pos, move); } catch (_) { maiaAfter = null; }
+          var maiaPositions = [pos].concat(maiaAfter && maiaAfter.legal.length ? [maiaAfter] : []);
+          maiaPromise = Promise.resolve().then(function () { return maia.predict(maiaPositions); })
+            .then(function (out) { return Array.isArray(out) && out[0] ? out : null; }, function () { return null; });
+        }
+
         // 1. Main root search (preserves exact 800 * scale budget scaling).
         var root = await search(index, 800 * scale, { multiPV: 2 });
         if (!root) throw new Error("Analysis budget expired before the position was evaluated");
@@ -2574,6 +2848,8 @@
         var provisional = classify({ best: best, played: played, side: pos.turn, specialMoves: false });
         var afterPos = await recordPosition(record, index + 1, token, Math.max(1, deadline - now()) + 200);
         var mateEvidence = null, difficulty = {}, opponent = pos.turn === "w" ? "b" : "w";
+        var maiaOut = maiaPromise ? await maiaPromise : null, maiaProbed = {};
+        assertActive(token);
 
         // 2. After-position probes: MultiPV >= 2 (unless short-mate confirmation needs focused MultiPV 1)
         // plus shallow/medium difficulty & trap probes.
@@ -2616,7 +2892,8 @@
               raw.probes = { shallow: shallow, medium: medium, deep: deep };
 
               // If shallow reply differs from both reply #1 and #2, probe it quickly to evaluate trap bait loss.
-              if (specialEnabled && shallow.pv[0] && shallow.pv[0] !== deep.pv[0] &&
+              // (Replaced by Maia-guided probes of the replies humans actually play when the model ran.)
+              if (!maiaOut && specialEnabled && shallow.pv[0] && shallow.pv[0] !== deep.pv[0] &&
                   (!raw.afterReply2 || shallow.pv[0] !== raw.afterReply2.pv[0]) &&
                   (deadline - now()) > 120) {
                 var baitProbe = await search(index + 1, Math.min(90 * scale, 120), { searchmoves: [shallow.pv[0]], multiPV: 1, keepHash: true });
@@ -2626,7 +2903,18 @@
               raw.probes = { shallow: shallow, medium: medium || null, deep: deep };
             }
           }
+          // Maia-guided verification: Stockfish evaluates the 1-2 likeliest human replies it hasn't already scored.
+          if (deep && maiaOut && maiaOut[1] && specialEnabled) {
+            var known = [raw.afterReply1 && raw.afterReply1.pv[0], raw.afterReply2 && raw.afterReply2.pv[0]].filter(Boolean);
+            var humanReplies = maiaProbeCandidates(maiaOut[1], known);
+            for (var hi = 0; hi < humanReplies.length; hi++) {
+              if (deadline - now() <= 120 || !afterPos.legal.includes(humanReplies[hi])) break;
+              var humanProbe = await search(index + 1, Math.min(110 * scale, 120), { searchmoves: [humanReplies[hi]], multiPV: 1, keepHash: true });
+              if (humanProbe) maiaProbed[humanReplies[hi]] = compactEval(humanProbe);
+            }
+          }
         }
+        if (maiaOut) raw.maia = buildMaiaPayload(maia.model, maiaOut, pos, afterPos, move, best.pv[0], raw, maiaProbed, pos.turn);
 
         // 3. Special-move verification probes (Oracle shallow probe, Underpromotion =q probe, Sacrifice acceptances).
         var specialEvidence = null;
@@ -2795,14 +3083,17 @@
           specialEvidence: specialEvidence,
           moveMeta: moveMeta,
           historyKey: historyKey(originalRecord, originalIndex + 1),
-          config: { model: "centipawn", movetime: budget, specialMoves: specialEnabled, engine: workerFile, version: VERSION },
-          configKey: VERSION + "|movetime=" + budget + "|specialMoves=" + specialEnabled + "|engine=" + workerFile
+          config: { model: "centipawn", movetime: budget, specialMoves: specialEnabled, engine: workerFile, version: VERSION,
+            humanModel: raw.maia ? maia.model : null },
+          configKey: VERSION + "|movetime=" + budget + "|specialMoves=" + specialEnabled + "|engine=" + workerFile +
+            (raw.maia ? "|human=" + maia.model : "")
         });
       }).catch(function (error) {
         if (error.name !== "AnalysisUnavailableError") throw error;
         return { unavailable: true, reason: error.message, version: VERSION, model: "centipawn", depth: 0,
           historyKey: historyKey(originalRecord, originalIndex + 1),
-          config: { model: "centipawn", movetime: gradeTime(options.movetime), specialMoves: specialEnabled, engine: workerFile, version: VERSION } };
+          config: { model: "centipawn", movetime: gradeTime(options.movetime), specialMoves: specialEnabled, engine: workerFile, version: VERSION,
+            humanModel: maia ? maia.model : null } };
       });
     };
     this.cancel = function () { generation++; stopWorker(abortError()); queue = Promise.resolve(); };
@@ -2833,6 +3124,11 @@
     parseInfo: parseInfo,
     historyKey: historyKey,
     isValidGrade: isValidGrade,
+    humanModelFor: humanModelFor,
+    maiaSupportsRecord: maiaSupportsRecord,
+    MAIA_BUCKETS: MAIA_BUCKETS.slice(),
+    buildMaiaPayload: buildMaiaPayload,
+    humanTrapStats: humanTrapStats,
     attacked: attacked,
     applyBoard: applyBoard,
     generateLegalMoves: generateLegalMoves,

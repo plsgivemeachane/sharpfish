@@ -208,3 +208,8 @@ See <a href="https://raw.githubusercontent.com/nmrugg/stockfish.js/master/AUTHOR
 Stockfish.js engine code is GPL v3 (see <a href="https://raw.githubusercontent.com/nmrugg/stockfish.js/master/Copying.txt">Copying.txt</a>). The published npm package is licensed under GPL-3.0 because it contains the engine.
 
 The non-engine code is MIT licensed.
+
+The optional human trap model used by Classic move grading is Maia3-5M, bundled at
+`site/models/maia3-5m-fp16-v1.onnx` under the GNU AGPL-3.0 (see
+`site/models/README.md` and `site/models/LICENSE-maia3.txt`). It runs on the bundled
+ONNX Runtime Web 1.31.1 (`site/vendor/onnxruntime-web-1.31.1/`, MIT).
