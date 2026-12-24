@@ -72,7 +72,7 @@ async function check(browser, slug) {
     await page.waitForFunction(() => SFReviewHooks.state().variation.grades.every(Boolean), null, { timeout: 30000 });
   } else if (slug === "atomic") {
     // 4...axb5 takes the knight and removes the pawn that took it.
-    await page.waitForFunction(() => !document.querySelector('[data-sq="b5"] img') && !document.querySelector('[data-sq="a6"] img'), null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector('[data-sq="b5"] img:not(.move-grade-overlay)') && !document.querySelector('[data-sq="a6"] img:not(.move-grade-overlay)'), null, { timeout: 5000 });
   } else {
     assert.equal(await page.locator('#board img[src*="bQ.svg"]').count(), 1);
     // Play continues without a king (its capture fades out first).
