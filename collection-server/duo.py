@@ -394,7 +394,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_json(404, {"error": "Unknown Duo endpoint."})
             return True
         room_id, action = match.groups() if match else (None, None)
-        if match and (self.command == "POST") != (action in ("join", "move", "rematch", "profile")):
+        if match and (self.command == "POST") != (action in ("join", "move", "rematch", "profile", "tokens")):
             self.send_json(405, {"error": "Method not allowed."})
             return True
         body = {}
