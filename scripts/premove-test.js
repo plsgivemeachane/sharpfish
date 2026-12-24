@@ -37,6 +37,7 @@ const names = [
   "runPremove", "clearPremoves"
 ];
 const context = {
+  window: {},
   console,
   FILES: "abcdefgh",
   premoves: [],
