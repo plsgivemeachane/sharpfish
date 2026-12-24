@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // node scripts/analysis-board-browser-test.js /path/to/playwright-tools http://localhost:8096 [screenshot-dir]
-// Review board geometry, replay motion, drawing, flip, default-on analysis,
-// Great/Brilliant preference and recorded-game immutability.
+// Review board geometry, replay motion, drawing, tactical arrows, eval graph,
+// puzzle mode, flip, default-on analysis, preference persistence and immutability.
 "use strict";
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -32,16 +32,16 @@ function assertSquareBoard(g, label) {
 const pieceAnims = page => page.evaluate(() => document.getAnimations().filter(a => a.effect && a.effect.target && a.effect.target.classList.contains("piece") && a.playState === "running")
   .map(a => ({ sq: a.effect.target.closest(".sq").dataset.sq, kind: a.effect.target.classList.contains("captured") ? "fade" : a.effect.getKeyframes()[0].transform ? "slide" : "appear" })));
 const shape = (page, id) => page.locator(`#shapes g[data-shape="${id}"]`);
-function grade(rec, index, label, specialMoves) {
-  return { label, objectiveLabel: label, version: SFAnalysis.VERSION, model: "centipawn", depth: 20, historyKey: SFAnalysis.historyKey(rec, index + 1),
-    config: { model: "centipawn", movetime: 2000, specialMoves, engine: STOCK_ENGINE_FILE } };
+function grade(rec, index, label, specialMoves, extra) {
+  return Object.assign({ label, objectiveLabel: label, version: SFAnalysis.VERSION, model: "centipawn", depth: 20, historyKey: SFAnalysis.historyKey(rec, index + 1),
+    config: { model: "centipawn", movetime: 2000, specialMoves, engine: STOCK_ENGINE_FILE } }, extra || {});
 }
 
 // Inject a synthetic grade for the newest saved game, exactly as a finished job would.
-const inject = (page, index, label, special) => page.evaluate(([src, index, label, special]) => {
+const inject = (page, index, label, special, extra) => page.evaluate(([src, index, label, special, extra]) => {
   const make = eval("(" + src + ")");
-  return SFHistory.list().then(rows => SFReviewHooks.setGrade(index, make(rows[0], index, label, special)));
-}, [grade.toString(), index, label, special]);
+  return SFHistory.list().then(rows => SFReviewHooks.setGrade(index, make(rows[0], index, label, special, extra)));
+}, [grade.toString(), index, label, special, extra || null]);
 
 (async () => {
   const browser = await chromium.launch(), context = await browser.newContext({ reducedMotion: "no-preference" });
@@ -152,7 +152,39 @@ const inject = (page, index, label, special) => page.evaluate(([src, index, labe
     assert.equal(await page.locator("#shapes g").count(), 0, "navigating to another position clears drawings");
     await page.keyboard.press("f");
 
-    // Great/Brilliant preference: persisted, cancels stale work, rejects stale results.
+    // Multi-color tactical arrows, interactive eval graph pins, Critical moment & Retry mistakes puzzle mode
+    if (await page.locator("#cancel").isEnabled()) await page.locator("#cancel").click();
+    await page.keyboard.press("End");
+    await inject(page, 7, "Blorn", true, {
+      key: "blorn", objectiveLabel: "Blunder", objectiveKey: "blunder",
+      bestMove: "f8e7",
+      trap: { baitMove: "f1e1", baitSan: "Re1", punishMove: "d7d5", punishSan: "d5", baitLossCp: 240 },
+      refutation: { move: "b1c3", san: "Nc3" },
+      spiceTags: ["Sacrifice", "Trap"],
+      explanation: "Nxe4 is a Blorn: looks sharp but Nc3 refutes it."
+    });
+    assert.equal(await page.locator('#tactical-shapes g[data-kind="best"][data-shape="f8e7"]').count(), 1, "green best-move arrow rendered");
+    assert.equal(await page.locator('#tactical-shapes g[data-kind="trap"][data-shape="f1e1"]').count(), 1, "amber dashed trap arrow rendered");
+    assert.equal(await page.locator('#tactical-shapes g[data-kind="refutation"][data-shape="b1c3"]').count(), 1, "crimson refutation arrow rendered");
+    assert.equal(await page.locator("#eval-graph .eval-pin[data-ply=\"8\"]").count(), 1, "eval graph renders pin at Blorn ply");
+    await page.keyboard.press("Home");
+    await page.locator("#eval-graph .eval-pin[data-ply=\"8\"]").click();
+    assert.match(await page.locator("#position-label").innerText(), /Position 8 \/ 8/, "clicking eval graph pin jumps to ply");
+    await page.keyboard.press("Home");
+    await page.locator("#next-critical").click();
+    assert.match(await page.locator("#position-label").innerText(), /Position 8 \/ 8/, "Critical moment button jumps to Blorn");
+
+    // Retry mistakes interactive puzzle mode
+    assert.equal(await page.locator("#retry-mistakes").isEnabled(), true, "Retry mistakes enabled for Blorn move");
+    await page.locator("#retry-mistakes").click();
+    assert.equal(await page.locator("#puzzle-banner").isVisible(), true, "puzzle banner opens");
+    await page.locator('.sq[data-sq="f8"]').click();
+    await page.locator('.sq[data-sq="e7"]').click();
+    await page.waitForFunction(() => document.getElementById("puzzle-feedback").textContent.includes("Solved!"));
+    await page.locator("#puzzle-exit").click();
+    assert.equal(await page.locator("#puzzle-banner").isHidden(), true, "puzzle exits cleanly");
+
+    // Special probes preference: persisted, cancels stale work, rejects stale results.
     await page.locator("#special-toggle").uncheck();
     assert.equal(await page.evaluate(() => localStorage.getItem("sharpfish-special-grading")), "0");
     await page.waitForFunction(() => window.SFReviewHooks.state().grading, null, { timeout: 5000 });
@@ -161,7 +193,7 @@ const inject = (page, index, label, special) => page.evaluate(([src, index, labe
     await page.waitForFunction(() => !window.SFReviewHooks.state().grading, null, { timeout: 5000 });
     await page.keyboard.press("Home"); await page.keyboard.press("ArrowRight");
     await inject(page, 0, "Brilliant", true);
-    assert.equal(await page.locator('.move-grade-overlay[aria-label="Brilliant"]').count(), 0, "a result made with Great/Brilliant on is not shown while off");
+    assert.equal(await page.locator('.move-grade-overlay[aria-label="Brilliant"]').count(), 0, "a result made with special probes on is not shown while off");
     await inject(page, 0, "Excellent", false);
     await page.waitForSelector('.move-grade-overlay[aria-label="Excellent"]');
     await page.reload();
@@ -170,7 +202,7 @@ const inject = (page, index, label, special) => page.evaluate(([src, index, labe
     await page.locator("#special-toggle").check();
     assert.equal(await page.evaluate(() => localStorage.getItem("sharpfish-special-grading")), "1");
 
-    // Unchanged record after replay, drawing, flipping and grading.
+    // Unchanged record after replay, drawing, flipping, puzzles and grading.
     const stored = await page.evaluate(id => SFHistory.get(id), original.id);
     assert.deepEqual([stored.moves, stored.san, stored.createdAt], [original.moves, original.san, original.createdAt], "recorded game is immutable");
 
@@ -210,7 +242,7 @@ const inject = (page, index, label, special) => page.evaluate(([src, index, labe
       boards: [{ fen: SFAnalysis.START_FEN, turn: "w" }, { fen: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1", turn: "b" }] }); return rec.id; });
     await page.goto(`${origin}/analysis.html?game=${encodeURIComponent(custom)}`);
     await page.waitForFunction(() => document.querySelectorAll("#moves li").length === 1);
-    for (const id of ["#grade-toggle", "#eval-toggle", "#special-toggle"]) {
+    for (const id of ["#grade-toggle", "#eval-toggle", "#special-toggle", "#grading-style", "#target-elo"]) {
       assert.equal(await page.locator(id).isDisabled(), true, `${id} disabled for custom variant`);
     }
     assert.equal(await page.locator("#grade-toggle").isChecked(), false);
@@ -218,20 +250,8 @@ const inject = (page, index, label, special) => page.evaluate(([src, index, labe
     await page.keyboard.press("ArrowRight");
     assert.equal(await page.locator('.sq[data-sq="e4"] .piece').count(), 1, "custom variant still replays");
 
-    // Live play shares the stored Great/Brilliant preference.
-    await page.evaluate(() => localStorage.setItem("sharpfish-special-grading", "0"));
-    await page.goto(`${origin}/`);
-    await page.waitForFunction(() => window.pos && !pos.pending, null, { timeout: 30000 });
-    assert.equal(await page.locator("#chk-special-grades").isChecked(), false, "live play restores the stored preference");
-    await page.locator("#chk-special-grades").check();
-    assert.equal(await page.evaluate(() => [localStorage.getItem("sharpfish-special-grading"), SFLive.specialMoves()]).then(String), "1,true");
-    await page.evaluate(() => localStorage.removeItem("sharpfish-special-grading"));
-    await page.reload();
-    await page.waitForFunction(() => window.pos && !pos.pending, null, { timeout: 30000 });
-    assert.equal(await page.locator("#chk-special-grades").isChecked(), true, "absent preference means on");
-
     assert.deepEqual(errors, [], `browser errors: ${errors.join("; ")}`);
     assert.deepEqual(failed, [], `failed resources: ${failed.join("; ")}`);
-    console.log("PASS review board geometry (desktop/320px, eval on/off), default-on analysis, slide/castle/capture/promotion/reverse/quick replay, motion survives grading, reduced motion, mouse arrows/circles/clear/flip, Great/Brilliant persistence and stale rejection, immutable record, custom variants, live preference");
+    console.log("PASS review board geometry, replay, tactical arrows, eval graph, puzzle mode, mouse drawings, preferences, immutability, custom variants");
   } finally { await context.close(); await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

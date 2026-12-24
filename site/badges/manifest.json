@@ -108,5 +108,255 @@
     "y": 0,
     "width": 64,
     "height": 64
+  },
+  {
+    "key": "galaxy_brain",
+    "label": "Galaxy Brain",
+    "color": "#6e5cf6",
+    "symbol": "crowned cosmic 8-point nova",
+    "x": 704,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "oracle",
+    "label": "Oracle",
+    "color": "#2f57e0",
+    "symbol": "faceted prism eye",
+    "x": 768,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "quiet_genius",
+    "label": "Quiet Genius",
+    "color": "#2d8d9e",
+    "symbol": "crescent and silent wave diamond",
+    "x": 832,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "lifeline",
+    "label": "Lifeline",
+    "color": "#10c49b",
+    "symbol": "pulse shield",
+    "x": 896,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "zwischenzug",
+    "label": "Zwischenzug",
+    "color": "#1498d8",
+    "symbol": "sidestep lightning arrow",
+    "x": 960,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "underpromotion",
+    "label": "Underpromotion",
+    "color": "#1aa6b8",
+    "symbol": "knight silhouette with star",
+    "x": 1024,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "desperado",
+    "label": "Desperado",
+    "color": "#d97a1e",
+    "symbol": "snapping saber and spark",
+    "x": 1088,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "flex",
+    "label": "Flex",
+    "color": "#d433a8",
+    "symbol": "gleaming crown with stars",
+    "x": 1152,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "book",
+    "label": "Book",
+    "color": "#9e6b3b",
+    "symbol": "open book",
+    "x": 1216,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "forced",
+    "label": "Forced",
+    "color": "#4e7aa8",
+    "symbol": "bold right arrow",
+    "x": 1280,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "tricky",
+    "label": "Tricky",
+    "color": "#c9851e",
+    "symbol": "hooked feint arrow and glint",
+    "x": 1344,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "blorn",
+    "label": "Blorn",
+    "color": "#b34899",
+    "symbol": "split sparkle and burst with crack",
+    "x": 1408,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "double_blorn",
+    "label": "Double Blorn",
+    "color": "#b032b8",
+    "symbol": "twin-fractured chaos burst",
+    "x": 1472,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "swindle",
+    "label": "Swindle",
+    "color": "#1fa866",
+    "symbol": "rising U-turn arrow",
+    "x": 1536,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "stalemate_trap",
+    "label": "Stalemate Trap",
+    "color": "#7a78ad",
+    "symbol": "balanced lock ring",
+    "x": 1600,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "miss",
+    "label": "Miss",
+    "color": "#e0523c",
+    "symbol": "broken crosshair with X",
+    "x": 1664,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "poisoned",
+    "label": "Poisoned",
+    "color": "#82c41f",
+    "symbol": "toxic potion droplet",
+    "x": 1728,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "cheap_shot",
+    "label": "Cheap Shot",
+    "color": "#bf7e2a",
+    "symbol": "crooked dart and hollow star",
+    "x": 1792,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "botez_gambit",
+    "label": "Botez Gambit",
+    "color": "#e0246b",
+    "symbol": "upside-down cracked queen crown",
+    "x": 1856,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "mouse_slip",
+    "label": "Mouse Slip",
+    "color": "#a87052",
+    "symbol": "slipped cursor arrow",
+    "x": 1920,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "reverse_uno",
+    "label": "Reverse Uno",
+    "color": "#9c194f",
+    "symbol": "opposing reversal arrows",
+    "x": 1984,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "rollercoaster",
+    "label": "Rollercoaster",
+    "color": "#eb6b21",
+    "symbol": "zig-zag swing wave",
+    "x": 2048,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "premonition",
+    "label": "Premonition",
+    "color": "#2bb5e0",
+    "symbol": "double fast-forward chevrons",
+    "x": 2112,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "bullet_reflex",
+    "label": "Bullet Reflex",
+    "color": "#f2be16",
+    "symbol": "lightning bolt",
+    "x": 2176,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  {
+    "key": "think_tank",
+    "label": "Think Tank",
+    "color": "#8f4a56",
+    "symbol": "cracked hourglass",
+    "x": 2240,
+    "y": 0,
+    "width": 64,
+    "height": 64
   }
 ]
