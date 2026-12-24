@@ -179,6 +179,7 @@ function isWhite(p) { return p && p === p.toUpperCase(); }
 // moves before the move. "+"/"#" are added later, once the engine reports
 // whether the new position is check or mate.
 function toSan(pos, uci) {
+  if (pos.state) return LLMRules.san(pos.state, uci, pos.legal);
   var from = uci.slice(0, 2), to = uci.slice(2, 4), promo = uci[4];
   var piece = pos.board[from];
   var type = piece.toUpperCase();
@@ -230,6 +231,8 @@ var pos = null;     // { fen, board, turn, legal: [uci], inCheck }
 var selected = null;
 var thinking = false;
 var premoves = []; // queued UCI moves, checked against engine legality one at a time
+var spellMode = null;  // LLM Chess: the spell being cast from the spell book
+var spellPiece = null; // piece chosen for Sky-Drop (N/P) or Monster Reborn (Q/R)
 var turnStartedAt = 0;
 var gradeFxEnabled = readGradeFx();
 var pendingFxPopPly = null;
@@ -315,33 +318,51 @@ window.SFAppHooks.onGradeError = function () { $("grade-status").textContent = "
 window.SFAppHooks.onGradeStatus = function (text) { $("grade-status").textContent = text; };
 
 // ---------------------------------------------------------------- Engine I/O
+// LLM Chess: the rules live in llm-rules.js, not the engine. Positions are
+// replayed in JavaScript and sent to stock Stockfish as plain FENs; the bot
+// side has no tokens, so the engine only ever sees ordinary chess.
 function positionCmd(ply) { // ply: how many moves to include (default: all)
-  var moves = ply == null ? game.moves : game.moves.slice(0, ply);
-  return "position startpos" + (moves.length ? " moves " + moves.join(" ") : "");
+  var states = llmStates();
+  return "position fen " + LLMRules.fen(states[ply == null ? game.moves.length : Math.min(ply, states.length - 1)]);
 }
 
+// Tokens each side starts with: the room's setting in Duo, otherwise your
+// setting for you and none for the bot (it is plain Stockfish).
+function startTokens() {
+  if (game.duo) { var t = LLMRules.clampTokens(game.duo.tokens); return { w: t, b: t }; }
+  if (game.botMatch) return { w: 0, b: 0 };
+  var mine = tokenSetting();
+  return game.playerColor === "w" ? { w: mine, b: 0 } : { w: 0, b: mine };
+}
+function llmStates() {
+  var states = game.llmStates;
+  if (!states || !states.length) {
+    var first = LLMRules.start(0);
+    first.tok = startTokens();
+    states = game.llmStates = [first];
+  }
+  if (states.length > game.moves.length + 1) states.length = game.moves.length + 1;
+  while (states.length < game.moves.length + 1) {
+    states.push(LLMRules.play(states[states.length - 1], game.moves[states.length - 1]));
+  }
+  return states;
+}
+function positionOf(s) {
+  return {
+    fen: LLMRules.fen(s),
+    xfen: LLMRules.xfen(s),
+    state: s,
+    board: LLMRules.boardMap(s),
+    turn: s.turn,
+    halfmove: s.half,
+    repKey: LLMRules.repKey(s),
+    legal: LLMRules.legal(s),
+    inCheck: LLMRules.inCheck(s, s.turn),
+    tokens: { w: s.tok.w, b: s.tok.b }
+  };
+}
 function refreshPosition() {
-  return engine.request([positionCmd(), "d", "go perft 1", "isready"],
-    function (l) { return l === "readyok"; }
-  ).then(function (lines) {
-    var fen = "", inCheck = false, legal = [];
-    lines.forEach(function (l) {
-      var m;
-      if (l.indexOf("Fen: ") === 0) fen = l.slice(5).trim();
-      else if (l.indexOf("Checkers:") === 0) inCheck = l.slice(9).trim().length > 0;
-      else if ((m = l.match(/^([a-h][1-8][a-h][1-8][qrbn]?): \d+$/))) legal.push(m[1]);
-    });
-    var parts = fen.split(" ");
-    return {
-      fen: fen,
-      board: parseBoard(fen),
-      turn: parts[1],
-      halfmove: Number(parts[4]) || 0,
-      repKey: parts.slice(0, 4).join(" "),
-      legal: legal,
-      inCheck: inCheck
-    };
-  });
+  return Promise.resolve().then(function () { return positionOf(llmStates()[game.moves.length]); });
 }
 
 function formatScore(info, turn) {
@@ -384,6 +405,9 @@ function engineMove() {
     if (token !== game.token) return;
     thinking = false;
     var best = lines[lines.length - 1].split(" ")[1];
+    if (best && best !== "(none)" && pos.legal.indexOf(best) < 0) {
+      best = pos.legal.filter(function (m) { return !LLMRules.kindOf(m); })[0];
+    }
     if (best && best !== "(none)") {
       var profiles = game.botProfiles || (game.botProfiles = []);
       var profile = botMetadata(activeBot);
@@ -467,7 +491,9 @@ function toggleEval() {
 
 // ---------------------------------------------------------------- Game flow
 function snapshot(p, lastMove) {
-  return { fen: p.fen, board: p.board, legal: p.legal, lastMove: lastMove, turn: p.turn, inCheck: p.inCheck };
+  return { fen: p.fen, xfen: p.xfen, tokens: p.tokens, board: p.board,
+    legal: p.legal.filter(function (m) { return !LLMRules.kindOf(m); }),
+    lastMove: lastMove, turn: p.turn, inCheck: p.inCheck };
 }
 
 // Review: step through earlier positions without changing the game.
@@ -500,6 +526,8 @@ function playMove(uci, opts) {
   }
   var token = game.token;
   var before = pos;
+  var kind = LLMRules.kindOf(uci);
+  spellMode = null; spellPiece = null;
   if (pos.turn === game.playerColor) shapes = []; // your move clears your arrows
   game.san.push(toSan(pos, uci));
   game.moves.push(uci);
@@ -520,7 +548,10 @@ function playMove(uci, opts) {
     else if (next.inCheck) game.san[i] += "+";
 
     checkGameOver();
-    if (window.SFSound && game.view === null) SFSound.move(before, uci, next, !!game.over, !game.botMatch && before.turn !== game.playerColor);
+    if (kind && game.view === null) {
+      if (window.LLMFX) { LLMFX.tone(kind); LLMFX.show(kind, uci, boardEl, game.flipped); }
+      if (window.SFSound && game.over) SFSound.play("end");
+    } else if (window.SFSound && game.view === null) SFSound.move(before, uci, next, !!game.over, !game.botMatch && before.turn !== game.playerColor);
     persistGame();
     turnStartedAt = performance.now();
     if (game.over) clearPremoves();
@@ -538,7 +569,7 @@ function checkGameOver() {
     game.over = "Draw by the 50-move rule";
   } else if (game.repKeys.filter(function (k) { return k === pos.repKey; }).length >= 3) {
     game.over = "Draw by threefold repetition";
-  } else if (insufficientMaterial(pos.board)) {
+  } else if (LLMRules.insufficient(pos.state)) {
     game.over = "Draw — insufficient material";
   } else {
     game.over = null;
@@ -618,6 +649,7 @@ function newGame(color, botMatch, silent) {
   thinking = false;
   game.moves = []; game.san = []; game.moveMeta = []; game.over = null;
   game.botProfiles = [];
+  game.llmStates = null; spellMode = null;
   game.historyId = null; game.historyCreatedAt = null; game.historyRevision = 0; game.grades = {};
   playedGradeAudio = Object.create(null);
   pendingFxPopPly = null;
@@ -630,6 +662,7 @@ function newGame(color, botMatch, silent) {
   game.matchBots = botMatch ? { w: findBot($("white-bot").value), b: findBot($("black-bot").value) } : null;
   game.playerColor = color;
   game.flipped = color === "b";
+  game.llmStates = null; llmStates(); // tokens depend on the side you play
   resetClock();
   selected = null;
   $("engine-line").innerHTML = "&nbsp;";
@@ -833,8 +866,28 @@ function runPremove() {
   return true;
 }
 
+// Ordinary moves and glitches (which cost tokens) come from the piece you
+// pick. Spells only appear while that spell is open in the spell book.
 function movesFrom(sq) {
-  return canPremove() ? premoveMoves(sq) : pos.legal.filter(function (m) { return m.slice(0, 2) === sq; });
+  if (canPremove()) return premoveMoves(sq);
+  return pos.legal.filter(function (m) {
+    if (m.slice(0, 2) !== sq || m[1] === "@") return false;
+    var k = LLMRules.kindOf(m);
+    return spellMode ? k === spellMode : !k || !LLMRules.KINDS[k].spell;
+  });
+}
+
+// Spells cast on a square rather than with a piece: square -> move.
+var SQUARE_SPELLS = { demote: 1, shift: 1, evolve: 1, swap: 1, rook: 1, drop: 1, reborn: 1 };
+function spellTargets() {
+  var out = {};
+  if (!spellMode || !SQUARE_SPELLS[spellMode] || !pos || pos.pending || !canMove()) return out;
+  pos.legal.forEach(function (m) {
+    if (LLMRules.kindOf(m) !== spellMode) return;
+    if (m[1] === "@") { if (m[0] === spellPiece) out[m.slice(2, 4)] = m; }
+    else out[m.slice(2, 4)] = m;
+  });
+  return out;
 }
 
 function tryMove(from, to, anchorEl) {
@@ -972,6 +1025,13 @@ boardEl.addEventListener("pointerdown", function (e) {
   var sqEl = e.target.closest(".sq");
   if (!sqEl || (!canMove() && !canPremove()) || e.button > 0) return;
   var sq = sqEl.dataset.sq;
+  if (spellMode && SQUARE_SPELLS[spellMode]) {
+    var cast = spellTargets()[sq];
+    e.preventDefault();
+    if (cast) playMove(cast);
+    else { spellMode = null; spellPiece = null; render(); }
+    return;
+  }
   var piece = (canPremove() ? premoveBoard() : pos.board)[sq];
 
   // Clicking a highlighted target finishes a click-move.
@@ -1154,7 +1214,14 @@ function applyAnims() {
 function render() {
   if (!pos) return;
   var flipped = game.flipped;
-  var dests = selected ? movesFrom(selected).map(function (m) { return m.slice(2, 4); }) : [];
+  var destMoves = selected ? movesFrom(selected) : [];
+  var dests = destMoves.map(function (m) { return m.slice(2, 4); });
+  var destCost = {}; // square -> token cost, when reaching it is a hallucination
+  if (!canPremove() && !spellMode) destMoves.forEach(function (m) {
+    var k = LLMRules.kindOf(m), t = m.slice(2, 4);
+    if (k && !(t in destCost)) destCost[t] = { cost: LLMRules.cost(m), kind: k };
+  });
+  var spellSq = spellTargets();
   var last = pos.lastMove ? [pos.lastMove.slice(0, 2), pos.lastMove.slice(2, 4)] : [];
   var kingSq = null;
   var shown = game.view === null ? null : game.boards[game.view];
@@ -1167,19 +1234,13 @@ function render() {
 
   // While waiting for the engine to confirm a move, show the move already made.
   var board = shown ? shown.board : pos.board;
-  if (!shown && pos.pending && pos.lastMove) {
-    board = Object.assign({}, board);
-    var m = pos.lastMove, from = m.slice(0, 2), to = m.slice(2, 4), p = board[from];
-    var df = FILES.indexOf(to[0]) - FILES.indexOf(from[0]);
-    delete board[from];
-    board[to] = m[4] ? (isWhite(p) ? m[4].toUpperCase() : m[4]) : p;
-    if (p.toUpperCase() === "K" && Math.abs(df) === 2) { // castling: move the rook too
-      var rFrom = (df > 0 ? "h" : "a") + to[1], rTo = (df > 0 ? "f" : "d") + to[1];
-      board[rTo] = board[rFrom];
-      delete board[rFrom];
-    }
-    if (p.toUpperCase() === "P" && df !== 0 && !pos.board[to]) delete board[to[0] + from[1]]; // en passant
+  if (!shown && pos.pending && pos.lastMove && pos.state) {
+    board = LLMRules.boardMap(LLMRules.play(pos.state, pos.lastMove));
   }
+  var shownLast = shown ? shown.lastMove : pos.lastMove;
+  var lastKind = shownLast ? LLMRules.kindOf(shownLast) : null;
+  if (shownLast && shownLast[1] === "@") last = [shownLast.slice(2, 4)];
+  else if (shownLast === "0000") last = [];
 
   // Keep the final queue projection visible even while a played move is
   // awaiting confirmation. Never animate between speculative snapshots.
@@ -1199,7 +1260,7 @@ function render() {
       var rank = flipped ? row + 1 : 8 - row;
       var sq = FILES[file] + rank;
       var cls = "sq " + ((file + rank) % 2 ? "dark" : "light");
-      if (last.indexOf(sq) >= 0) cls += " last";
+      if (last.indexOf(sq) >= 0) cls += " last" + (lastKind ? " glitch" : "");
       if (sq === selected) cls += " sel";
       var queuedAt = game.view === null ? premoves.reduce(function (list, m, i) {
         if (m.slice(2, 4) === sq) list.push(i + 1);
@@ -1207,8 +1268,16 @@ function render() {
       }, []) : [];
       if (queuedAt.length) cls += " premove";
       if (sq === kingSq) cls += " check";
-      if (dests.indexOf(sq) >= 0) cls += " dest" + (board[sq] ? " occupied" : "");
+      if (dests.indexOf(sq) >= 0) cls += " dest" + (board[sq] ? " occupied" : "") + (destCost[sq] ? " token" : "");
+      if (spellSq[sq]) cls += " dest spell" + (board[sq] ? " occupied" : "");
       html += '<div class="' + cls + '" data-sq="' + sq + '" role="gridcell">';
+      if (destCost[sq]) {
+        var info = LLMRules.KINDS[destCost[sq].kind];
+        html += '<span class="tok-cost" title="' + escHtml(info.name + " · " + destCost[sq].cost + (destCost[sq].cost === 1 ? " token" : " tokens")) + '">' + destCost[sq].cost + "</span>";
+      }
+      if (lastKind && last.length && last[last.length - 1] === sq) {
+        html += '<span class="glitch-mark" title="' + escHtml(LLMRules.KINDS[lastKind].name) + '">' + LLMRules.KINDS[lastKind].glyph + "</span>";
+      }
       if (col === 0) html += '<span class="coord rank">' + rank + "</span>";
       if (row === 7) html += '<span class="coord file">' + FILES[file] + "</span>";
       if (board[sq]) {
@@ -1284,6 +1353,7 @@ function render() {
   $("btn-first").disabled = $("btn-prev").disabled = ply <= 0;
   $("btn-next").disabled = $("btn-last").disabled = ply >= live;
   $("evalbar").classList.toggle("flipped", flipped);
+  renderHallucinations(shown || pos);
   syncClock();
   analyse();
 }
@@ -1364,7 +1434,8 @@ function renderMoves() {
     var icon = label ? '<img class="move-grade-list-icon" src="' + BADGE_ROOT + escHtml(key) + '.png" alt="" aria-hidden="true">' : "";
     var textGrade = grade && grade.unavailable ? ' <span class="move-grade" title="Unavailable">Unavailable</span>' : label ? ' <span class="move-grade grade-' + escHtml(key) + '" title="' + escHtml(title) + '" aria-label="' + escHtml(label) + '">' + escHtml(label) + "</span>" : "";
     var outcome = grade && grade.outcome ? ' <span class="outcome-pill ' + escHtml(outcomeClassOf(grade.outcome)) + '" title="' + escHtml(grade.outcome) + '">' + escHtml(grade.outcome) + "</span>" : "";
-    return '<td data-ply="' + (j + 1) + '" class="' + (j === cur ? "current" : "") + '"><span class="move-grade-slot" title="' + escHtml(title || "Grade pending") + '">' + icon + '</span>' + escHtml(game.san[j]) + textGrade + outcome + "</td>";
+    var glitchCls = LLMRules.kindOf(game.moves[j]) ? " glitch-move" : "";
+    return '<td data-ply="' + (j + 1) + '" class="' + (j === cur ? "current" : "") + glitchCls + '"><span class="move-grade-slot" title="' + escHtml(title || "Grade pending") + '">' + icon + '</span>' + escHtml(game.san[j]) + textGrade + outcome + "</td>";
   }
   for (var i = 0; i < game.san.length; i += 2) {
     rows += "<tr><td>" + (i / 2 + 1) + ".</td>" + cell(i) + cell(i + 1) + "</tr>";
@@ -1388,6 +1459,128 @@ function pgn() {
     out += /White wins/.test(game.over) ? "1-0" : /Black wins/.test(game.over) ? "0-1" : "1/2-1/2";
   }
   return out.trim();
+}
+
+// ---------------------------------------------------------------- Hallucinations
+// Tokens you start with in your games against the bot, and the default for
+// new Duo rooms. Each room keeps the count it was created with.
+var TOKENS_KEY = "sharpfish-llm-tokens";
+function tokenSetting() {
+  var el = $("num-tokens"), raw = el ? el.value : null;
+  if (raw === null || raw === "") { try { raw = localStorage.getItem(TOKENS_KEY); } catch (_) { raw = null; } }
+  return raw === null || raw === "" ? LLMRules.DEFAULT_TOKENS : LLMRules.clampTokens(Number(raw));
+}
+window.SFDuoCreateOptions = function () { return { tokens: tokenSetting() }; };
+
+function setupHallucinations() {
+  var input = $("num-tokens");
+  input.max = LLMRules.MAX_TOKENS;
+  input.value = tokenSetting();
+  input.onchange = function () {
+    var n = LLMRules.clampTokens(Number(input.value));
+    input.value = n;
+    try { localStorage.setItem(TOKENS_KEY, String(n)); } catch (_) { /* not remembered */ }
+    // Like the clock: a new count applies at once until the game has begun.
+    if (!game.duo && !game.moves.length && pos && !pos.pending) {
+      game.llmStates = null;
+      pos = positionOf(llmStates()[0]);
+      game.boards = [snapshot(pos, null)];
+      render();
+    }
+  };
+  var book = $("llm-book");
+  Object.keys(LLMRules.KINDS).forEach(function (kind) {
+    var info = LLMRules.KINDS[kind];
+    if (!info.spell) {
+      var li = document.createElement("li");
+      li.innerHTML = '<span class="llm-glyph" aria-hidden="true"></span><span class="llm-name"></span><span class="llm-cost"></span><span class="llm-text"></span>';
+      li.children[0].textContent = info.glyph;
+      li.children[1].textContent = info.name;
+      li.children[2].textContent = info.cost;
+      li.children[3].textContent = info.text;
+      $("llm-legend").appendChild(li);
+      return;
+    }
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "spell";
+    btn.dataset.kind = kind;
+    btn.innerHTML = '<span class="llm-glyph" aria-hidden="true"></span><span class="llm-name"></span><span class="llm-cost"></span>';
+    btn.children[0].textContent = info.glyph;
+    btn.children[1].textContent = info.name;
+    btn.children[2].textContent = info.cost;
+    btn.title = info.name + " · " + info.cost + (info.cost === 1 ? " token" : " tokens") + " — " + info.text;
+    btn.onclick = function () { castSpell(kind); };
+    book.appendChild(btn);
+  });
+}
+
+function spellMoves(kind) {
+  return pos ? pos.legal.filter(function (m) { return LLMRules.kindOf(m) === kind; }) : [];
+}
+function castSpell(kind) {
+  if (!canMove()) return;
+  clearPremoves();
+  if (spellMode === kind) { spellMode = null; spellPiece = null; render(); return; }
+  var moves = spellMoves(kind);
+  if (!moves.length) return;
+  if (kind === "pass") { playMove("0000"); return; }
+  spellMode = kind;
+  spellPiece = null;
+  if (kind === "drop" || kind === "reborn") {
+    var order = kind === "drop" ? ["N", "P"] : ["Q", "R"];
+    spellPiece = order.find(function (p) { return moves.some(function (m) { return m[0] === p; }); });
+  }
+  render();
+}
+
+function renderHallucinations(p) {
+  if (!p || !$("llm-card")) return;
+  var tokens = p.tokens || { w: 0, b: 0 };
+  ["w", "b"].forEach(function (c) {
+    $("llm-count-" + c).textContent = tokens[c];
+    var who = game.duo ? (game.duo.color === c ? "You" : game.duo.color === "v" ? (c === "w" ? "White" : "Black") : "Friend")
+      : game.botMatch ? (c === "w" ? "White" : "Black") : game.playerColor === c ? "You" : "Bot";
+    $("llm-who-" + c).textContent = who;
+    $("llm-side-" + c).classList.toggle("to-move", !game.over && p.turn === c);
+  });
+  var input = $("num-tokens");
+  input.disabled = !!game.duo;
+  if (game.duo && document.activeElement !== input) input.value = LLMRules.clampTokens(game.duo.tokens);
+
+  var live = game.view === null && canMove();
+  var mine = live ? pos.tokens[pos.turn] : 0;
+  $("llm-book").querySelectorAll(".spell").forEach(function (btn) {
+    var kind = btn.dataset.kind;
+    var usable = live && LLMRules.KINDS[kind].cost <= mine && spellMoves(kind).length > 0;
+    btn.disabled = !usable;
+    btn.classList.toggle("active", spellMode === kind);
+    btn.setAttribute("aria-pressed", spellMode === kind);
+  });
+  if (spellMode && !live) { spellMode = null; spellPiece = null; }
+
+  var hint = $("llm-spell-hint"), pieces = $("llm-spell-pieces");
+  pieces.innerHTML = "";
+  pieces.hidden = !(spellMode === "drop" || spellMode === "reborn");
+  if (!pieces.hidden) {
+    (spellMode === "drop" ? ["N", "P"] : ["Q", "R"]).forEach(function (piece) {
+      if (!spellMoves(spellMode).some(function (m) { return m[0] === piece; })) return;
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "spell-piece" + (spellPiece === piece ? " active" : "");
+      b.setAttribute("aria-pressed", spellPiece === piece);
+      b.setAttribute("aria-label", PIECE_NAMES[piece.toLowerCase()]);
+      b.innerHTML = '<img src="' + pieceImg(pos.turn === "w" ? piece : piece.toLowerCase()) + '" alt="">';
+      b.onclick = function () { spellPiece = piece; render(); };
+      pieces.appendChild(b);
+    });
+  }
+  if (spellMode) {
+    var info = LLMRules.KINDS[spellMode];
+    hint.textContent = info.name + ": " + (spellMode === "jet" ? "pick a piece, then where it lands." : "click a highlighted square.") + " Esc cancels.";
+  } else if (game.view === null && !game.over && mine > 0) {
+    hint.textContent = "Numbered targets cost tokens. Spells conjure moves from nowhere.";
+  } else hint.textContent = "";
 }
 
 // ---------------------------------------------------------------- Start
@@ -1443,6 +1636,7 @@ document.addEventListener("keydown", function (e) {
   if (e.key === "Escape") {
     var guideModal = $("grades-guide-modal");
     if (guideModal && !guideModal.hidden) { closeGradesGuide(); return; }
+    spellMode = null; spellPiece = null;
     clearPremoves(); render(); return;
   }
   if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
@@ -1637,6 +1831,7 @@ if ($("grades-guide-modal")) {
     $("status").textContent = "Engine failed to load: " + (e.message || "unknown error");
   };
   renderBots();
+  setupHallucinations();
   engine.request(["uci"], function (l) { return l === "uciok"; }).then(function (lines) {
     var id = lines.find(function (l) { return l.indexOf("id name ") === 0; });
     var name = id ? id.slice(8) : "Engine";

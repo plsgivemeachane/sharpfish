@@ -1,0 +1,113 @@
+/* LLM Chess: hallucination tokens, spell book and their (quiet) effects. */
+:root {
+  --glitch: #bb9af7;
+  --glitch-soft: rgba(187, 154, 247, 0.32);
+}
+
+/* ---- Card */
+.llm-card { display: flex; flex-direction: column; gap: 10px; }
+.llm-start { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.llm-start input {
+  width: 5.5em; padding: 4px 6px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--inset); color: var(--text); font: inherit;
+}
+.llm-start input:disabled { opacity: 0.6; }
+.llm-tokens { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.llm-side {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  border-radius: var(--radius-sm); background: var(--inset); border: 1px solid transparent;
+  transition: border-color 0.2s;
+}
+.llm-side.to-move { border-color: var(--glitch-soft); }
+.llm-who { flex: 1; font-size: 13px; color: var(--muted); }
+.llm-count { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--glitch); }
+
+.llm-book { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px; }
+.spell {
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px; min-height: 32px;
+  border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text); font: inherit; font-size: 12px;
+  cursor: pointer; text-align: left;
+  transition: border-color 0.15s, background 0.15s, opacity 0.15s;
+}
+.spell:hover:not(:disabled) { border-color: var(--glitch-soft); }
+.spell.active { border-color: var(--glitch); background: rgba(187, 154, 247, 0.16); }
+.spell:disabled { opacity: 0.38; cursor: default; }
+.spell:focus-visible, .spell-piece:focus-visible { outline: none; box-shadow: var(--ring); }
+.llm-glyph { width: 1.2em; text-align: center; color: var(--glitch); }
+.llm-name { flex: 1; }
+.llm-cost {
+  min-width: 1.5em; padding: 0 4px; border-radius: 999px; text-align: center;
+  background: var(--inset); color: var(--glitch); font-weight: 700; font-size: 11px;
+}
+.llm-spell-pieces { display: flex; gap: 6px; }
+.spell-piece {
+  width: 40px; height: 40px; padding: 2px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface-2); cursor: pointer;
+}
+.spell-piece.active { border-color: var(--glitch); }
+.spell-piece img { width: 100%; height: 100%; }
+.llm-legend-box summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.llm-legend { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.llm-legend li {
+  display: grid; grid-template-columns: 1.2em 1fr auto; column-gap: 6px; font-size: 12px; align-items: baseline;
+}
+.llm-legend .llm-text { grid-column: 2 / 4; color: var(--faint); }
+
+/* ---- Board */
+.board-row { position: relative; }
+/* Targets that cost tokens: a hollow violet dot instead of the grey one. */
+.sq.dest.token::after {
+  background: radial-gradient(transparent 13%, var(--glitch-soft) 14%, var(--glitch-soft) 21%, transparent 22%);
+}
+.sq.dest.token.occupied::after {
+  background: radial-gradient(transparent 0%, transparent 77%, var(--glitch-soft) 78%);
+}
+.sq.dest.spell::after { background: radial-gradient(var(--glitch-soft) 19%, transparent 20%); }
+.sq.dest.spell.occupied::after {
+  background: none; box-shadow: inset 0 0 0 3px var(--glitch-soft);
+}
+.sq.dest.token:hover::after, .sq.dest.spell:hover::after { background: rgba(187, 154, 247, 0.22); }
+.tok-cost {
+  position: absolute; top: 2px; right: 3px; z-index: 3; pointer-events: none;
+  min-width: 15px; height: 15px; padding: 0 3px; border-radius: 999px;
+  font-size: 10px; line-height: 15px; font-weight: 700; text-align: center;
+  background: rgba(19, 20, 28, 0.72); color: var(--glitch);
+}
+.sq.last.glitch::before { background: rgba(187, 154, 247, 0.34); }
+.glitch-mark {
+  position: absolute; left: 3px; bottom: 2px; z-index: 3; pointer-events: none;
+  font-size: 11px; line-height: 1; color: var(--glitch);
+  text-shadow: 0 0 3px rgba(19, 20, 28, 0.9);
+}
+.moves td.glitch-move { color: var(--glitch); }
+
+/* ---- Effects layer (llm-fx.js) */
+.llm-fx { position: absolute; pointer-events: none; z-index: 5; overflow: hidden; border-radius: 4px; }
+.llm-fx > div { position: absolute; transform: translate(-50%, -50%); will-change: transform, opacity; }
+.llm-fx-wash { background: var(--fx); mix-blend-mode: soft-light; }
+.llm-fx-wash.whole { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; transform: none; }
+.llm-fx-puff { border-radius: 50%; background: radial-gradient(circle, var(--fx) 0%, transparent 65%); }
+.llm-fx-ring { border-radius: 50%; border: 2px solid var(--fx); box-sizing: border-box; }
+.llm-fx-spark {
+  background: var(--fx);
+  clip-path: polygon(50% 0, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0 50%, 42% 42%);
+}
+.llm-fx-slash { height: 3px !important; border-radius: 2px; background: var(--fx); }
+.llm-fx-dot { border-radius: 50%; background: var(--fx); }
+.llm-fx-beam, .llm-fx-trail {
+  height: 2px; transform-origin: 0 50%; margin-top: -1px;
+}
+.llm-fx-beam { background: linear-gradient(90deg, transparent, var(--fx)); box-shadow: 0 0 6px var(--fx); }
+.llm-fx-trail { background: repeating-linear-gradient(90deg, var(--fx) 0 6px, transparent 6px 12px); }
+.llm-fx-chevron {
+  background: var(--fx);
+  clip-path: polygon(0 20%, 50% 70%, 100% 20%, 100% 40%, 50% 90%, 0 40%);
+}
+.llm-fx-shadow { border-radius: 50%; background: radial-gradient(circle, rgba(19, 20, 28, 0.55) 0%, transparent 60%); border: 1px solid var(--fx); }
+.llm-fx-column { background: linear-gradient(0deg, transparent, var(--fx), transparent); width: 60% !important; height: 120% !important; border-radius: 40%; filter: blur(2px); }
+.llm-fx-half { border-radius: 50%; background: conic-gradient(var(--fx) 0 50%, transparent 50% 100%); opacity: 0.6; }
+
+@media (prefers-reduced-motion: reduce) {
+  .llm-side, .spell { transition: none; }
+}

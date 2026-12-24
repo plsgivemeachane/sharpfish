@@ -8,6 +8,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="badges.css">
+<link rel="stylesheet" href="llm.css">
 <!-- Written by make-web.sh: sets window.ENGINE_FILE to the built engine -->
 <script src="engine-file.js"></script>
 </head>
@@ -50,6 +51,27 @@
         <button id="btn-cancel-premoves" class="btn btn-sm" type="button">Cancel premoves</button>
       </div>
     </div>
+
+    <section id="llm-card" class="card llm-card" aria-labelledby="llm-heading">
+      <div class="card-head">
+        <h2 id="llm-heading" class="card-title">Hallucinations</h2>
+        <label class="llm-start">Start with
+          <input id="num-tokens" type="number" min="0" max="1000" step="1" inputmode="numeric" aria-describedby="llm-start-note">
+        </label>
+      </div>
+      <div class="llm-tokens">
+        <div id="llm-side-w" class="llm-side"><span class="side-dot w" aria-hidden="true"></span><span id="llm-who-w" class="llm-who">White</span><span id="llm-count-w" class="llm-count">0</span></div>
+        <div id="llm-side-b" class="llm-side"><span class="side-dot b" aria-hidden="true"></span><span id="llm-who-b" class="llm-who">Black</span><span id="llm-count-b" class="llm-count">0</span></div>
+      </div>
+      <div id="llm-book" class="llm-book" role="group" aria-label="Spell book"></div>
+      <div id="llm-spell-pieces" class="llm-spell-pieces" hidden></div>
+      <div id="llm-spell-hint" class="hint" role="status"></div>
+      <details class="llm-legend-box">
+        <summary>Glitch moves</summary>
+        <ul id="llm-legend" class="llm-legend"></ul>
+      </details>
+      <div id="llm-start-note" class="hint">Tokens for you against the bot (0–1000) and for new Duo rooms. The bot never hallucinates.</div>
+    </section>
 
     <section class="card moves-panel" aria-label="Moves">
       <div class="moves-card">
@@ -234,6 +256,8 @@
 <script src="game-history.js"></script>
 <script src="live-analysis.js"></script>
 <script src="sound.js"></script>
+<script src="llm-rules.js"></script>
+<script src="llm-fx.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
