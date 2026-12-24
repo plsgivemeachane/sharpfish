@@ -15,7 +15,7 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var FILES = "abcdefgh";
-  var PIECE_NAMES = { P: "pawn", N: "knight", B: "bishop", R: "rook", Q: "queen", K: "king" };
+  var PIECE_NAMES = { P: "pawn", N: "knight", B: "bishop", R: "rook", Q: "queen", K: "king", C: "courier" };
   var SHAPE_COLORS = {
     blue: "#2589e8", red: "#882020", purple: "#a855f7", yellow: "#e68f00",
     green: "#57c7a2", engineGreen: "#4cb84a", amber: "#e3aa1c", crimson: "#d8343f", cyan: "#34bfd3"
@@ -266,8 +266,7 @@
   function moveCount() { return state.record && state.record.moves ? state.record.moves.length : 0; }
   function isWhite(p) { return !!p && p === p.toUpperCase(); }
   function pieceAsset(piece) { if (piece === "*") return "pieces/scp096.png"; return "pieces/" + (isWhite(piece) ? "w" : "b") + piece.toUpperCase() + ".svg"; }
-  function isRemorse(record) { return !!(record && record.variant && record.variant.slug === "remorse"); }
-  // Antichess, Crazyhouse and Atomic are analyzed by their own engine (null for the rest).
+  // Games whose rules bind both players are analyzed by their own engine (null for the rest).
   function rulesOf(record) { return record ? SFAnalysis.variantRules(record) : null; }
   function engineName(record) { var rules = rulesOf(record); return rules ? "The " + rules.title + " engine" : "Stockfish"; }
   // Long-lived analyzers are reused only while the engine stays the same.
@@ -460,6 +459,14 @@
       state.record && state.ply > 0 && state.record.moves[state.ply - 1];
     return move ? [originOf(move), move.slice(2, 4)] : [];
   }
+  // Position shown when no puzzle or editor is open.
+  function shownSnap() {
+    var cur = activeNode();
+    return cur ? cur.boardSnap :
+      state.trapPreview ? state.trapPreview.position :
+      state.alternative ? state.alternative.position :
+      state.record && state.record.boards && state.record.boards[state.ply];
+  }
   function checkSquare(board) {
     if (state.editor) return null;
     if (state.puzzle) {
@@ -468,11 +475,7 @@
       var pk = pSnap.turn === "w" ? "K" : "k";
       return Object.keys(board).find(function (s) { return board[s] === pk; }) || null;
     }
-    var cur = activeNode();
-    var snap = cur ? cur.boardSnap :
-      state.trapPreview ? state.trapPreview.position :
-      state.alternative ? state.alternative.position :
-      state.record && state.record.boards && state.record.boards[state.ply];
+    var snap = shownSnap();
     if (!snap || !snap.inCheck) return null;
     var k = snap.turn === "w" ? "K" : "k";
     return Object.keys(board).find(function (s) { return board[s] === k; }) || null;
@@ -506,8 +509,8 @@
     el.getAnimations && el.getAnimations({ subtree: true }).forEach(function (a) { a.cancel(); });
     el.textContent = "";
     var last = lastMoveSquares(), check = checkSquare(board);
-    // Remorse Chess: guilt recorded with the game, so only on its own positions.
-    var remorse = modeKey === "played" && isRemorse(rec) && rec.boards[state.ply] || {};
+    // Remorse Chess: who may not capture.
+    var remorse = !state.editor && !state.puzzle && rulesOf(rec) && rulesOf(rec).guilt && shownSnap() || {};
     for (var row = 0; row < 8; row++) for (var col = 0; col < 8; col++) {
       var file = state.flipped ? 7 - col : col, rank = state.flipped ? row + 1 : 8 - row, sq = FILES[file] + rank;
       var cell = document.createElement("div");
@@ -962,7 +965,7 @@
     $("moves-col-head").hidden = !(hasMoves || hasBranches);
     $("moves-empty").hidden = hasMoves || hasBranches;
     $("moves-empty").textContent = !rec ? "Play any move on the board, paste a PGN, or edit a custom position." :
-      rec.isScratch && rec.startFen ? "From position — play any move on the board to begin analyzing." :
+      rec.isScratch && rec.startFen && !rulesOf(rec) ? "From position — play any move on the board to begin analyzing." :
       rec.isScratch ? "Play any move on the board (White or Black), paste a PGN, or click From position." :
       "This game has no moves.";
     var counts = { w: {}, b: {} }, showGrades = $("grade-toggle").checked;
@@ -1323,13 +1326,11 @@
     $("copy").disabled = !rec;
     var supported = isSupported(rec);
     var rules = rulesOf(rec);
-    var remorse = isRemorse(rec), recorded = !state.alternative && !state.trapPreview && !cur;
-    $("remorse-key").hidden = !remorse || !recorded;
+    $("remorse-key").hidden = !rules || !rules.guilt;
     if (rec) $("board-rules").value = boardKind(rec);
     $("board-rules").disabled = !!state.puzzle;
     $("analysis-context").hidden = !rules && (!rec || !SFAnalysis.snapshotAnalysis(rec));
     $("analysis-context").textContent = rules ? rules.title + " analysis: evaluated by the " + rules.title + " engine and graded with the nine Objective grades." :
-      remorse ? (recorded ? "Evaluation and grades follow ordinary chess and ignore guilt." : "This line follows ordinary chess, so it has no guilt markers.") :
       "Ordinary chess analysis: SCP and custom move restrictions are ignored.";
     $("eval-toggle").closest("label").querySelector(".field-note").textContent = rules ? rules.title + " engine" : "stock Stockfish";
     ["grading-style", "special-toggle"].forEach(function (id) { $(id).closest("label").hidden = !!rules; });
@@ -1546,7 +1547,7 @@
     renderControls();
     try {
       var projected = SFAnalysis.snapshotAnalysis(rec), before = projected ? await analyzer.recordPosition(rec, ply - 1) : rec.boards[ply - 1];
-      var moves = projected ? [move] : rec.moves.slice(0, ply - 1).concat(move), startFen = projected ? before.fen : rec.startFen;
+      var moves = projected ? [move] : rec.moves.slice(0, ply - 1).concat(move), startFen = projected ? before.fen : SFAnalysis.startFenOf(rec);
       var position = await analyzer.position(startFen, moves);
       if (token !== state.alternativeToken || rec !== state.record || ply !== state.ply) return;
       if (!alternativeGrade() || alternativeGrade().bestMove !== move) { clearAlternative(); renderControls(); return; }
@@ -1594,7 +1595,7 @@
       var position = null;
       try {
         var moves = projected ? [baitMove] : rec.moves.slice(0, ply).concat(baitMove);
-        var startFen = projected ? afterPos.fen : rec.startFen;
+        var startFen = projected ? afterPos.fen : SFAnalysis.startFenOf(rec);
         position = await analyzer.position(startFen, moves);
       } catch (_) {
         // Pure-JS fallback so synthetic trap tests work even without a live WASM worker reply.
@@ -1951,7 +1952,7 @@
     try {
       var projected = SFAnalysis.snapshotAnalysis(rec);
       var moves = projected ? [uci] : rec.moves.slice(0, item.index).concat(uci);
-      var startFen = projected ? before.fen : rec.startFen;
+      var startFen = projected ? before.fen : SFAnalysis.startFenOf(rec);
       var posAfter = await analyzer.position(startFen, moves);
       var candRec = projected
         ? { variant: rec.variant, moves: moves, boards: [before, posAfter] }
@@ -2039,7 +2040,7 @@
       moveIndex: branchPly + path.length - 1,
       evalPly: branchPly + path.length,
       record: {
-        startFen: rec.startFen, variant: rec.variant,
+        startFen: SFAnalysis.startFenOf(rec), variant: rec.variant,
         moves: rec.moves.slice(0, branchPly).concat(pathMoves),
         san: (rec.san || []).slice(0, branchPly).concat(pathSan),
         boards: rec.boards.slice(0, branchPly + 1).concat(pathBoards)
@@ -2451,7 +2452,7 @@
         // Only the variant engine knows the resulting position and its legal moves.
         var mainEpoch = state.epoch; state.varPending = true;
         try {
-          afterMain = await sharedAnalyzer("varAnalyzer", rec).position(rec.startFen, rec.moves.concat(uci));
+          afterMain = await sharedAnalyzer("varAnalyzer", rec).position(SFAnalysis.startFenOf(rec), rec.moves.concat(uci));
           afterMain.san = SFAnalysis.sanCore(beforeMain, uci) + SFAnalysis.moveSuffix(afterMain);
         } catch (err) {
           if (err.name !== "AbortError") setError("Could not play that move: " + (err.message || err));
@@ -2525,7 +2526,7 @@
         var line = prefixMoves.concat(m);
         var after = projected
           ? await analyzer.position(baseSnap.fen, line)
-          : ((!rulesOf(rec) && stepSnapPureJs(prevSnap, m)) || await analyzer.position(rec.startFen, rec.moves.slice(0, branchPly).concat(line)));
+          : ((!rulesOf(rec) && stepSnapPureJs(prevSnap, m)) || await analyzer.position(SFAnalysis.startFenOf(rec), rec.moves.slice(0, branchPly).concat(line)));
         if (epoch !== state.epoch || rec !== state.record) return;
         shownBefore = prevSnap;
         parentNode = parentNode
@@ -2881,13 +2882,13 @@
     var rules = SFAnalysis.rulesFor(kind);
     if (kind === "chess960") { await openScratchBoard(SFAnalysis.chess960Start(Math.floor(Math.random() * 960)), "Chess960 board"); return; }
     if (!rules) { await openScratchBoard(SFAnalysis.START_FEN, "Analysis board"); return; }
-    var epoch = state.epoch;
+    var epoch = state.epoch, startFen = rules.couriers ? SFAnalysis.courierStart() : null;
     var variant = { slug: rules.slug, title: rules.title, path: "/variants/" + rules.slug + "/", supported: true };
-    var start = await sharedAnalyzer("varAnalyzer", { variant: variant }).position(null, []);
+    var start = await sharedAnalyzer("varAnalyzer", { variant: variant }).position(startFen, []);
     if (epoch !== state.epoch) return; // another game was opened meanwhile
     if (state.editor) { state.editor = null; $("position-editor").hidden = true; }
     if (location.search) history.replaceState(null, "", location.pathname);
-    await openRecord({ id: "scratch-" + (++scratchSeq), isScratch: true, startFen: null, variant: variant,
+    await openRecord({ id: "scratch-" + (++scratchSeq), isScratch: true, startFen: startFen, variant: variant,
       headers: { Event: rules.title + " board", White: "White", Black: "Black" },
       moves: [], san: [], boards: [start], grades: {}, moveMeta: {}, result: "*" });
   }
@@ -3171,6 +3172,10 @@
           if (!board) break;
           // Only used to tell apart two pieces that reach the same square.
           next = { board: board, turn: turn, rules: pos.rules, legal: SFAnalysis.generateLegalMoves(board, turn, "-", "-") };
+          if (rules.guilt) {
+            Object.assign(next, SFAnalysis.guiltAfter(pos, pv[i]));
+            next.legal = next.legal.filter(function (m) { return !next.board[m.slice(2, 4)] || next.guilty.indexOf(m.slice(0, 2)) < 0; });
+          }
         }
       } catch (_) { break; }
       out.push({ uci: pv[i], san: san, number: pos.turn === "w" ? number + "." : i ? "" : number + "…" });
@@ -3452,7 +3457,7 @@
     if (SFAnalysis.snapshotAnalysis(rec)) headers.Variant = rec.variant.slug;
     if (rulesOf(rec)) headers.Variant = rulesOf(rec).pgn || rulesOf(rec).title;
     if (SFAnalysis.isChess960(rec)) headers.Variant = "Chess960";
-    if (rec.startFen) { headers.SetUp = "1"; headers.FEN = rec.startFen; }
+    if (SFAnalysis.startFenOf(rec)) { headers.SetUp = "1"; headers.FEN = SFAnalysis.startFenOf(rec); }
     Object.keys(headers).forEach(function (key) { if (headers[key] != null) out += "[" + key + " " + JSON.stringify(String(headers[key])) + "]\n"; });
     if (out) out += "\n";
     var initial = SFAnalysis.startOf(rec), offset = initial.turn === "b" ? 1 : 0;
