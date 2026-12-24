@@ -1416,7 +1416,7 @@ function renderMoves() {
 }
 
 function pgn() {
-  var out = SFAnalysis.snapshotAnalysis({ variant: variantInfo() }) ? '[Variant "' + variantInfo().slug + '"]\n\n' : "";
+  var out = '[Variant "' + analysisRules().title + '"]\n\n';
   game.san.forEach(function (s, i) {
     out += (i % 2 === 0 ? (i / 2 + 1) + ". " : "") + s + " ";
     if (variantInfo().slug === "remorse") {

@@ -74,7 +74,7 @@ async function run() {
     assert.equal(overlap, false, "guilt marker must not collide with the move grade badge");
     await page.evaluate(() => viewPly(game.boards.length - 1));
     const stock = await page.evaluate(() => stockCommands.filter(command => command.startsWith("position ")));
-    assert(stock.length > 0 && stock.every(command => command.startsWith("position fen ") && !command.includes("guilt=")));
+    assert.deepEqual(stock, [], "Remorse grades itself; stock Stockfish knows no guilt");
     await page.locator("#analyze-link").click();
     await page.waitForFunction(() => document.querySelectorAll("#moves li").length === 4);
     await page.locator("#last").click();
@@ -92,7 +92,7 @@ async function run() {
       assert((await pawn.locator(".remorse-mark").boundingBox()).width >= 17, "analysis marker too small at " + width);
     }
     assert.deepEqual(errors, []);
-    console.log("PASS Remorse board, guilt, undo, flip, saved replay, mobile layout and stock grading");
+    console.log("PASS Remorse board, guilt, undo, flip, saved replay, mobile layout and own-engine grading");
   } finally {
     await browser.close();
   }
