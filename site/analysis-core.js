@@ -2370,6 +2370,12 @@
     try {
       fields[2] = fields[3] = "-";
       var parsed = parseBoard(fields.join(" ")), board = parsed.board;
+      // Drops can exceed ordinary chess limits, which stock Stockfish rejects.
+      ["w", "b"].forEach(function (side) {
+        var own = Object.values(board).filter(function (p) { return (p === p.toUpperCase()) === (side === "w"); });
+        if (own.length > 16 || own.filter(function (p) { return p.toUpperCase() === "P"; }).length > 8)
+          fail((side === "w" ? "White" : "Black") + " has more pieces than ordinary chess allows");
+      });
       var rights = { K: ["e1", "K", "h1", "R"], Q: ["e1", "K", "a1", "R"], k: ["e8", "k", "h8", "r"], q: ["e8", "k", "a8", "r"] };
       fields[2] = Object.keys(rights).filter(function (right) {
         var required = rights[right];
