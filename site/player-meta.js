@@ -203,7 +203,9 @@
     var info = declared(rec, color);
     var nameEl = tag.querySelector(".tag-name");
     var key = [recordKey(rec), color, info.name, info.elo, info.title, info.image, info.chessCom].join("|");
-    var edit = child(tag, "tag-edit", (tag.querySelector(".tag-material") || null));
+    // Rating and edit button sit right after the name, whatever follows it.
+    var rating = child(tag, "tag-rating", nameEl.nextSibling);
+    var edit = child(tag, "tag-edit", rating.nextSibling);
     if (!edit.dataset.ready) {
       edit.dataset.ready = "1";
       edit.type = "button";
@@ -220,7 +222,6 @@
     if (form) closeForms();
 
     var title = child(tag, "tag-title", nameEl);
-    var rating = child(tag, "tag-rating", edit);
     title.textContent = info.title || "";
     title.hidden = !info.title;
     rating.textContent = info.elo ? "(" + info.elo + ")" : "";
