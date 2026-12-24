@@ -1,15 +1,15 @@
-/* Dedicated Move Guide Book page. Shares Sharpfish's deep-sea palette & board colors. */
+/* Dedicated Move Guide Book page. Shares Sharpfish's Tokyo Night palette & board colors. */
 :root {
   color-scheme: dark;
-  --bg: #04162b; --bg-top: #0d3a5e; --bg-mid: #072443; --bg-deep: #020a17; --glow: rgba(110, 190, 235, 0.22);
-  --surface: rgba(10, 34, 60, 0.84); --surface-2: rgba(20, 54, 88, 0.9); --surface-3: rgba(28, 68, 106, 0.95);
-  --inset: rgba(2, 12, 26, 0.5);
-  --text: #e3f0fa; --muted: #8fb0c9; --faint: #6a8aa4;
-  --border: rgba(120, 180, 225, 0.16); --border-strong: rgba(120, 180, 225, 0.3);
-  --accent: #1fa3b8; --accent-hi: #34bfd3; --accent-text: #ffffff;
+  --bg: #1a1b26; --bg-top: #24283b; --bg-mid: #1a1b26; --bg-deep: #13141c; --glow: rgba(125, 207, 255, 0.2);
+  --surface: rgba(36, 40, 59, 0.84); --surface-2: rgba(47, 53, 79, 0.92); --surface-3: rgba(57, 65, 98, 0.96);
+  --inset: rgba(19, 20, 28, 0.5);
+  --text: #c0caf5; --muted: #a9b1d6; --faint: #6b75a3;
+  --border: rgba(122, 162, 247, 0.18); --border-strong: rgba(122, 162, 247, 0.34);
+  --accent: #618cf0; --accent-hi: #7aa2f7; --accent-text: #0f1220;
   --radius: 12px; --radius-sm: 8px; --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-hi);
-  --sq-light: #d3e2ec; --sq-dark: #5a7f9f; --last-move: rgba(70, 205, 225, 0.4);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 8, 20, 0.4);
+  --sq-light: #d5dcf5; --sq-dark: #565f89; --last-move: rgba(122, 162, 247, 0.4);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(8, 9, 16, 0.45);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -47,14 +47,14 @@ button, input { font: inherit; }
   color: var(--text); cursor: pointer; text-decoration: none;
   transition: background-color 0.15s, border-color 0.15s, transform 0.05s;
 }
-.btn:hover:not(:disabled) { background: var(--surface-3); border-color: rgba(140, 200, 240, 0.45); }
+.btn:hover:not(:disabled) { background: var(--surface-3); border-color: rgba(122, 162, 247, 0.48); }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn.primary {
   background: linear-gradient(180deg, var(--accent-hi), var(--accent)); border-color: transparent; color: var(--accent-text);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 4px 14px rgba(31, 163, 184, 0.28);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 4px 14px rgba(97, 140, 240, 0.3);
 }
-.btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, #47cde0, var(--accent-hi)); }
+.btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, #93b6ff, var(--accent-hi)); }
 .btn.btn-sm { min-height: 32px; padding: 5px 11px; font-size: 12.5px; }
 
 .card {
@@ -84,7 +84,7 @@ button, input { font: inherit; }
   transition: background-color 0.14s, color 0.14s, border-color 0.14s;
 }
 .filter-pill:hover, .cat-pill:hover { background: var(--surface-2); color: var(--text); }
-.filter-pill.active, .cat-pill.active { background: var(--accent); border-color: var(--accent-hi); color: #fff; }
+.filter-pill.active, .cat-pill.active { background: var(--accent); border-color: var(--accent-hi); color: var(--accent-text); }
 .guide-count {
   margin-left: auto; font-size: 12px; font-weight: 700; color: var(--muted);
   padding: 3px 10px; border-radius: 999px; background: var(--inset); border: 1px solid var(--border);
@@ -134,7 +134,7 @@ button, input { font: inherit; }
 .req-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .req-chip {
   font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
-  background: rgba(20, 54, 88, 0.72); border: 1px solid var(--border-strong); color: #cde7f5;
+  background: rgba(47, 53, 79, 0.78); border: 1px solid var(--border-strong); color: #c0caf5;
 }
 .entry-tip { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.42; }
 .entry-tip strong { color: var(--text); }
