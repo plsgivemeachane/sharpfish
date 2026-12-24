@@ -201,6 +201,8 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; }
 .board-tools #trap-move:not([hidden]) { border-color: rgba(234, 179, 8, 0.55); color: #fde68a; }
 .board-tools #trap-move[aria-pressed="true"] { background: rgba(234, 179, 8, 0.22); border-color: #eab308; color: #fff7d6; }
 .alternative-status { margin: 8px 0 0; min-height: 1.45em; }
+.top-move-status { margin: 6px 0 0; }
+.top-move-status strong { color: #2589e8; }
 
 /* ---------- Board Editor ("From position") ---------- */
 .editor-card {
