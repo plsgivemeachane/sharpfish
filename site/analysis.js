@@ -11,6 +11,7 @@
   var FX_KEY = "sharpfish.gradeFx";
   var ARROWS_KEY = "sharpfish.tacticalArrows";
   var LINES_KEY = "sharpfish.engineLines";
+  var TOP_MOVE_KEY = "sharpfish.topMove";
 
   var $ = function (id) { return document.getElementById(id); };
   var FILES = "abcdefgh";
@@ -66,14 +67,14 @@
     lifeline:       "Defensive only-move that saves a collapsing position (gap >= 2.0 pawns).",
     great:          "Critical only-move with a sharp gap (>= 1.25 pawns) over the second-best move.",
     flex:           "Flashy sound sacrifice while already up more than a rook (+5 material).",
-    blorn:          "Blunder + Brilliant: unsound sacrifice that tricks shallow search or has only 1 hard refutation.",
+    blorn:          "Blunder + Brilliant: unsound sacrifice that tricks shallow search or has only 1 hard refutation (one few humans find, per Maia when on).",
     double_blorn:   "2-ply retrospective: counter-Blorn immediately following your opponent's Blorn!",
-    tricky:         "Not objectively best, yet creates a steep >= 1.8 pawn cliff where natural replies lose.",
+    tricky:         "Not objectively best, yet creates a steep >= 1.8 pawn cliff where natural replies lose (or that Maia predicts humans fall for).",
     swindle:        "2-ply retrospective: dead lost (<= -3.0), plays a sharp try, opponent flips the game.",
     stalemate_trap: "Down >= 5 pawns of material, sacrifices pieces to force or bait stalemate.",
     miss:           "Had a winning position (>= +2.5 or mate), dropped the win yet stayed roughly equal.",
     poisoned:       "Tempting natural capture that turns out to be a Blunder or Disaster.",
-    cheap_shot:     "Losing move threatening mate-in-1 when opponent has an easy refutation.",
+    cheap_shot:     "Losing move threatening mate-in-1 when opponent has an easy refutation (that most humans find, per Maia when on).",
     botez_gambit:   "Hangs your Queen outright to a trivial 1-move capture with no compensation.",
     mouse_slip:     "King steps 1 square toward castling or slider stops 1 square short, dropping >= 3.0 pawns.",
     reverse_uno:    "Had a forced mate for you and instead handed a forced mate to your opponent.",
@@ -123,6 +124,7 @@
     shapes: [], drawing: null,
     alternative: null, alternativeAnalyzer: null, alternativeToken: 0, alternativePending: false,
     trapPreview: null, trapAnalyzer: null, trapToken: 0, trapPending: false,
+    topMove: readStorage(TOP_MOVE_KEY, "0") === "1", topLine: null,
     puzzle: null, puzzleAnalyzer: null, puzzleToken: 0,
     mainBranches: Object.create(null), nodeById: Object.create(null),
     activeNodeId: null, lastActiveNodeId: null,
@@ -288,6 +290,21 @@
 
   function validGrade(record, index, grade) {
     return !!(window.SFAnalysis && SFAnalysis.isValidGrade(grade, record, index, window.STOCK_ENGINE_FILE, specialOn(), analysisTime()));
+  }
+  // Optional Maia human model: only a model that is already loaded is used, so grading never waits on a download.
+  function maiaProvider() { return window.SFMaiaClient ? SFMaiaClient.provider() : null; }
+  function activeHumanModel() { return window.SFMaiaClient ? SFMaiaClient.activeModel() : null; }
+  // A displayable grade is "current" unless the human model is ready and the grade lacks it (upgrade only).
+  function currentGrade(record, index, grade) {
+    if (!validGrade(record, index, grade)) return false;
+    var active = activeHumanModel();
+    return !active || SFAnalysis.isValidGrade(grade, record, index, window.STOCK_ENGINE_FILE, specialOn(), analysisTime(), active);
+  }
+  function nodeNeedsGrade(node) {
+    if (!node.grade) return true;
+    var active = activeHumanModel();
+    if (!active || node.humanTried === active || node.grade.unavailable || !node.grade.config) return false;
+    return (node.grade.config.humanModel || null) !== SFAnalysis.humanModelFor(state.record, active);
   }
   function hasReclassifiableData(grade) {
     return !!(grade && !grade.unavailable && (
@@ -651,6 +668,8 @@
     if (state.alternative) list = list.concat({ from: originOf(state.alternative.move), to: state.alternative.move.slice(2, 4), color: "green" });
     var hovered = linesOn() && state.lines && state.lines.rows[state.linesHover], first = hovered && hovered.moves[0];
     if (first) list = list.concat({ from: originOf(first.uci), to: first.uci.slice(2, 4), color: "cyan", kind: "line" });
+    var top = shownTopMove();
+    if (top) list = list.concat({ from: originOf(top), to: top.slice(2, 4), color: "blue", opacity: 0.85, kind: "top-move" });
     svg.innerHTML = list.map(shapeSvg).join("");
   }
   function clearShapes() { state.shapes = []; state.drawing = null; drawShapes(); }
@@ -1324,6 +1343,11 @@
     alternativeButton.setAttribute("aria-pressed", String(!!state.alternative));
     alternativeButton.title = state.alternative ? "Return to the recorded move" : "Show the engine's alternative to the recorded move";
 
+    var topBtn = $("top-move");
+    topBtn.disabled = !engineReady();
+    topBtn.textContent = state.topMove ? "Hide top move" : "Top move";
+    topBtn.setAttribute("aria-pressed", String(state.topMove));
+    if ($("top-move-status").hidden === topMoveOn()) { renderTopMove(); drawShapes(); }
     var trapBtn = $("trap-move"), tg = trapGrade();
     var showTrap = !state.puzzle && (!!state.trapPreview || state.trapPending || !!tg);
     trapBtn.hidden = !showTrap;
@@ -1332,7 +1356,7 @@
     trapBtn.setAttribute("aria-pressed", String(!!state.trapPreview));
     trapBtn.title = state.trapPreview ? "Return to the recorded move" : "Preview the tempting bait reply and its punishment";
 
-    var remaining = rec && supported && $("grade-toggle").checked && rec.moves.some(function (_, i) { return !validGrade(rec, i, rec.grades && rec.grades[i]); });
+    var remaining = rec && supported && $("grade-toggle").checked && rec.moves.some(function (_, i) { return !currentGrade(rec, i, rec.grades && rec.grades[i]); });
     var evaluating = state.evalBusy || !!state.evalTimer;
     var resume = !state.grading && !evaluating && state.paused && remaining;
     $("cancel").textContent = resume ? "Resume grading" : state.grading ? "Stop grading" : evaluating ? "Stop evaluation" : "Stop";
@@ -1594,6 +1618,10 @@
       var statusText = "Trap preview: if opponent plays " + baitSan;
       if (punishSan) statusText += ", punish with " + punishSan + "!";
       if (trap.baitLossCp) statusText += " (drops ~" + (trap.baitLossCp / 100).toFixed(1) + " pawns)";
+      if (Number.isFinite(trap.baitProb) && trap.humanElo) {
+        var pct = trap.baitProb * 100, pctText = pct < 1 ? "<1" : pct >= 10 ? Math.round(pct) : pct.toFixed(1).replace(/\.0$/, "");
+        statusText += " · Maia: ~" + pctText + "% of " + trap.humanElo + "-rated players play " + baitSan;
+      }
       $("alternative-status").textContent = statusText;
       render();
       if (window.SFSound && afterPos) SFSound.move(afterPos, baitMove, position);
@@ -2524,10 +2552,10 @@
   function nextUngradedNode() {
     // Prioritize the node currently on screen first, then remaining tree nodes.
     var cur = activeNode();
-    if (cur && !cur.grade) return cur;
+    if (cur && nodeNeedsGrade(cur)) return cur;
     var all = allBranchNodes();
     for (var i = 0; i < all.length; i++) {
-      if (!all[i].grade) return all[i];
+      if (nodeNeedsGrade(all[i])) return all[i];
     }
     return null;
   }
@@ -2545,10 +2573,11 @@
         var node = nextUngradedNode();
         if (!node) break;
         var built = buildNodeRecord(node), grade;
+        node.humanTried = activeHumanModel(); // one upgrade attempt per node, even if the model yields nothing
         try {
           grade = await analyzer.grade(built.record, built.moveIndex, {
             specialMoves: specialOn(), difficulty: true, movetime: analysisTime(),
-            style: currentStyle(), targetElo: currentTargetElo(), moveMeta: null
+            style: currentStyle(), targetElo: currentTargetElo(), moveMeta: null, maia: maiaProvider()
           });
         } catch (err) {
           if (err.name === "AbortError") return;
@@ -3029,7 +3058,40 @@
   }
 
   // ------------------------------------------------------------ Evaluation
-  function evalOn() { return !!state.record && isSupported(state.record) && $("eval-toggle").checked && !!window.SFAnalysis && !state.puzzle && !state.editor; }
+  function engineReady() { return !!state.record && isSupported(state.record) && !!window.SFAnalysis && !state.puzzle && !state.editor; }
+  function evalOn() { return engineReady() && $("eval-toggle").checked; }
+  // "Top move" shares the eval search, so it also runs that search when the eval bar is off.
+  function topMoveOn() { return state.topMove && engineReady(); }
+  function searchOn() { return evalOn() || topMoveOn(); }
+  function shownTopMove() {
+    return topMoveOn() && state.topLine && isValidUci(state.topLine.move) ? state.topLine.move : null;
+  }
+  function setTopLine(e, record, ply, partial) {
+    var pv = e && Array.isArray(e.pv) ? e.pv : [];
+    state.topLine = { move: pv[0] || null, line: formatPvSan(record, ply, pv), score: e.scoreText || "", depth: e.depth || 0, partial: !!partial };
+    drawShapes(); renderTopMove();
+  }
+  function renderTopMove(message) {
+    var el = $("top-move-status"); if (!el) return;
+    el.hidden = !topMoveOn();
+    if (el.hidden) return;
+    el.textContent = "";
+    var t = state.topLine;
+    if (message) { el.textContent = message; return; }
+    if (!t) { el.textContent = "Finding Stockfish's top move…"; return; }
+    if (!t.move) { el.textContent = t.score === "Checkmate" ? "Checkmate: no moves left." : "No legal moves."; return; }
+    var moves = t.line.split(" ");
+    el.append("Top move: ");
+    var strong = document.createElement("strong"); strong.textContent = moves[0] || t.move; el.append(strong);
+    el.append(" (" + t.score + (t.depth ? ", depth " + t.depth : "") + (t.partial ? "…" : "") + ")");
+    if (moves.length > 1) el.append(" · line " + t.line);
+  }
+  function toggleTopMove() {
+    state.topMove = !state.topMove;
+    writeStorage(TOP_MOVE_KEY, state.topMove ? "1" : "0");
+    if (state.topMove && !state.evalBusy && !state.topLine) scheduleEval(true);
+    drawShapes(); renderTopMove(); renderControls();
+  }
   function showEval(visible) { $("evalbar").classList.toggle("off", !visible); $("eval-readout").classList.toggle("off", !visible); }
   function stopEval() {
     clearTimeout(state.evalTimer); state.evalTimer = 0; state.evalToken++;
@@ -3038,9 +3100,10 @@
   }
   function scheduleEval(immediate) {
     stopEval();
-    state.lines = null; state.linesPressed = false; drawShapes();
-    if (!evalOn()) { showEval(false); renderControls(); return; }
-    showEval(true);
+    state.lines = null; state.linesPressed = false;
+    state.topLine = null; drawShapes(); renderTopMove();
+    showEval(evalOn());
+    if (!searchOn()) { renderControls(); return; }
     $("eval-readout").classList.add("pending"); $("eval-label").textContent = "…"; $("eval-detail").textContent = "Evaluating";
     state.evalTimer = setTimeout(function () { state.evalTimer = 0; evaluatePosition(); }, immediate ? 0 : 60);
     renderControls();
@@ -3056,7 +3119,7 @@
     $("eval-readout").classList.toggle("black-better", cp < 0);
   }
   async function evaluatePosition() {
-    if (!evalOn()) return;
+    if (!searchOn()) return;
     var token = ++state.evalToken, epoch = state.epoch, ply = state.ply, target = state.alternative ? state.alternative.record : state.record;
     var cur = activeNode();
     if (cur) {
@@ -3070,18 +3133,19 @@
       if (token !== state.evalToken || epoch !== state.epoch) return;
       var live = function (e) {
         if (token !== state.evalToken || epoch !== state.epoch) return;
-        showEvaluation(e, true);
+        showEvaluation(e, true); setTopLine(e, target, ply, true);
         if (e.complete) showLines(e, base);
       };
       var e = await evalAnalyzer.evaluate(target, ply, { movetime: analysisTime(), multiPV: Math.max(1, lineCount()), onProgress: live });
       if (token !== state.evalToken || epoch !== state.epoch) return;
-      showEvaluation(e, false); showLines(e, base);
+      showEvaluation(e, false); setTopLine(e, target, ply, false); showLines(e, base);
     } catch (err) {
       if (token === state.evalToken && epoch === state.epoch && err.name !== "AbortError") {
         $("eval-label").textContent = "—"; $("eval-detail").textContent = "Unavailable";
         $("eval-readout").classList.remove("pending"); $("eval-readout").title = err.message;
         $("evalbar").classList.add("off");
         state.lines = { rows: [], note: "Unavailable for this position" }; renderLines();
+        renderTopMove("Top move unavailable for this position.");
         if (err.name !== "AnalysisUnavailableError") setError("Evaluation could not finish: " + err.message);
       }
     } finally {
@@ -3217,7 +3281,7 @@
     try {
       for (var i = 0; i < rec.moves.length; i++) {
         if (!current()) break;
-        if (validGrade(rec, i, rec.grades && rec.grades[i])) continue;
+        if (currentGrade(rec, i, rec.grades && rec.grades[i])) continue;
         $("progress").textContent = "Grading move " + (i + 1) + " / " + rec.moves.length + "…";
         var grade;
         var meta = rec.moveMeta && rec.moveMeta[i] || null;
@@ -3229,7 +3293,8 @@
               movetime: movetime,
               style: currentStyle(),
               targetElo: currentTargetElo(),
-              moveMeta: meta
+              moveMeta: meta,
+              maia: maiaProvider()
             });
             break;
           } catch (err) {
@@ -3287,6 +3352,7 @@
   window.SFReviewHooks = {
     setGrade: SFReviewSetGrade,
     displayGrade: function (index) { return state.displayGrades && state.displayGrades[index] || null; },
+    storedGrade: function (index) { return state.record && state.record.grades && state.record.grades[index] || null; },
     insights: function () { return state.insights; },
     puzzle: function () { return state.puzzle ? { idx: state.puzzle.idx, count: state.puzzle.list.length, solved: state.puzzle.solved } : null; },
     openGuide: openGradesGuide,
@@ -3296,6 +3362,7 @@
         ply: state.ply, flipped: state.flipped, shapes: state.shapes.slice(), grading: state.grading,
         style: currentStyle(), targetElo: currentTargetElo(), gradeFx: gradeFxOn(),
         trapPreview: !!state.trapPreview, puzzleActive: !!state.puzzle,
+        topMove: shownTopMove(), topLine: state.topLine ? Object.assign({}, state.topLine) : null,
         editorActive: !!state.editor,
         isScratch: !!(state.record && state.record.isScratch),
         startFen: state.record && state.record.startFen || null,
@@ -3403,9 +3470,47 @@
     return (out + (rec.result || "*")).trim();
   }
 
+  // ------------------------------------------------------------ Human trap model (Maia 3)
+  function maiaStatusText(st) {
+    if (!st.enabled) return "";
+    if (!st.supported) return "Not supported in this browser; grading uses Stockfish only.";
+    if (st.state === "loading") {
+      if (!st.total) return "Loading human model…";
+      return "Downloading human model… " + Math.round(100 * st.loaded / st.total) + "% of " + (st.total / 1048576).toFixed(1) + " MB";
+    }
+    if (st.state === "ready") return st.cached ? "Human model ready (cached)." : "Human model ready (downloaded and cached).";
+    if (st.state === "failed") return "Human model unavailable (" + (st.error || "error") + "); grading uses Stockfish only.";
+    return "Human model will load when grading starts.";
+  }
+  function bindMaiaToggle() {
+    var toggle = $("maia-toggle"), badge = $("maia-status");
+    if (!toggle || !window.SFMaiaClient) { if (toggle) toggle.closest("label").hidden = true; return; }
+    toggle.checked = SFMaiaClient.enabled();
+    var wasReady = false;
+    function show(st) {
+      var text = maiaStatusText(st);
+      badge.hidden = !text; badge.textContent = text;
+      badge.dataset.state = st.state;
+      var ready = st.state === "ready" && st.enabled;
+      if (ready && !wasReady && $("grade-toggle").checked) { gradeAll(); gradeVariation(); } // upgrade Stockfish-only grades
+      wasReady = ready;
+    }
+    SFMaiaClient.onStatus(show);
+    show(SFMaiaClient.status());
+    toggle.onchange = function () {
+      SFMaiaClient.setEnabled(this.checked);
+      if (!this.checked) renderControls();
+    };
+    if (SFMaiaClient.enabled() && $("grade-toggle").checked) SFMaiaClient.load();
+  }
+  $("grade-toggle").addEventListener("change", function () {
+    if (this.checked && window.SFMaiaClient && SFMaiaClient.enabled()) SFMaiaClient.load();
+  });
+
   // ------------------------------------------------------------ Controls & Preferences
   if (window.SFSound) SFSound.bindToggle($("sound-toggle"));
   $("special-toggle").checked = readStorage(SPECIAL_KEY, "1") !== "0";
+  bindMaiaToggle();
   var savedTime = readStorage(TIME_KEY, "2000");
   if (["1000", "2000", "5000", "10000", "30000"].includes(savedTime)) $("analysis-time").value = savedTime;
   var savedStyle = readStorage(STYLE_KEY, "spicy");
@@ -3501,6 +3606,7 @@
   $("setup-position").onclick = function () { if (state.editor) exitEditorMode(); else enterEditorMode(); };
   $("alternative-move").onclick = toggleAlternative;
   $("trap-move").onclick = toggleTrapPreview;
+  $("top-move").onclick = toggleTopMove;
 
   // Board Editor ("From position") controls
   $("editor-start").onclick = function () { loadFenIntoEditor(SFAnalysis.START_FEN, false); };
@@ -3617,6 +3723,7 @@
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && state.undo && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); undoDelete(); return; }
     if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.key === "f" || e.key === "F") { $("flip").click(); return; }
+    if ((e.key === "t" || e.key === "T") && !$("top-move").disabled) { toggleTopMove(); return; }
     if (state.puzzle || state.editor) return;
     if ((e.key === "Delete" || e.key === "Backspace") && !e.repeat) {
       var doomed = currentMoveTarget();
