@@ -307,6 +307,7 @@
       var tag = $(t[0]), white = t[1] === "w";
       tag.querySelector(".tag-side").className = "tag-side " + t[1];
       tag.querySelector(".tag-name").textContent = (white ? h.White : h.Black) || (white ? "White" : "Black");
+      if (window.SFPlayerMeta) SFPlayerMeta.render(tag, rec, t[1], render);
     });
     $("position-label").textContent = (state.alternative ? "Alternative " : "Position ") + state.ply + " / " + n;
     $("first").disabled = $("prev").disabled = !rec || state.ply === 0;
@@ -574,7 +575,7 @@
   }
   function pgnText() {
     if (!state.record) return "";
-    var rec = state.record, headers = Object.assign({}, rec.headers || {}), out = "";
+    var rec = state.record, headers = Object.assign({}, rec.headers || {}, window.SFPlayerMeta ? SFPlayerMeta.exportHeaders(rec) : {}), out = "";
     if (isAtomic(rec)) headers.Variant = "Atomic";
     else if (SFAnalysis.snapshotAnalysis(rec)) headers.Variant = rec.variant.slug;
     if (rec.startFen) { headers.SetUp = "1"; headers.FEN = rec.startFen; }
