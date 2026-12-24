@@ -81,7 +81,11 @@ const base = process.argv[3] || "http://localhost:8096";
       await page.locator(`[data-sq="${move.slice(2, 4)}"]`).click();
       await page.waitForFunction(() => game.moves.length >= 2 && pos && !pos.pending, null, { timeout: 30000 });
       assert(await page.evaluate(() => !!evalEngine));
-      if (link === "variants/scp-096/" || courier || remorse) {
+      if (courier || remorse) {
+        // Rules bind both players: the variant's own engine evaluates.
+        assert(await page.evaluate(() => { const file = SFAnalysis.engineForRecord({ variant: variantInfo() }); return file && !file.includes("stock-engine/"); }));
+      }
+      if (link === "variants/scp-096/") {
         assert(await page.evaluate(() => evalEngine.worker instanceof Worker && new URL(window.STOCK_ENGINE_FILE, location.href).pathname.includes("/stock-engine/")));
         assert(await page.evaluate(() => evalEngine.worker !== engine.worker));
       }

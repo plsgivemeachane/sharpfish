@@ -178,7 +178,8 @@ async function verifyVariant(browser, variant) {
       await boardMove(host, "e4d5");
       await boardMove(guest, "g8f6");
       const afterCapture = await waitForGrade(host, 3);
-      assert.match(afterCapture.historyKey, /guilty:d5/);
+      assert.match(afterCapture.historyKey, /\|rules:remorse$/);
+      assert(!afterCapture.unavailable, "graded by the variant's own engine");
       assert.deepEqual(await waitForGrade(guest, 3), afterCapture);
     }
     console.log(`PASS ${variant}: authoritative shared grade`);

@@ -25,17 +25,26 @@ function engine(file) {
     quit: () => child.kill()
   };
 }
-async function play(uci, movetime) {
+// Courier games start from random courier pawns and end when one walks off its last rank.
+const file = () => "abcdefgh"[Math.floor(Math.random() * 8)];
+const courierStart = () => `fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 courier=${file()}2,${file()}7`;
+function courierEscaped(fen, turn) {
+  const squares = (/ courier=(\S+)/.exec(fen) || ["", ""])[1].split(",").filter(sq => sq[1] === (turn ? "8" : "1"));
+  const ranks = fen.split(" ")[0].split("/").map(row => row.replace(/\d/g, n => ".".repeat(n)));
+  return squares.some(sq => ranks[8 - sq[1]]["abcdefgh".indexOf(sq[0])] === (turn ? "P" : "p"));
+}
+async function play(uci, movetime, start) {
   const moves = [], samples = [], opening = 4 + Math.floor(Math.random() * 7);
   for (let ply = 0; ply < 300; ply++) {
-    const position = "position startpos" + (moves.length ? " moves " + moves.join(" ") : "");
+    const position = "position " + start + (moves.length ? " moves " + moves.join(" ") : "");
     const info = await uci.ask([position, "d", "go perft 1", "isready"], line => line === "readyok");
     const legal = info.map(l => /^(\S{4,5}): \d+$/.exec(l)).filter(Boolean).map(m => m[1]);
-    const turn = / w /.test(info.find(l => l.startsWith("Fen: "))) ? 1 : 0;
+    const fen = info.find(l => l.startsWith("Fen: ")).slice(5), turn = / w /.test(fen) ? 1 : 0;
     const declared = /^\w+ result:\s*(white|black|draw)$/i.exec(info.find(l => /^\w+ result:/i.test(l)) || "");
     let result = declared ? { white: 1, black: 0, draw: 0.5 }[declared[1].toLowerCase()] : null;
     if (result == null && !legal.length) result = /Checkers: \S/.test(info.join("\n")) ? 1 - turn : 0.5;
-    if (result == null && +(info.find(l => l.startsWith("Fen: ")).split(" ").at(-2)) >= 100) result = 0.5;
+    if (result == null && courierEscaped(fen, turn)) result = turn;
+    if (result == null && +fen.split(" ")[4] >= 100) result = 0.5;
     if (result != null) return samples.map(cp => [cp, result]);
     let move = legal[Math.floor(Math.random() * legal.length)];
     if (ply >= opening) {
@@ -51,8 +60,9 @@ async function play(uci, movetime) {
 }
 async function worker(file, games, movetime) {
   const uci = engine(file);
-  await uci.ask(["uci"], line => line === "uciok");
-  for (let i = 0; i < games; i++) process.send(await play(uci, movetime));
+  const hello = await uci.ask(["uci"], line => line === "uciok");
+  const courier = hello.some(line => /^id name .*courier/i.test(line));
+  for (let i = 0; i < games; i++) process.send(await play(uci, movetime, courier ? courierStart() : "startpos"));
   uci.quit();
 }
 function fit(pairs) {

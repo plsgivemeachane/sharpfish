@@ -64,7 +64,12 @@ A failed live grade is retried once on a fresh worker after new moves are handle
 
 ## Variant boundary
 
-Classic, Sufferfish, Alternating Colors and SCP-096 all support ordinary-chess grading and evaluation. Analysis always uses the full-strength stock Stockfish worker, independently of the playing variant's engine or bot strength.
+Who a variant's special rules bind decides what analyzes it. The required `rules` field in `variants.json` records the answer for every variant:
+
+- **Both players** (Atomic, Antichess, Crazyhouse, Courier, Remorse): the variant's own engine evaluates and grades, using only the nine Objective grades. `RULES` in `site/analysis-core.js` holds each one's engine check and `scale`, measured by self-play with `scripts/variant-calibration.js` so that +1.00 means the same winning chances as in ordinary chess. The analyzer refuses an engine that plays other rules.
+- **Only the bot** (Alternating Colors, SCP-096, Sufferfish, StyleFish) or **no special rules** (Classic, Chess960): full-strength stock Stockfish, independently of the playing variant's engine or bot strength.
+
+Courier records start from the saved position that names both couriers. A courier on the last rank wins on its side's next turn, shown as "Win" and not as checkmate. Remorse lines and explored moves carry guilt forward with `guiltAfter()`, which is tested against the engine.
 
 For Alternating Colors and SCP-096, each decision starts from its own saved before-position. The analysis adapter removes SCP's `*` marker, preserves already-eaten pieces as absent, repairs castling/en-passant metadata and asks Stockfish for fresh ordinary legal moves. The recorded move is graded from that position; its hypothetical reply line ignores subsequent automatic SCP eating and custom move restrictions. Evaluation of a replay position uses that actual snapshot minus SCP. The original snapshots, SCP events and game result remain unchanged in replay. Alternatives use ordinary legality and the projected before-position, so a recommendation may differ from a move the variant permits.
 

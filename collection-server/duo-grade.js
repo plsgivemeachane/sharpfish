@@ -36,20 +36,12 @@ global.Worker = class EngineWorker {
 async function snapshot() {
   const worker = new Worker(ENGINE_FILE);
   try {
-    let start = "startpos";
-    if (variant === "courier") {
-      const files = "abcdefgh";
-      start = "fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1 courier=" +
-        files[seed & 7] + "2," + files[(seed >>> 3) & 7] + "7";
-    }
     const prefix = moves.slice(0, -1);
     return await new Promise((resolve, reject) => {
       const board = {};
       worker.onerror = reject;
       worker.onmessage = ({data}) => {
         if (data.startsWith("Fen: ")) board.fen = data.slice(5).trim();
-        const remorse = data.match(/^Remorse (guilty|ready):(.*)$/);
-        if (remorse) board[remorse[1]] = remorse[2].trim().split(/\s+/).filter(Boolean);
         if (data === "readyok") {
           if (board.fen) resolve(board);
           else reject(Error("Missing variant position"));
@@ -57,7 +49,7 @@ async function snapshot() {
       };
       if (variant === "scp-096") worker.postMessage("ucinewgame duoseed " + seed);
       if (variant === "alternating-colors") worker.postMessage("ucinewgame duo");
-      worker.postMessage("position " + start + (prefix.length ? " moves " + prefix.join(" ") : ""));
+      worker.postMessage("position startpos" + (prefix.length ? " moves " + prefix.join(" ") : ""));
       worker.postMessage("d");
       worker.postMessage("isready");
     });
@@ -70,8 +62,12 @@ async function grade() {
   const index = moves.length - 1;
   const record = { variant: SHARPFISH_VARIANT, startFen: null, moves, boards: [] };
   if (variant === "chess960") record.startFen = require(path.join(dir, "chess960.js")).start(seed % 960);
+  if (variant === "courier") {
+    const files = "abcdefgh";
+    record.startFen = core.START_FEN + " courier=" + files[seed & 7] + "2," + files[(seed >>> 3) & 7] + "7";
+  }
   if (core.snapshotAnalysis(record)) record.boards[index] = await snapshot();
-  // Antichess, Atomic and Crazyhouse pick their own engine and Objective grades here.
+  // Variants in RULES (analysis-core.js) pick their own engine and Objective grades here.
   const analyzer = core.createAnalyzer(record);
   try {
     return await analyzer.grade(record, index, {style: "spicy", targetElo: "engine", specialMoves: true});

@@ -43,7 +43,7 @@ class CollectionTest(unittest.TestCase):
             'set -eu\n[ "$1" = test ]\nmkdir -p site/engine\n'
             'echo built > site/engine/mock.wasm\necho \'window.ENGINE_FILE = "engine/mock.js";\' > site/engine-file.js\n')
         manifest = dict(source_url='https://github.com/example/chess', variants=[dict(
-            branch='fixture', slug='one', title='One <two>', description='Chess & more')])
+            branch='fixture', slug='one', title='One <two>', description='Chess & more', rules='bot')])
         (self.root / 'variants.json').write_text(json.dumps(manifest))
         self.git('add', '.')
         self.git('commit', '-qm', 'fixture')
@@ -81,7 +81,7 @@ class CollectionTest(unittest.TestCase):
     def test_register_fifth_and_rebuild(self):
         for number in range(2, 6):
             collection.add(argparse.Namespace(branch='fixture', slug=f'variant-{number}',
-                                             title=f'Variant {number}', description='Test'))
+                                             title=f'Variant {number}', description='Test', rules='bot'))
         self.build()
         output = self.root / 'deploy/site'
         self.assertEqual(len(list((output / 'variants').iterdir())), 5)
@@ -91,7 +91,7 @@ class CollectionTest(unittest.TestCase):
         manifest = json.loads((self.root / 'variants.json').read_text())
         manifest['variants'].append(dict(branch='fixture', slug='atomic',
                                          title='Atomic Chess',
-                                         description='Every capture explodes nearby pieces.'))
+                                         description='Every capture explodes nearby pieces.', rules='both'))
         (self.root / 'variants.json').write_text(json.dumps(manifest))
         self.build()
         target = self.root / 'deploy/site/variants/atomic'
@@ -111,7 +111,8 @@ class CollectionTest(unittest.TestCase):
         self.git('add', 'site/stock-engine')
         self.git('commit', '-qm', 'standard analysis fixture')
         manifest = json.loads((self.root / 'variants.json').read_text())
-        manifest['variants'] = [dict(branch='fixture', slug=slug, title=slug, description='Test')
+        manifest['variants'] = [dict(branch='fixture', slug=slug, title=slug, description='Test',
+                                     rules='both' if slug == 'atomic' else 'standard')
                                 for slug in ('classic', 'atomic')]
         (self.root / 'variants.json').write_text(json.dumps(manifest))
         self.build()
@@ -140,38 +141,55 @@ class CollectionTest(unittest.TestCase):
         selector = (target / 'engine-file.js').read_text()
         self.assertIn('window.SHARPFISH_VARIANT', selector)
         self.assertIn('"slug": "one"', selector)
-        self.assertIn('"supported": false', selector)
+        self.assertIn('"supported": true', selector)
 
     def test_chess960_export_keeps_analysis_identity(self):
         collection.add(argparse.Namespace(branch='fixture', slug='chess960',
-                                         title='Chess960', description='Fischer Random'))
+                                         title='Chess960', description='Fischer Random', rules='standard'))
         self.build()
         selector = (self.root / 'deploy/site/variants/chess960/engine-file.js').read_text()
         self.assertIn('"chess960": true', selector)
         self.assertIn('"supported": true', selector)
         self.assertIn('"analysisMode": "standard-line"', selector)
 
-    def test_remorse_export_uses_standard_snapshots(self):
-        collection.add(argparse.Namespace(branch='fixture', slug='remorse',
-                                         title='Remorse Chess', description='Guilt and recovery'))
+    def test_rules_that_bind_both_players_get_their_own_engine(self):
+        for slug, rules in (('new-rules', 'both'), ('new-quirk', 'bot')):
+            collection.add(argparse.Namespace(branch='fixture', slug=slug, title=slug,
+                                             description=slug, rules=rules))
         self.build()
-        selector = (self.root / 'deploy/site/variants/remorse/engine-file.js').read_text()
-        self.assertIn('"supported": true', selector)
-        self.assertIn('"analysisMode": "standard-snapshot"', selector)
-
-    def test_antichess_and_crazyhouse_export_standard_snapshots(self):
-        for slug, title in (('antichess', 'Antichess'), ('crazyhouse', 'Crazyhouse')):
-            collection.add(argparse.Namespace(branch='fixture', slug=slug, title=title, description=title + ' rules'))
-        self.build()
-        for slug in ('antichess', 'crazyhouse'):
-            selector = (self.root / 'deploy/site/variants' / slug / 'engine-file.js').read_text()
+        commit = self.git('rev-parse', 'HEAD')
+        # Every page can reach the variant's own engine.
+        for page in ('one', 'new-rules', 'new-quirk'):
+            selector = (self.root / 'deploy/site/variants' / page / 'engine-file.js').read_text()
             self.assertIn('"supported": true', selector)
-            self.assertIn('"analysisMode": "standard-snapshot"', selector)
-            # Every page can reach the variant's own engine.
-            commit = self.git('rev-parse', 'HEAD')
-            for page in ('antichess', 'crazyhouse'):
-                other = (self.root / 'deploy/site/variants' / page / 'engine-file.js').read_text()
-                self.assertIn(f'"{slug}": "/variants/{slug}/assets/{commit}/engine/mock.js"', other)
+            self.assertIn(f'"new-rules": "/variants/new-rules/assets/{commit}/engine/mock.js"', selector)
+            self.assertNotIn('"new-quirk": "', selector)
+
+    def test_every_variant_must_say_who_its_rules_bind(self):
+        manifest = json.loads((self.root / 'variants.json').read_text())
+        for bad in (None, 'human'):
+            manifest['variants'][0]['rules'] = bad
+            (self.root / 'variants.json').write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'who do its special rules bind'):
+                collection.load_manifest()
+
+    def test_build_refuses_a_rule_variant_the_analysis_page_does_not_know(self):
+        core = self.root / 'site/analysis-core.js'
+        core.write_text('  var RULES = {\n    known: { slug: "known" }\n  };\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'analysis')
+        with self.assertRaisesRegex(ValueError, 'RULES in site/analysis-core.js'):
+            self.build()  # known to the page, but not registered as binding both players
+        collection.add(argparse.Namespace(branch='fixture', slug='known', title='K', description='K', rules='both'))
+        self.build()
+        collection.add(argparse.Namespace(branch='fixture', slug='forgotten', title='F', description='F', rules='both'))
+        with self.assertRaisesRegex(ValueError, 'forgotten'):
+            self.build()
+
+    def test_registered_variants_match_the_analysis_page(self):
+        data = json.loads((PROJECT / 'variants.json').read_text())
+        collection.check_analysis_rules((PROJECT / 'site/analysis-core.js').read_text(), data, 'main')
+        self.assertTrue(all(entry['rules'] in collection.RULES for entry in data['variants']))
 
     def test_failed_build_preserves_previous_output(self):
         self.build()
@@ -221,7 +239,7 @@ class CollectionTest(unittest.TestCase):
     def test_reject_invalid_duplicate_or_missing_branch(self):
         for branch, slug in [('fixture', '../escape'), ('fixture', 'one'), ('absent', 'new')]:
             with self.assertRaises((ValueError, subprocess.CalledProcessError)):
-                collection.add(argparse.Namespace(branch=branch, slug=slug, title='T', description='D'))
+                collection.add(argparse.Namespace(branch=branch, slug=slug, title='T', description='D', rules='bot'))
         self.assertEqual(len(collection.load_manifest()['variants']), 1)
 
     def test_fresh_clone_remote_tracking_branch(self):

@@ -14,8 +14,14 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-# Game variants analyzed by their own engine (RULES in site/analysis-core.js).
-OWN_ENGINE_ANALYSIS = ('antichess', 'atomic', 'crazyhouse')
+# Who a variant's special rules bind, which decides what analyzes and grades it:
+#   both      both players: its own engine, Objective grades (needs a RULES entry
+#             in site/analysis-core.js)
+#   bot       only the bot ("Stockfish but X"): stock Stockfish, all grades
+#   standard  no special rules (Classic, Chess960): stock Stockfish, all grades
+RULES = ('both', 'bot', 'standard')
+# Bot-only rules whose games ordinary chess can't replay from the first move.
+SNAPSHOT_ANALYSIS = ('alternating-colors', 'scp-096')
 
 
 def run(*args, cwd=None, **kwargs):
@@ -48,14 +54,26 @@ def load_manifest():
         for key in ('branch', 'title', 'description'):
             if not isinstance(entry[key], str) or not entry[key].strip():
                 raise ValueError(f'Missing {key} for {slug}')
+        if entry.get('rules') not in RULES:
+            raise ValueError(f'Set "rules" for {slug} to one of {", ".join(RULES)}: who do its special rules bind?')
     return data
+
+
+def check_analysis_rules(core, data, branch):
+    # A missing entry would silently grade the variant as ordinary chess.
+    table = re.search(r'^  var RULES = \{\n(.*?)^  \};', core, re.M | re.S)
+    known = set(re.findall(r'\bslug: "([^"]+)"', table.group(1) if table else ''))
+    bound = {e['slug'] for e in data['variants'] if e['rules'] == 'both'}
+    if known != bound:
+        raise ValueError(f'{branch}: RULES in site/analysis-core.js has {sorted(known)}, but variants.json '
+                         f'says these rules bind both players: {sorted(bound)}')
 
 
 def add(args):
     data = load_manifest()
     revision(args.branch)
     data['variants'].append(dict(branch=args.branch, slug=args.slug,
-                                title=args.title, description=args.description))
+                                title=args.title, description=args.description, rules=args.rules))
     # Validate before writing, including duplicate/path checks.
     if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', args.slug):
         raise ValueError('Use a lowercase URL slug with hyphens')
@@ -143,6 +161,9 @@ def build():
             run('git', 'archive', '--format=tar', '-o', str(archive), entry['commit'])
             with tarfile.open(archive) as source:
                 source.extractall(snapshot, filter='data')
+            core = snapshot / 'site/analysis-core.js'
+            if core.is_file():
+                check_analysis_rules(core.read_text(), data, entry['branch'])
             run('bash', './make-web.sh', 'test', cwd=snapshot)
             target = site / 'variants' / entry['slug']
             shutil.copytree(snapshot / 'site', target)
@@ -172,7 +193,7 @@ def build():
                 for engine_dir in ('engine', 'stock-engine'):
                     content = content.replace('\"' + engine_dir + '/',
                                               '\"assets/' + entry['commit'] + '/' + engine_dir + '/')
-                if entry['slug'] in OWN_ENGINE_ANALYSIS:
+                if entry['rules'] == 'both':
                     analysis_engines[entry['slug']] = '/variants/' + entry['slug'] + '/assets/' + entry['commit'] + '/engine/' + engine_name
                 if entry['slug'] == 'classic' and (versioned / 'stock-engine/stockfish-stock.js').is_file():
                     analysis_engines['standard'] = '/variants/classic/assets/' + entry['commit'] + '/stock-engine/stockfish-stock.js'
@@ -182,8 +203,8 @@ def build():
                     path='/variants/' + entry['slug'] + '/',
                     badgePath='assets/' + entry['commit'] + '/badges/',
                     soundPath='assets/' + entry['commit'] + '/sounds/',
-                    supported=entry['slug'] in ('classic', 'alternating-colors', 'scp-096', 'sufferfish', 'stylefish', 'courier', 'chess960', 'atomic', 'remorse', 'antichess', 'crazyhouse'),
-                    analysisMode='standard-snapshot' if entry['slug'] in ('alternating-colors', 'scp-096', 'courier', 'remorse', 'antichess', 'atomic', 'crazyhouse') else 'standard-line',
+                    supported=True,
+                    analysisMode='standard-snapshot' if entry['rules'] == 'both' or entry['slug'] in SNAPSHOT_ANALYSIS else 'standard-line',
                     revision=entry['commit'])) + ';\n'
                 selector.write_text(content)
             for page_name in ('index.html', 'analysis.html', 'guide.html'):
@@ -234,6 +255,9 @@ def main():
     register.add_argument('branch')
     for flag in ('slug', 'title', 'description'):
         register.add_argument('--' + flag, required=True)
+    register.add_argument('--rules', required=True, choices=RULES,
+                          help='who the special rules bind: "both" players (analyzed by its own engine), '
+                               'only the "bot", or "standard" chess (both analyzed by stock Stockfish)')
     args = parser.parse_args()
     # Prevent concurrent writers from racing archive promotion or manifest updates.
     import fcntl

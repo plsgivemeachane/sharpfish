@@ -5,67 +5,78 @@
       "branch": "main",
       "slug": "classic",
       "title": "Classic",
-      "description": "Classic chess with opponents from beginner to full strength, game history, and PGN analysis."
+      "description": "Classic chess with opponents from beginner to full strength, game history, and PGN analysis.",
+      "rules": "standard"
     },
     {
       "branch": "chess960",
       "slug": "chess960",
       "title": "Chess960",
-      "description": "Fischer Random chess: 960 starting positions, standard chess rules, and castling with the king finishing on c or g."
+      "description": "Fischer Random chess: 960 starting positions, standard chess rules, and castling with the king finishing on c or g.",
+      "rules": "standard"
     },
     {
       "branch": "alternating-colors",
       "slug": "alternating-colors",
       "title": "Alternating colors",
-      "description": "Stockfish but its moves alternate between light and dark squares."
+      "description": "Stockfish but its moves alternate between light and dark squares.",
+      "rules": "bot"
     },
     {
       "branch": "scp-096",
       "slug": "scp-096",
       "title": "SCP-096",
-      "description": "Stockfish but SCP-096 stalks the board and eats pieces it sees."
+      "description": "Stockfish but SCP-096 stalks the board and eats pieces it sees.",
+      "rules": "bot"
     },
     {
       "branch": "sufferfish",
       "slug": "sufferfish",
       "title": "Sufferfish",
-      "description": "Plays near-perfect chess but avoids captures: picks the best quiet move unless a capture is clearly better."
+      "description": "Plays near-perfect chess but avoids captures: picks the best quiet move unless a capture is clearly better.",
+      "rules": "bot"
     },
     {
       "branch": "courier",
       "slug": "courier",
       "title": "Courier",
-      "description": "Each side gets a random, untouchable pawn that steps like a king. Win by checkmate or by walking your Courier off the far edge."
+      "description": "Each side gets a random, untouchable pawn that steps like a king. Win by checkmate or by walking your Courier off the far edge.",
+      "rules": "both"
     },
     {
       "branch": "atomic",
       "slug": "atomic",
       "title": "Atomic Chess",
-      "description": "Every capture explodes nearby pieces. Blow up the enemy king to win."
+      "description": "Every capture explodes nearby pieces. Blow up the enemy king to win.",
+      "rules": "both"
     },
     {
       "branch": "remorse",
       "slug": "remorse",
       "title": "Remorse Chess",
-      "description": "Capturing pieces become guilty: they cannot capture or give check until they recover beside a friendly bishop."
+      "description": "Capturing pieces become guilty: they cannot capture or give check until they recover beside a friendly bishop.",
+      "rules": "both"
     },
     {
       "branch": "stylefish",
       "slug": "stylefish",
       "title": "StyleFish",
-      "description": "Stockfish that hunts non-Objective style moves (Blorn, Tricky, Brilliant, and more) with variety while staying within a 1600 comeback budget."
+      "description": "Stockfish that hunts non-Objective style moves (Blorn, Tricky, Brilliant, and more) with variety while staying within a 1600 comeback budget.",
+      "rules": "bot"
     },
     {
       "branch": "antichess",
       "slug": "antichess",
       "title": "Antichess",
-      "description": "Captures are forced and the king is an ordinary piece. Lose all your pieces, or run out of moves, to win."
+      "description": "Captures are forced and the king is an ordinary piece. Lose all your pieces, or run out of moves, to win.",
+      "rules": "both"
     },
     {
       "branch": "crazyhouse",
       "slug": "crazyhouse",
       "title": "Crazyhouse",
-      "description": "Captured pieces join your pocket. On any turn, drop one back onto an empty square instead of moving."
+      "description": "Captured pieces join your pocket. On any turn, drop one back onto an empty square instead of moving.",
+      "rules": "both"
     }
   ]
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 "use strict";
-// Grading Antichess, Crazyhouse and Atomic with their own engines, and Chess960
-// with stock Stockfish, end to end.
-//   node scripts/variant-rules-engine-test.js <antichess engine.js> <crazyhouse engine.js> <atomic engine.js>
+// Grading every variant in RULES with its own engine, and Chess960 with stock
+// Stockfish, end to end.
+//   node scripts/variant-rules-engine-test.js <antichess engine.js> <crazyhouse engine.js> <atomic engine.js> <courier engine.js> <remorse engine.js>
 // Engine paths default to the sibling worktrees used to build those branches.
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
@@ -12,7 +12,9 @@ const file = "site/engine/stockfish-19-lite-single.js";
 const engines = {
   antichess: path.resolve(process.argv[2] || path.join(__dirname, "../../antichess-wt", file)),
   crazyhouse: path.resolve(process.argv[3] || path.join(__dirname, "../../crazyhouse-wt", file)),
-  atomic: path.resolve(process.argv[4] || path.join(__dirname, "../../atomic-wt", file))
+  atomic: path.resolve(process.argv[4] || path.join(__dirname, "../../atomic-wt", file)),
+  courier: path.resolve(process.argv[5] || path.join(__dirname, "../../courier-wt", file)),
+  remorse: path.resolve(process.argv[6] || path.join(__dirname, "../../remorse-wt", file))
 };
 global.Worker = class {
   constructor(script) {
@@ -106,6 +108,58 @@ async function atomic() {
     assert.equal(end.scoreText, "Win");
   });
 }
+async function courier() {
+  await using("courier", async a => {
+    const start = core.START_FEN + " courier=d2,f7", head = `[Variant "Courier"]\n[SetUp "1"]\n[FEN "${start}"]\n\n`;
+    const rec = await a.replay(head + "1. Cd3 Cf6 2. e4 *");
+    assert.equal(rec.variant.slug, "courier");
+    assert.deepEqual([rec.boards[0].board.d2, rec.boards[0].board.f7], ["C", "c"]);
+    assert.equal(rec.boards[1].board.d3, "C");
+    assert.deepEqual(rec.san.slice(0, 3), ["Cd3", "Cf6", "e4"]);
+    for (let i = 0; i < 3; i++) {
+      const g = await a.grade(rec, i);
+      assert(only9.has(g.key) && !g.unavailable, "courier moves are graded: " + g.key);
+    }
+    // Games saved by the play page keep the couriers outside startFen.
+    const saved = { variant: { slug: "courier", supported: true, analysisMode: "standard-snapshot" }, moves: rec.moves, san: rec.san, boards: rec.boards, meta: { courierFen: start } };
+    const g = await a.grade(saved, 0);
+    assert(only9.has(g.key) && !g.unavailable, "saved games upgrade: " + g.key);
+    assert(core.isValidGrade(g, saved, 0, "ignored", true));
+    assert(core.isValidGrade(g, Object.assign({}, saved, { meta: {} }), 0, "ignored", true), "first board identifies the couriers too");
+    // Reaching the last rank wins on the courier's next turn.
+    const nearly = await a.replay('[Variant "Courier"]\n[SetUp "1"]\n[FEN "7k/3P4/8/8/8/8/5p2/K7 w - - 0 1 courier=d7,f2"]\n\n1. Cd8 Kg7 1-0');
+    assert.equal(nearly.boards[2].legal.length, 0, "the game is over");
+    const end = await a.evaluate(nearly, 2, { movetime: 100 });
+    assert.deepEqual([end.mateWinner, end.scoreText], ["w", "Win"]);
+    assert.doesNotMatch(nearly.san[1], /#/, "escaping is not checkmate");
+    assert(only9.has((await a.grade(nearly, 0)).key));
+  });
+}
+async function remorse() {
+  await using("remorse", async a => {
+    const rec = await a.replay('[Variant "Remorse"]\n\n1. e4 d5 2. exd5 Qxd5 3. Nc3 *');
+    assert.equal(rec.variant.slug, "remorse");
+    assert.deepEqual(rec.boards[3].guilty, ["d5"], "a capture makes the capturer guilty");
+    for (const i of [2, 3, 4]) assert(only9.has((await a.grade(rec, i)).key));
+    // guiltAfter() draws engine lines, so it must agree with the engine.
+    let seed = 7, seen = 0, recovered = 0;
+    const random = n => (seed = seed * 1103515245 + 12345 & 0x7fffffff, (seed >> 8) % n);
+    for (let game = 0; game < 12; game++) {
+      const moves = [];
+      let pos = await a.position(null, []);
+      while (pos.legal.length && moves.length < 70) {
+        const takes = pos.legal.filter(m => pos.board[m.slice(2, 4)]), pool = takes.length && random(2) ? takes : pos.legal;
+        const move = pool[random(pool.length)], guess = core.guiltAfter(pos, move);
+        moves.push(move);
+        const next = await a.position(null, moves);
+        for (const key of ["guilty", "ready"]) assert.deepEqual(guess[key].slice().sort(), next[key].slice().sort(), key + " after " + moves.join(" "));
+        seen += next.guilty.length > 0; recovered += next.guilty.length < pos.guilty.length;
+        pos = next;
+      }
+    }
+    assert(seen > 100 && recovered > 20, `too few guilty positions: ${seen}, ${recovered}`);
+  });
+}
 async function chess960() {
   await using("chess960", async a => {
     const fen = "rk5r/pppppppp/8/8/8/8/PPPPPPPP/RK5R w HAha - 0 1";
@@ -119,4 +173,4 @@ async function chess960() {
     assert(!g.unavailable);
   });
 }
-Promise.all([crazyhouse(), antichess(), atomic(), chess960()]).then(() => console.log("PASS Antichess, Crazyhouse, Atomic and Chess960 analysis")).catch(error => { console.error(error); process.exit(1); });
+Promise.all([crazyhouse(), antichess(), atomic(), courier(), remorse(), chess960()]).then(() => console.log("PASS Antichess, Crazyhouse, Atomic, Courier, Remorse and Chess960 analysis")).catch(error => { console.error(error); process.exit(1); });

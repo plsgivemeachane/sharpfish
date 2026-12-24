@@ -58,8 +58,10 @@ Turn on *Real-time move grading* to have every move graded as you play, or revie
 a finished game on the analysis page. Each graded move gets a badge on the board
 and in the move list.
 
-Grading always uses **stock Stockfish**, not the variant engine. That way a grade
-measures the chess, not the variant's quirks.
+When only the bot has special rules, **stock Stockfish** does the grading. That way
+a grade measures the chess, not the variant's quirks. When the rules change for both
+players (Atomic, Antichess, Crazyhouse, Courier, Remorse), the variant's **own engine**
+grades instead, with the grades from Best to Catastrophe only.
 
 ### The grades
 
@@ -175,7 +177,7 @@ are cached with the settings that produced them, so revisiting a game is instant
 - Step through the moves with a live eval bar and grade badges. *Next issue*
   jumps to the next inaccuracy or worse, and *Alternative move* shows what the
   engine preferred.
-- **Custom-rule variants** (Alternating colors, SCP-096) are analyzed position by
+- **Games against a restricted bot** (Alternating colors, SCP-096) are analyzed position by
   position as ordinary chess. A move that would be illegal in ordinary chess is
   marked *unavailable* and is not graded.
 

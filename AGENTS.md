@@ -46,6 +46,23 @@ The builder snapshots committed revisions only. Uncommitted play-page or engine 
 
 ## Add a new variant
 
+First classify it. Every variant, including every new one, must answer: **who do its special rules bind?**
+The answer is the required `rules` field in `variants.json`, and it decides what evaluates and grades the games:
+
+| `rules` | Meaning | Analysis | Examples |
+| --- | --- | --- | --- |
+| `both` | Both players follow the changed rules | The variant's **own engine**, with the nine Objective grades | Atomic, Antichess, Crazyhouse, Courier, Remorse |
+| `bot` | "Stockfish but X": only the bot is restricted | Stock Stockfish, all grades | Alternating Colors, SCP-096, Sufferfish, StyleFish |
+| `standard` | No special rules | Stock Stockfish, all grades | Classic, Chess960 |
+
+For a `both` variant, also do this before release. Its moves must never show "Unavailable" because ordinary chess can't represent them:
+
+1. Add an entry to `RULES` in `site/analysis-core.js` (slug, title, PGN name, an `engineId` matching the engine's `id name`) plus any new piece, SAN, FEN or game-end handling, and an option in the Rules picker in `site/analysis.html`.
+2. Measure its `scale` with `node scripts/variant-calibration.js <engine.js>`; don't guess it.
+3. Set `window.SHARPFISH_RULES` and `window.SHARPFISH_VARIANT` in the branch's `make-web.sh`, as `atomic` does.
+4. Cover it in `scripts/variant-rules-engine-test.js` and `scripts/variant-rules-browser-test.js`.
+5. Commit the shared files on `main` and copy them to every variant branch. The build refuses any branch whose `RULES` table doesn't match the `both` variants in `variants.json`.
+
 Create the variant branch from an appropriate existing branch, implement and commit it, then push it:
 
 ```sh
@@ -57,7 +74,8 @@ From the `main` collection checkout:
 ```sh
 python3 scripts/collection.py add my-variant \
   --slug my-variant --title "My variant" \
-  --description "A short explanation of its gameplay."
+  --description "A short explanation of its gameplay." \
+  --rules bot   # or both / standard, see the table above
 git add variants.json
 git commit -m "Register my-variant in the collection"
 git push origin main
