@@ -1,4 +1,4 @@
-/* Dedicated Duo multiplayer interface: matches Sharpfish's Deep-Sea palette
+/* Dedicated Duo multiplayer interface: matches Sharpfish's Tokyo Night palette
    while removing bot/solo-only controls and keeping eval bar + move grading. */
 #duo-banner [hidden],
 #duo-controls [hidden],
@@ -12,8 +12,8 @@
   font-weight: 650;
   letter-spacing: 0.03em;
   color: var(--accent-hi);
-  background: rgba(31, 163, 184, 0.16);
-  border: 1px solid rgba(52, 191, 211, 0.4);
+  background: rgba(97, 140, 240, 0.16);
+  border: 1px solid rgba(122, 162, 247, 0.42);
 }
 .duo-mode-pill.is-viewer {
   color: #f4d37a;
@@ -90,7 +90,7 @@ body.duo-rematch-open .duo-card::before {
 }
 .duo-code-badge:hover {
   background: var(--surface-3);
-  border-color: rgba(140, 200, 240, 0.45);
+  border-color: rgba(122, 162, 247, 0.48);
 }
 
 .duo-share {

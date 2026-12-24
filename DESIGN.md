@@ -5,7 +5,7 @@ Active, 2026-11-17. Surfaces: collection homepage, play pages, local history, an
 Evidence: existing site/index.html, site/style.css, favicon.svg, branch differences, and the approved PGN-analysis plan.
 
 ## Brand
-Sharpfish: thoughtful, playful chess experiments. Retain the knight mark and deep-sea palette.
+Sharpfish: thoughtful, playful chess experiments. Retain the knight mark and Tokyo Night indigo-cyan palette.
 
 ## Product goals
 Make every registered variant easy to find and play. Preserve branch-specific gameplay and presentation.
@@ -24,7 +24,7 @@ Clear choices, short descriptions, no account or setup before play. Each card is
 Save games automatically. Keep grading and evaluation independent and optional. Grade objective advantage loss with logarithmic compression of large winning advantages, at full strength within one shared thinking budget (two seconds by default), then apply discoverability/naturalness with asymmetric forgiveness; display one final label rather than combined difficulty badges. Preserve recorded games when reviewing them.
 
 ## Visual language
-Reuse navy #04162b, text #e3f0fa, teal accents and system typography from the play site.
+Reuse Tokyo Night indigo #1a1b26, text #c0caf5, periwinkle/cyan accents (#618cf0 / #7aa2f7 / #7dcfff), and system typography from the play site.
 Use restrained borders, rounded cards, ample spacing, and the existing favicon. No external fonts or decorative animation. Replay motion lasts about 220 ms and respects reduced motion.
 
 ## Components
