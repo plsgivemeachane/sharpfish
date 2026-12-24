@@ -10,6 +10,7 @@
   var ELO_KEY = "sharpfish.targetElo";
   var FX_KEY = "sharpfish.gradeFx";
   var ARROWS_KEY = "sharpfish.tacticalArrows";
+  var LINES_KEY = "sharpfish.engineLines";
 
   var $ = function (id) { return document.getElementById(id); };
   var FILES = "abcdefgh";
@@ -116,6 +117,7 @@
     displayGrades: {}, insights: null,
     gradeAnalyzer: null, gradeToken: 0, grading: false, paused: false,
     evalAnalyzer: null, evalToken: 0, evalTimer: 0, evalBusy: false,
+    lines: null, linesHover: null, linesPressed: false, quiet: false,
     shownKey: null, shownBoard: null, shownRecordId: null, shownFlipped: false, lastNav: 0,
     noAnimSq: null, snapAnim: null,
     shapes: [], drawing: null,
@@ -235,7 +237,7 @@
 
   // ------------------------------------------------------------ Positions & Reclassification
   function boardFromFen(fen) {
-    var out = {}, rows = String(fen || "").split(" ")[0].split("/");
+    var out = {}, rows = String(fen || "").split(" ")[0].replace(/\[[^\]]*\]$/, "").replace(/~/g, "").split("/");
     rows.forEach(function (row, y) { var x = 0; for (var i = 0; i < row.length; i++) { var c = row[i]; if (/\d/.test(c)) x += Number(c); else out[FILES[x++] + (8 - y)] = c; } });
     return out;
   }
@@ -254,7 +256,7 @@
   function boardAtRaw(record, ply) {
     if (!record) return SFAnalysis.parseBoard(SFAnalysis.START_FEN).board;
     var snap = record.boards && record.boards[ply];
-    if (!snap) return ply === 0 ? SFAnalysis.parseBoard(record.startFen || SFAnalysis.START_FEN).board : {};
+    if (!snap) return ply === 0 ? SFAnalysis.startOf(record).board : {};
     if (snap.board && typeof snap.board === "object") return snap.board;
     return boardFromFen(snap.fen);
   }
@@ -262,7 +264,17 @@
   function moveCount() { return state.record && state.record.moves ? state.record.moves.length : 0; }
   function isWhite(p) { return !!p && p === p.toUpperCase(); }
   function pieceAsset(piece) { if (piece === "*") return "pieces/scp096.png"; return "pieces/" + (isWhite(piece) ? "w" : "b") + piece.toUpperCase() + ".svg"; }
-  function isSupported(record) { return !!window.STOCK_ENGINE_FILE && SFAnalysis.supportsRecord(record); }
+  // Antichess and Crazyhouse are analyzed by their own engine (null for the rest).
+  function rulesOf(record) { return record ? SFAnalysis.variantRules(record) : null; }
+  function engineName(record) { var rules = rulesOf(record); return rules ? "The " + rules.title + " engine" : "Stockfish"; }
+  // Long-lived analyzers are reused only while the engine stays the same.
+  function sharedAnalyzer(slot, record) {
+    var file = SFAnalysis.engineForRecord(record);
+    if (state[slot] && state[slot].file !== file) { state[slot].dispose(); state[slot] = null; }
+    if (!state[slot]) { state[slot] = SFAnalysis.createAnalyzer(record); state[slot].file = file; }
+    return state[slot];
+  }
+  function isSupported(record) { return !!SFAnalysis.engineForRecord(record) && SFAnalysis.supportsRecord(record); }
   function displayTitle(record) { var h = record.headers || {}; return h.White || h.Black ? (h.White || "White") + " — " + (h.Black || "Black") : (record.result && record.result !== "*" ? record.result : "Saved game"); }
   function resultText(record) { return record.result && record.result !== "*" ? " · " + record.result : " · in progress"; }
   function setError(message) { $("error").hidden = !message; $("error").textContent = message || ""; }
@@ -351,6 +363,7 @@
     var f = FILES.indexOf(sq[0]), r = Number(sq[1]);
     return state.flipped ? { x: 7 - f, y: r - 1 } : { x: f, y: 8 - r };
   }
+  function originOf(uci) { return SFAnalysis.isDrop(uci) ? uci.slice(2, 4) : uci.slice(0, 2); }
   function squareEl(sq) { return $("board").querySelector('.sq[data-sq="' + sq + '"]'); }
 
   function diffAnims(before, after) {
@@ -412,17 +425,17 @@
   function lastMoveSquares() {
     if (state.editor) return [];
     if (state.puzzle) {
-      if (state.puzzle.solvedMove) return [state.puzzle.solvedMove.slice(0, 2), state.puzzle.solvedMove.slice(2, 4)];
+      if (state.puzzle.solvedMove) return [originOf(state.puzzle.solvedMove), state.puzzle.solvedMove.slice(2, 4)];
       var pi = state.puzzle.current().index;
       var prev = pi > 0 && state.record && state.record.moves[pi - 1];
-      return prev ? [prev.slice(0, 2), prev.slice(2, 4)] : [];
+      return prev ? [originOf(prev), prev.slice(2, 4)] : [];
     }
     var cur = activeNode();
-    if (cur) return [cur.uci.slice(0, 2), cur.uci.slice(2, 4)];
+    if (cur) return [originOf(cur.uci), cur.uci.slice(2, 4)];
     var move = state.trapPreview ? state.trapPreview.move :
       state.alternative ? state.alternative.move :
       state.record && state.ply > 0 && state.record.moves[state.ply - 1];
-    return move ? [move.slice(0, 2), move.slice(2, 4)] : [];
+    return move ? [originOf(move), move.slice(2, 4)] : [];
   }
   function checkSquare(board) {
     if (state.editor) return null;
@@ -564,7 +577,7 @@
     return g + '<polyline points="' + str(pts) + '" fill="none" stroke="' + color + '" stroke-width="' + (s.width || 0.16) + '" stroke-linejoin="round"' + dash + '/><polygon points="' + str(head) + '" fill="' + color + '"/></g>';
   }
   function isValidUci(u) {
-    return typeof u === "string" && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u);
+    return typeof u === "string" && /^([a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8])$/.test(u);
   }
   function drawTacticalArrows() {
     var svg = $("tactical-shapes"); if (!svg) return;
@@ -573,17 +586,17 @@
     if (state.puzzle) {
       var pItem = state.puzzle.current();
       if (state.puzzle.solved && state.puzzle.solvedMove && isValidUci(state.puzzle.solvedMove)) {
-        list.push({ from: state.puzzle.solvedMove.slice(0, 2), to: state.puzzle.solvedMove.slice(2, 4), color: "engineGreen", opacity: 0.85, kind: "puzzle-solved" });
+        list.push({ from: originOf(state.puzzle.solvedMove), to: state.puzzle.solvedMove.slice(2, 4), color: "engineGreen", opacity: 0.85, kind: "puzzle-solved" });
       } else if (state.puzzle.hintLevel >= 2 && pItem && isValidUci(pItem.grade.bestMove)) {
-        list.push({ from: pItem.grade.bestMove.slice(0, 2), to: pItem.grade.bestMove.slice(2, 4), color: "engineGreen", opacity: 0.8, kind: "puzzle-hint" });
+        list.push({ from: originOf(pItem.grade.bestMove), to: pItem.grade.bestMove.slice(2, 4), color: "engineGreen", opacity: 0.8, kind: "puzzle-hint" });
       }
       svg.innerHTML = list.map(shapeSvg).join("");
       return;
     }
     if (state.trapPreview) {
       var tm = state.trapPreview.move, pm = state.trapPreview.punishMove;
-      if (isValidUci(tm)) list.push({ from: tm.slice(0, 2), to: tm.slice(2, 4), color: "amber", dashed: true, opacity: 0.9, kind: "trap-bait" });
-      if (isValidUci(pm)) list.push({ from: pm.slice(0, 2), to: pm.slice(2, 4), color: "engineGreen", opacity: 0.92, kind: "trap-punish" });
+      if (isValidUci(tm)) list.push({ from: originOf(tm), to: tm.slice(2, 4), color: "amber", dashed: true, opacity: 0.9, kind: "trap-bait" });
+      if (isValidUci(pm)) list.push({ from: originOf(pm), to: pm.slice(2, 4), color: "engineGreen", opacity: 0.92, kind: "trap-punish" });
       svg.innerHTML = list.map(shapeSvg).join("");
       return;
     }
@@ -605,23 +618,25 @@
     // 1. Green arrow: Stockfish's best move when move wasn't Best / Book / Forced.
     if (isValidUci(grade.bestMove) && grade.bestMove !== played &&
         key !== "best" && key !== "book" && key !== "forced" && objKey !== "best") {
-      list.push({ from: grade.bestMove.slice(0, 2), to: grade.bestMove.slice(2, 4), color: "engineGreen", opacity: 0.78, width: 0.14, kind: "best" });
+      list.push({ from: originOf(grade.bestMove), to: grade.bestMove.slice(2, 4), color: "engineGreen", opacity: 0.78, width: 0.14, kind: "best" });
     }
     // 2. Amber dashed arrow: bait/trap reply on Tricky / Blorn / trap moves.
     if (grade.trap && isValidUci(grade.trap.baitMove)) {
-      list.push({ from: grade.trap.baitMove.slice(0, 2), to: grade.trap.baitMove.slice(2, 4), color: "amber", dashed: true, opacity: 0.86, width: 0.14, kind: "trap" });
+      list.push({ from: originOf(grade.trap.baitMove), to: grade.trap.baitMove.slice(2, 4), color: "amber", dashed: true, opacity: 0.86, width: 0.14, kind: "trap" });
     }
     // 3. Crimson arrow: refutation move on Blorn / Blunder / Disaster / Catastrophe / major errors.
     if (grade.refutation && isValidUci(grade.refutation.move) &&
         (REFUTATION_ARROW_KEYS[key] || REFUTATION_ARROW_KEYS[objKey])) {
-      list.push({ from: grade.refutation.move.slice(0, 2), to: grade.refutation.move.slice(2, 4), color: "crimson", opacity: 0.84, width: 0.14, kind: "refutation" });
+      list.push({ from: originOf(grade.refutation.move), to: grade.refutation.move.slice(2, 4), color: "crimson", opacity: 0.84, width: 0.14, kind: "refutation" });
     }
     svg.innerHTML = list.map(shapeSvg).join("");
   }
   function drawShapes() {
     var svg = $("shapes"); if (!svg) return;
     var list = state.drawing ? state.shapes.concat(Object.assign({ preview: true }, state.drawing)) : state.shapes;
-    if (state.alternative) list = list.concat({ from: state.alternative.move.slice(0, 2), to: state.alternative.move.slice(2, 4), color: "green" });
+    if (state.alternative) list = list.concat({ from: originOf(state.alternative.move), to: state.alternative.move.slice(2, 4), color: "green" });
+    var hovered = linesOn() && state.lines && state.lines.rows[state.linesHover], first = hovered && hovered.moves[0];
+    if (first) list = list.concat({ from: originOf(first.uci), to: first.uci.slice(2, 4), color: "cyan", kind: "line" });
     svg.innerHTML = list.map(shapeSvg).join("");
   }
   function clearShapes() { state.shapes = []; state.drawing = null; drawShapes(); }
@@ -925,7 +940,7 @@
       $("retry-mistakes").disabled = true;
       return;
     }
-    var start = rec.startFen ? SFAnalysis.parseBoard(rec.startFen) : { turn: "w", fullmove: 1 }, offset = start.turn === "b" ? 1 : 0;
+    var start = SFAnalysis.startOf(rec), offset = start.turn === "b" ? 1 : 0;
 
     function buildBranchBlock(rootNode) {
       var block = document.createElement("div");
@@ -1097,7 +1112,7 @@
       if (!isValidUci(u)) break;
       try {
         out.push(SFAnalysis.sanCore(cur, u));
-        cur.board = SFAnalysis.applyBoard(cur.board, u);
+        cur.board = SFAnalysis.applyBoard(cur.board, u, cur.turn);
         cur.turn = cur.turn === "w" ? "b" : "w";
         cur.ep = "-";
       } catch (_) { break; }
@@ -1128,7 +1143,7 @@
     if (!state.ply) { detail.textContent = "Select a move or drag a piece on the board to explore."; return; }
     var g = shownGrade(state.ply - 1);
     if (!g) { detail.textContent = "This move has not been graded yet."; return; }
-    if (state.alternative) { detail.textContent = "Stockfish alternative: " + state.alternative.san + ". Move a piece to explore further, or click the move list to return."; return; }
+    if (state.alternative) { detail.textContent = engineName(rec) + " alternative: " + state.alternative.san + ". Move a piece to explore further, or click the move list to return."; return; }
     if (state.trapPreview) {
       var trapMsg = "Trap line: opponent takes the bait " + state.trapPreview.baitSan;
       if (state.trapPreview.punishSan) trapMsg += " → punish with " + state.trapPreview.punishSan + "!";
@@ -1223,13 +1238,14 @@
 
   // ------------------------------------------------------------ Controls, Performance & Insights
   function renderControls() {
+    renderLines();
     var rec = state.record, n = moveCount(), cur = activeNode();
     $("game-title").textContent = !rec ? "Play on the board, paste a PGN, or open a saved game" :
       rec.isScratch ? ((rec.headers && rec.headers.Event) || (rec.startFen ? "From position" : "Analysis board")) + (n ? " · " + n + (n === 1 ? " ply" : " plies") : " · play both sides") :
       displayTitle(rec) + resultText(rec);
     var openBadge = $("opening-badge");
     var openingInfo = state.insights && state.insights.opening;
-    if (!openingInfo && rec && rec.moves && rec.moves.length && window.SFOpeningBook) {
+    if (!openingInfo && rec && rec.moves && rec.moves.length && window.SFOpeningBook && !rulesOf(rec)) {
       openingInfo = SFOpeningBook.identify(rec.moves, rec.startFen);
     }
     if (openingInfo && openingInfo.name) {
@@ -1254,7 +1270,7 @@
       var totalLen = vPath.length;
       while (tail.children[0]) { tail = tail.children[0]; totalLen++; }
       var bp = root.parentPly;
-      var startInfo = rec && rec.startFen ? SFAnalysis.parseBoard(rec.startFen) : { turn: "w", fullmove: 1 };
+      var startInfo = SFAnalysis.startOf(rec);
       var off = startInfo.turn === "b" ? 1 : 0;
       var bpMoveNum = bp ? (startInfo.fullmove + Math.floor((bp - 1 + off) / 2)) + (((bp - 1 + off) % 2) ? "…" : ".") : "";
       varLabel = "Variation " + vPath.length + " / " + totalLen + (bp ? " · after " + bpMoveNum + (rec.san[bp - 1] || "") : " · from the start");
@@ -1274,7 +1290,12 @@
     renderAnalysisMaterial();
     $("copy").disabled = !rec;
     var supported = isSupported(rec);
-    $("analysis-context").hidden = !rec || !SFAnalysis.snapshotAnalysis(rec);
+    var rules = rulesOf(rec);
+    $("analysis-context").hidden = !rules && (!rec || !SFAnalysis.snapshotAnalysis(rec));
+    $("analysis-context").textContent = rules ? rules.title + " analysis: evaluated by the " + rules.title + " engine and graded with the nine Objective grades." :
+      "Ordinary chess analysis: SCP and custom move restrictions are ignored.";
+    $("eval-toggle").closest("label").querySelector(".field-note").textContent = rules ? rules.title + " engine" : "stock Stockfish";
+    ["grading-style", "special-toggle"].forEach(function (id) { $(id).closest("label").hidden = !!rules; });
     $("grade-toggle").disabled = $("eval-toggle").disabled = $("special-toggle").disabled = !!rec && !supported;
     $("grading-style").disabled = $("target-elo").disabled = $("grade-fx-toggle").disabled = $("tactical-arrows-toggle").disabled = !!rec && !supported;
     $("analysis-time").disabled = !!rec && !supported;
@@ -1283,7 +1304,7 @@
     alternativeButton.disabled = !!state.puzzle || state.alternativePending || (!state.alternative && !alternativeGrade());
     alternativeButton.textContent = state.alternativePending ? "Loading alternative…" : state.alternative ? "Played move" : "Alternative move";
     alternativeButton.setAttribute("aria-pressed", String(!!state.alternative));
-    alternativeButton.title = state.alternative ? "Return to the recorded move" : "Show Stockfish's alternative to the recorded move";
+    alternativeButton.title = state.alternative ? "Return to the recorded move" : "Show the engine's alternative to the recorded move";
 
     var trapBtn = $("trap-move"), tg = trapGrade();
     var showTrap = !state.puzzle && (!!state.trapPreview || state.trapPending || !!tg);
@@ -1324,7 +1345,7 @@
     if (analyzed < total && !$("grade-toggle").checked) text += " Turn on grading to continue.";
     else if (analyzed === total && total && (summary.w.elo == null || summary.b.elo == null)) text += " Elo needs at least " + summary.minDecisions + " decisions per player.";
     var unavailable = grades.filter(function (grade) { return grade && grade.unavailable; }).length;
-    if (unavailable) text += " " + unavailable + " unavailable in ordinary chess.";
+    if (unavailable) text += " " + unavailable + " unavailable" + (rulesOf(rec) ? "." : " in ordinary chess.");
     $("performance-progress").textContent = text;
     renderInsights(analyzed);
   }
@@ -1445,8 +1466,8 @@
     clearTrapPreview();
     state.ply = ply; state.shapes = []; state.drawing = null;
     render(true); scrollMoveIntoView(); scheduleEval();
-    if (window.SFSound && previous === -1) SFSound.play("move");
-    else if (window.SFSound && ply !== previous) {
+    if (!state.quiet && window.SFSound && previous === -1) SFSound.play("move");
+    else if (!state.quiet && window.SFSound && ply !== previous) {
       if (ply > previous) SFSound.move(state.record.boards[ply - 1], state.record.moves[ply - 1], state.record.boards[ply], ply === moveCount() && ["1-0", "0-1", "1/2-1/2"].includes(state.record.result));
       else SFSound.play("move");
       var g = shownGrade(ply - 1);
@@ -1477,9 +1498,9 @@
     var grade = alternativeGrade(); if (!grade || state.alternativePending) return;
     clearTrapPreview();
     var rec = state.record, ply = state.ply, move = grade.bestMove, token = ++state.alternativeToken;
-    var analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    var analyzer = SFAnalysis.createAnalyzer(rec);
     state.alternativeAnalyzer = analyzer; state.alternativePending = true;
-    $("alternative-status").hidden = false; $("alternative-status").textContent = "Loading Stockfish's alternative…";
+    $("alternative-status").hidden = false; $("alternative-status").textContent = "Loading the engine's alternative…";
     renderControls();
     try {
       var projected = SFAnalysis.snapshotAnalysis(rec), before = projected ? await analyzer.recordPosition(rec, ply - 1) : rec.boards[ply - 1];
@@ -1489,9 +1510,9 @@
       if (!alternativeGrade() || alternativeGrade().bestMove !== move) { clearAlternative(); renderControls(); return; }
       var san = SFAnalysis.sanCore(before, move) + (position.inCheck ? position.legal.length ? "+" : "#" : "");
       state.alternative = { move: move, position: position, san: san,
-        record: projected ? { variant: rec.variant, moves: rec.moves.slice(), boards: rec.boards.slice(0, ply).concat(position) } : { startFen: startFen, moves: moves, boards: rec.boards.slice(0, ply).concat(position) } };
+        record: projected ? { variant: rec.variant, moves: rec.moves.slice(), boards: rec.boards.slice(0, ply).concat(position) } : { startFen: startFen, variant: rec.variant, moves: moves, boards: rec.boards.slice(0, ply).concat(position) } };
       state.shapes = []; state.drawing = null;
-      $("alternative-status").textContent = "Stockfish: " + san + " instead of " + (rec.san[ply - 1] || rec.moves[ply - 1]) + ".";
+      $("alternative-status").textContent = engineName(rec) + ": " + san + " instead of " + (rec.san[ply - 1] || rec.moves[ply - 1]) + ".";
       render(); scheduleEval(true);
       if (window.SFSound) SFSound.move(before, move, position);
     } catch (err) {
@@ -1521,7 +1542,7 @@
     clearAlternative();
     var rec = state.record, ply = state.ply, trap = grade.trap, baitMove = trap.baitMove;
     var token = ++state.trapToken;
-    var analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    var analyzer = SFAnalysis.createAnalyzer(rec);
     state.trapAnalyzer = analyzer; state.trapPending = true;
     $("alternative-status").hidden = false; $("alternative-status").textContent = "Loading trap line…";
     renderControls();
@@ -1709,7 +1730,7 @@
     var wrap = document.createElement("div"); wrap.className = "puzzle-promo-picker";
     var box = document.createElement("div"); box.className = "puzzle-promo-box";
     var side = sideAt(state.record, state.puzzle.current().index);
-    ["q", "r", "b", "n"].forEach(function (p) {
+    ["q", "r", "b", "n", "k"].forEach(function (p) {
       var move = pp.from + pp.to + p;
       if (!pp.choices.includes(move)) return;
       var btn = document.createElement("button"); btn.type = "button"; btn.className = "puzzle-promo-btn";
@@ -1726,7 +1747,7 @@
     var snap = interactiveSnap(), side = snap && snap.turn || "w";
     var wrap = document.createElement("div"); wrap.className = "puzzle-promo-picker";
     var box = document.createElement("div"); box.className = "puzzle-promo-box";
-    ["q", "r", "b", "n"].forEach(function (p) {
+    ["q", "r", "b", "n", "k"].forEach(function (p) {
       var move = pp.from + pp.to + p;
       if (!pp.choices.includes(move)) return;
       var btn = document.createElement("button"); btn.type = "button"; btn.className = "puzzle-promo-btn";
@@ -1741,9 +1762,52 @@
     wrap.appendChild(box);
     board.appendChild(wrap);
   }
+  // Crazyhouse pockets for the shown position. On your turn a pocket piece can be
+  // clicked or dragged onto the board; "N@" then acts as its origin square.
+  function pocketSnap() {
+    if (state.puzzle) return state.puzzle.previewSnap || state.record.boards[state.puzzle.current().index];
+    return interactiveSnap();
+  }
+  function selectedDrop() { return state.puzzle ? state.puzzle.selectedSq : state.varSelectedSq; }
+  function renderPockets() {
+    var snap = pocketSnap(), pocket = SFAnalysis.pocketOf(snap);
+    var ready = state.puzzle ? !state.puzzle.solved && !state.puzzle.pending : canInteractiveMove();
+    [["tag-top", state.flipped ? "w" : "b"], ["tag-bottom", state.flipped ? "b" : "w"]].forEach(function (t) {
+      var el = $(t[0]).querySelector(".tag-material"), side = t[1], own = pocket[side], mine = ready && snap && snap.turn === side;
+      if (!el) return;
+      var key = "pocket|" + side + JSON.stringify(own) + mine + selectedDrop();
+      if (el.dataset.matKey === key) return;
+      el.dataset.matKey = key; el.textContent = "";
+      el.setAttribute("aria-label", (side === "w" ? "White" : "Black") + " pocket");
+      ["Q", "R", "B", "N", "P"].forEach(function (type) {
+        if (!own[type]) return;
+        var btn = document.createElement("button"), img = document.createElement("img");
+        btn.type = "button"; btn.className = "pocket-piece" + (mine && selectedDrop() === type + "@" ? " sel" : "");
+        btn.dataset.drop = type + "@"; btn.disabled = !mine;
+        btn.setAttribute("aria-label", "Drop " + PIECE_NAMES[type] + (own[type] > 1 ? " (" + own[type] + " in pocket)" : ""));
+        img.src = pieceAsset(side === "w" ? type : type.toLowerCase()); img.alt = ""; img.draggable = false;
+        btn.appendChild(img);
+        if (own[type] > 1) { var n = document.createElement("span"); n.className = "pocket-count"; n.textContent = own[type]; btn.appendChild(n); }
+        el.appendChild(btn);
+      });
+    });
+  }
+  function handlePocketPointerDown(e) {
+    var btn = e.target.closest && e.target.closest(".tag-material .pocket-piece");
+    if (!btn || btn.disabled || e.button !== 0) return;
+    e.preventDefault();
+    var drop = btn.dataset.drop, was = selectedDrop() === drop, puzzle = !!state.puzzle;
+    if (puzzle) { state.puzzle.selectedSq = drop; updatePuzzleHighlights(); }
+    else { state.varSelectedSq = drop; updateVarHighlights(); }
+    var piece = pocketSnap().turn === "w" ? drop[0] : drop[0].toLowerCase();
+    renderPockets();
+    startPieceDrag(puzzle ? "puzzle" : "var", drop, e, was, piece);
+  }
+  document.addEventListener("pointerdown", handlePocketPointerDown);
   // Captured pieces and the +N lead beside each player, for the shown position.
   function renderAnalysisMaterial() {
     var rec = state.record, board = rec && boardAt(rec, state.ply);
+    if (rec && !state.editor && rulesOf(rec) && rulesOf(rec).pockets) { renderPockets(); return; }
     [["tag-top", state.flipped ? "w" : "b"], ["tag-bottom", state.flipped ? "b" : "w"]].forEach(function (t) {
       var el = $(t[0]).querySelector(".tag-material");
       if (!el) return;
@@ -1808,13 +1872,13 @@
     var before = rec.boards && rec.boards[item.index];
     var san = before && before.board ? SFAnalysis.sanCore(before, uci) : uci;
     var side = sideAt(rec, item.index);
-    var afterBoard = before && before.board ? SFAnalysis.applyBoard(before.board, uci) : null;
+    var afterBoard = before && before.board ? SFAnalysis.applyBoard(before.board, uci, side) : null;
 
     // 1. Exact match with Stockfish's best move -> Instant solve!
     if (uci === grade.bestMove) {
       var gain = Number.isFinite(grade.lossCp) && grade.lossCp > 0 ? " (+" + (grade.lossCp / 100).toFixed(1) + " better than the game!)" : "!";
       p.solved = true; p.solvedMove = uci; p.previewBoard = afterBoard; p.previewMove = uci; p.wrongSq = null;
-      renderPuzzleBanner("Solved! " + san + " is Stockfish's top move" + gain, "solved");
+      renderPuzzleBanner("Solved! " + san + " is " + (rulesOf(rec) ? "the engine" : "Stockfish") + "'s top move" + gain, "solved");
       render();
       if (window.SFSound) {
         if (before && afterBoard) SFSound.move(before, uci, { board: afterBoard, inCheck: false });
@@ -1836,7 +1900,7 @@
     renderPuzzleBanner("Checking " + san + "…");
     render();
     var token = ++state.puzzleToken;
-    var analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    var analyzer = SFAnalysis.createAnalyzer(rec);
     state.puzzleAnalyzer = analyzer;
     try {
       var projected = SFAnalysis.snapshotAnalysis(rec);
@@ -1845,7 +1909,7 @@
       var posAfter = await analyzer.position(startFen, moves);
       var candRec = projected
         ? { variant: rec.variant, moves: moves, boards: [before, posAfter] }
-        : { startFen: startFen, moves: moves, boards: rec.boards.slice(0, item.index + 1).concat(posAfter) };
+        : { startFen: startFen, variant: rec.variant, moves: moves, boards: rec.boards.slice(0, item.index + 1).concat(posAfter) };
       var candEval = await analyzer.evaluate(candRec, projected ? 1 : item.index + 1, { movetime: 400 });
       if (token !== state.puzzleToken || !state.puzzle) return;
 
@@ -1853,7 +1917,7 @@
       var playedRaw = grade.raw && grade.raw.played;
       var goodEnough = false, gainText = "";
       if (bestRaw) {
-        var cResult = SFAnalysis.classify({ best: bestRaw, played: candEval, side: side });
+        var cResult = SFAnalysis.classify({ best: bestRaw, played: candEval, side: side, rules: rulesOf(rec) && rulesOf(rec).slug });
         goodEnough = ["Best", "Excellent", "Good"].includes(cResult.objectiveLabel);
         if (goodEnough && playedRaw) {
           var pLoss = SFAnalysis.centipawnLoss(bestRaw, playedRaw, side);
@@ -2055,7 +2119,7 @@
     state.ply = root ? root.parentPly : state.ply;
     state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
     render(true); scrollMoveIntoView(); scheduleEval();
-    if (window.SFSound && (!prev || prev.id !== node.id)) {
+    if (!state.quiet && window.SFSound && (!prev || prev.id !== node.id)) {
       var beforeSnap = node.parentType === "node" && state.nodeById[node.parentId]
         ? state.nodeById[node.parentId].boardSnap
         : (node.baseSnap || (state.record && state.record.boards[node.parentPly]));
@@ -2137,8 +2201,20 @@
 
     // 2. On a fresh scratchpad / From-Position board at the end of the main line, extend main line directly!
     if (!cur && !state.alternative && rec.isScratch && state.ply === rec.moves.length) {
-      var beforeMain = rec.boards[state.ply];
-      var afterMain = stepSnapPureJs(beforeMain, uci);
+      var beforeMain = rec.boards[state.ply], afterMain = null;
+      if (!rulesOf(rec)) afterMain = stepSnapPureJs(beforeMain, uci);
+      else {
+        // Only the variant engine knows the resulting position and its legal moves.
+        var mainEpoch = state.epoch; state.varPending = true;
+        try {
+          afterMain = await sharedAnalyzer("varAnalyzer", rec).position(rec.startFen, rec.moves.concat(uci));
+          afterMain.san = SFAnalysis.sanCore(beforeMain, uci) + (afterMain.inCheck ? (afterMain.legal.length ? "+" : "#") : "");
+        } catch (err) {
+          if (err.name !== "AbortError") setError("Could not play that move: " + (err.message || err));
+        } finally { state.varPending = false; }
+        if (mainEpoch !== state.epoch || rec !== state.record) return;
+        if (!afterMain) { renderBoard(); return; }
+      }
       if (afterMain) {
         rec.moves.push(uci);
         rec.san.push(afterMain.san);
@@ -2147,7 +2223,7 @@
         state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
         recomputeDisplayGrades();
         render(true); scrollMoveIntoView(); scheduleEval(true);
-        if (window.SFSound) SFSound.move(beforeMain, uci, afterMain, afterMain.legal.length === 0);
+        if (!state.quiet && window.SFSound) SFSound.move(beforeMain, uci, afterMain, afterMain.legal.length === 0);
         if ($("grade-toggle").checked && !state.grading) gradeAll();
         return;
       }
@@ -2158,7 +2234,7 @@
     var projected = SFAnalysis.snapshotAnalysis(rec);
 
     // 3. Fast synchronous pure-JS path for standard chess (0ms lag, feels identical to play page!)
-    if (!projected && !fromAlternative) {
+    if (!projected && !fromAlternative && !rulesOf(rec)) {
       var beforeSync = cur ? cur.boardSnap : rec.boards[state.ply];
       var afterSync = stepSnapPureJs(beforeSync, uci);
       if (afterSync) {
@@ -2171,15 +2247,14 @@
         state.ply = rootOfNode(newNode).parentPly;
         state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
         render(true); scrollMoveIntoView(); scheduleEval(true);
-        if (window.SFSound) SFSound.move(beforeSync, uci, afterSync);
+        if (!state.quiet && window.SFSound) SFSound.move(beforeSync, uci, afterSync);
         gradeVariation();
         return;
       }
     }
 
     // 4. Fallback / Alternative-preview / Snapshot-variant path via Stockfish analyzer
-    if (!state.varAnalyzer) state.varAnalyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
-    var analyzer = state.varAnalyzer;
+    var analyzer = sharedAnalyzer("varAnalyzer", rec);
     state.varPending = true; state.varPromoPending = null; renderPromoPicker();
     try {
       var parentNode = cur;
@@ -2205,7 +2280,7 @@
         var line = prefixMoves.concat(m);
         var after = projected
           ? await analyzer.position(baseSnap.fen, line)
-          : (stepSnapPureJs(prevSnap, m) || await analyzer.position(rec.startFen, rec.moves.slice(0, branchPly).concat(line)));
+          : ((!rulesOf(rec) && stepSnapPureJs(prevSnap, m)) || await analyzer.position(rec.startFen, rec.moves.slice(0, branchPly).concat(line)));
         if (epoch !== state.epoch || rec !== state.record) return;
         shownBefore = prevSnap;
         parentNode = parentNode
@@ -2220,7 +2295,7 @@
       state.varSelectedSq = null; state.shapes = []; state.drawing = null;
       state.varPending = false;
       render(true); scrollMoveIntoView(); scheduleEval(true);
-      if (window.SFSound && shownBefore) SFSound.move(shownBefore, uci, parentNode.boardSnap);
+      if (!state.quiet && window.SFSound && shownBefore) SFSound.move(shownBefore, uci, parentNode.boardSnap);
       gradeVariation();
     } catch (err) {
       if (err.name !== "AbortError") setError("Could not play that move: " + (err.message || err));
@@ -2245,7 +2320,7 @@
     if (!rec || !$("grade-toggle").checked || !isSupported(rec) || !hasAnyBranches()) return;
     if (state.varGradeAnalyzer) return; // running pass automatically picks up newly added nodes
     var token = state.varGradeToken, epoch = state.epoch;
-    var analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    var analyzer = SFAnalysis.createAnalyzer(rec);
     state.varGradeAnalyzer = analyzer;
     function current() { return token === state.varGradeToken && epoch === state.epoch && state.record === rec && $("grade-toggle").checked; }
     try {
@@ -2535,6 +2610,21 @@
     }
     return rec;
   }
+  // The page's own variant, when its engine can analyze: its boards follow its rules.
+  function pageRules() { return SFAnalysis.variantRules({ variant: { slug: window.SHARPFISH_RULES || (window.SHARPFISH_VARIANT || {}).slug } }); }
+  async function openNewBoard() {
+    var rules = pageRules();
+    if (!rules) { await openScratchBoard(SFAnalysis.START_FEN, "Analysis board"); return; }
+    var epoch = state.epoch;
+    var variant = { slug: rules.slug, title: rules.title, path: "/variants/" + rules.slug + "/", supported: true };
+    var start = await sharedAnalyzer("varAnalyzer", { variant: variant }).position(null, []);
+    if (epoch !== state.epoch) return; // another game was opened meanwhile
+    if (state.editor) { state.editor = null; $("position-editor").hidden = true; }
+    if (location.search) history.replaceState(null, "", location.pathname);
+    await openRecord({ id: "scratch-" + (++scratchSeq), isScratch: true, startFen: null, variant: variant,
+      headers: { Event: rules.title + " board", White: "White", Black: "Black" },
+      moves: [], san: [], boards: [start], grades: {}, moveMeta: {}, result: "*" });
+  }
   async function openScratchBoard(startFen, title, preMoves, targetPly, moveMeta) {
     if (state.editor) {
       state.editor = null;
@@ -2711,6 +2801,7 @@
   }
   function scheduleEval(immediate) {
     stopEval();
+    state.lines = null; state.linesPressed = false; drawShapes();
     if (!evalOn()) { showEval(false); renderControls(); return; }
     showEval(true);
     $("eval-readout").classList.add("pending"); $("eval-label").textContent = "…"; $("eval-detail").textContent = "Evaluating";
@@ -2722,7 +2813,7 @@
     var share = 1 / (1 + Math.exp(-0.00368208 * cp)); // same curve as the play page
     $("evalbar-white").style.height = (share * 100).toFixed(1) + "%";
     $("eval-label").textContent = e.scoreText || (cp / 100).toFixed(1);
-    var lead = e.mate != null ? (e.mateWinner === "w" ? "White" : "Black") + " mates" : e.scoreText === "Draw" ? "Draw" : e.scoreText === "Checkmate" ? "Checkmate" : Math.abs(cp) < 35 ? "Equal" : (cp > 0 ? "White" : "Black") + " better";
+    var lead = e.mate != null ? (e.mateWinner === "w" ? "White" : "Black") + (rulesOf(state.record) && !rulesOf(state.record).checks ? " wins" : " mates") : e.scoreText === "Draw" ? "Draw" : e.scoreText === "Checkmate" ? "Checkmate" : Math.abs(cp) < 35 ? "Equal" : (cp > 0 ? "White" : "Black") + " better";
     $("eval-detail").textContent = lead + (e.depth ? " · depth " + e.depth : "") + (partial ? "…" : "");
     $("eval-readout").classList.remove("pending");
     $("eval-readout").classList.toggle("black-better", cp < 0);
@@ -2735,24 +2826,128 @@
       var built = buildNodeRecord(cur);
       target = built.record; ply = built.evalPly;
     }
-    if (!state.evalAnalyzer) state.evalAnalyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    var evalAnalyzer = sharedAnalyzer("evalAnalyzer", state.record);
     state.evalBusy = true; renderControls();
     try {
-      var live = function (e) { if (token === state.evalToken && epoch === state.epoch) showEvaluation(e, true); };
-      var e = await state.evalAnalyzer.evaluate(target, ply, { movetime: analysisTime(), onProgress: live });
+      var base = SFAnalysis.snapshotAnalysis(target) ? await evalAnalyzer.recordPosition(target, ply) : target.boards[ply];
       if (token !== state.evalToken || epoch !== state.epoch) return;
-      showEvaluation(e, false);
+      var live = function (e) {
+        if (token !== state.evalToken || epoch !== state.epoch) return;
+        showEvaluation(e, true);
+        if (e.complete) showLines(e, base);
+      };
+      var e = await evalAnalyzer.evaluate(target, ply, { movetime: analysisTime(), multiPV: Math.max(1, lineCount()), onProgress: live });
+      if (token !== state.evalToken || epoch !== state.epoch) return;
+      showEvaluation(e, false); showLines(e, base);
     } catch (err) {
       if (token === state.evalToken && epoch === state.epoch && err.name !== "AbortError") {
         $("eval-label").textContent = "—"; $("eval-detail").textContent = "Unavailable";
         $("eval-readout").classList.remove("pending"); $("eval-readout").title = err.message;
         $("evalbar").classList.add("off");
+        state.lines = { rows: [], note: "Unavailable for this position" }; renderLines();
         if (err.name !== "AnalysisUnavailableError") setError("Evaluation could not finish: " + err.message);
       }
     } finally {
       if (token === state.evalToken) { state.evalBusy = false; renderControls(); }
     }
   }
+
+  // ------------------------------------------------------------ Engine lines
+  // The eval bar's own search, shown as its best few moves with their
+  // continuations. Clicking a move plays the line up to it as a variation.
+  var LINE_PLIES = 12;
+  function lineCount() { return Number($("lines-count").value); }
+  function linesOn() { return evalOn() && !state.trapPreview && !state.trapPending; }
+  function lineMoves(base, pv) {
+    var rules = rulesOf(state.record), pos = base, out = [], fen = String(base.fen || "").split(" "), number = +fen[5] || 1;
+    for (var i = 0; i < Math.min(LINE_PLIES, pv.length) && isValidUci(pv[i]); i++) {
+      var san, next;
+      try {
+        if (!rules) { next = SFAnalysis.stepPosition(pos, pv[i]); san = next.san; }
+        else {
+          san = SFAnalysis.formatSan(pos, pv[i]);
+          var turn = pos.turn === "w" ? "b" : "w", board = SFAnalysis.applyBoard(pos.board, pv[i], pos.turn);
+          if (!board) break;
+          // Only used to tell apart two pieces that reach the same square.
+          next = { board: board, turn: turn, rules: pos.rules, legal: SFAnalysis.generateLegalMoves(board, turn, "-", "-") };
+        }
+      } catch (_) { break; }
+      out.push({ uci: pv[i], san: san, number: pos.turn === "w" ? number + "." : i ? "" : number + "…" });
+      if (pos.turn === "b") number++;
+      pos = next;
+    }
+    return out;
+  }
+  function showLines(e, base) {
+    state.lines = {
+      depth: e.depth, note: e.alternatives.length ? "" : e.scoreText,
+      rows: e.alternatives.slice(0, lineCount()).map(function (line) {
+        var black = line.mate != null ? line.mateWinner === "b" : line.cp < 0;
+        return { black: black, moves: lineMoves(base, line.pv),
+          score: line.mate != null ? (black ? "−M" : "M") + Math.abs(line.mate) : (line.cp >= 0 ? "+" : "") + (line.cp / 100).toFixed(2) };
+      }).filter(function (row) { return row.moves.length; })
+    };
+    renderLines(); drawShapes();
+  }
+  function renderLines() {
+    var card = $("engine-lines"), list = $("lines-list"), count = lineCount(), shown = state.lines;
+    card.hidden = !linesOn();
+    card.dataset.count = count;
+    list.style.setProperty("--rows", count);
+    if (state.linesPressed) return; // replacing a pressed button would lose its click
+    $("lines-depth").textContent = count && shown && shown.depth ? "depth " + shown.depth : "";
+    if (card.hidden || !count) { list.textContent = ""; list.dataset.key = ""; return; }
+    var html = shown && shown.rows.length ? shown.rows.map(function (row, r) {
+      return '<li class="line-row" data-line="' + r + '"><span class="line-score' + (row.black ? " black" : "") + '">' + row.score + '</span><span class="line-moves">' +
+        row.moves.map(function (m, i) {
+          return '<button type="button" class="line-move" data-move="' + i + '" title="Play the line up to here">' + (m.number ? '<span class="line-num">' + m.number + "</span>" : "") + escapeAttr(m.san) + "</button>";
+        }).join("") + "</span></li>";
+    }).join("") : '<li class="lines-empty">' + escapeAttr(shown ? shown.note : "Thinking…") + "</li>";
+    if (list.dataset.key === html) return;
+    var focus = document.activeElement, at = list.contains(focus) && focus.closest(".line-row") ? [focus.closest(".line-row").dataset.line, focus.dataset.move] : null;
+    list.innerHTML = html; list.dataset.key = html;
+    // Each line keeps to one row: drop the moves that wrapped out of sight.
+    list.querySelectorAll(".line-moves").forEach(function (el) {
+      Array.from(el.children).filter(function (b) { return b.offsetTop > el.children[0].offsetTop; }).forEach(function (b) { b.remove(); });
+    });
+    var again = at && list.querySelector('[data-line="' + at[0] + '"] [data-move="' + at[1] + '"]');
+    if (again) again.focus({ preventScroll: true });
+  }
+  async function playLine(row, last) {
+    var line = state.lines && state.lines.rows[row], epoch = state.epoch;
+    if (!line || !canInteractiveMove()) return;
+    var moves = line.moves.slice(0, last + 1);
+    try {
+      for (var i = 0; i < moves.length; i++) {
+        var before = interactiveSnap();
+        state.quiet = i < moves.length - 1; // one sound for the whole line
+        await playVarMove(moves[i].uci);
+        if (epoch !== state.epoch || interactiveSnap() === before) return;
+      }
+    } finally { state.quiet = false; }
+  }
+  (function () {
+    var list = $("lines-list");
+    function hover(row) { if (row !== state.linesHover) { state.linesHover = row; drawShapes(); } }
+    function rowOf(e) { var el = e.target.closest(".line-row"); return el ? Number(el.dataset.line) : null; }
+    list.addEventListener("pointerover", function (e) { hover(rowOf(e)); });
+    list.addEventListener("pointerleave", function () { hover(null); });
+    list.addEventListener("focusin", function (e) { hover(rowOf(e)); });
+    list.addEventListener("focusout", function (e) { if (!list.contains(e.relatedTarget)) hover(null); });
+    list.addEventListener("pointerdown", function () { state.linesPressed = true; });
+    ["pointerup", "pointercancel"].forEach(function (type) {
+      window.addEventListener(type, function () {
+        if (state.linesPressed) setTimeout(function () { state.linesPressed = false; renderLines(); }, 0); // after the click
+      });
+    });
+    list.addEventListener("click", function (e) {
+      var move = e.target.closest(".line-move");
+      if (move) playLine(rowOf(e), Number(move.dataset.move));
+    });
+    var saved = readStorage(LINES_KEY, "3");
+    if (["0", "1", "2", "3"].includes(saved)) $("lines-count").value = saved;
+    $("lines-count").onchange = function () { writeStorage(LINES_KEY, this.value); scheduleEval(true); };
+  })();
 
   // ------------------------------------------------------------ Grading
   function stopGrading(paused) {
@@ -2778,7 +2973,7 @@
     var rec = state.record;
     if (!rec || !rec.moves.length || !$("grade-toggle").checked || !isSupported(rec) || !window.SFAnalysis) { renderControls(); return; }
     var token = state.gradeToken, epoch = state.epoch, special = specialOn(), movetime = analysisTime();
-    var analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    var analyzer = SFAnalysis.createAnalyzer(rec);
     state.gradeAnalyzer = analyzer; state.grading = true; renderControls();
     function current() { return token === state.gradeToken && epoch === state.epoch && state.record === rec && special === specialOn() && movetime === analysisTime() && $("grade-toggle").checked; }
     var done = false;
@@ -2802,7 +2997,7 @@
             break;
           } catch (err) {
             if (!current() || attempt === 1) throw err;
-            analyzer.dispose(); analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+            analyzer.dispose(); analyzer = SFAnalysis.createAnalyzer(rec);
             state.gradeAnalyzer = analyzer;
             $("progress").textContent = "Retrying move " + (i + 1) + " / " + rec.moves.length + "…";
           }
@@ -2818,7 +3013,7 @@
       done = current();
       if (done) {
         var unavailable = Object.keys(rec.grades || {}).filter(function (i) { return validGrade(rec, +i, rec.grades[i]) && rec.grades[i].unavailable; }).length;
-        $("progress").textContent = unavailable ? (rec.moves.length - unavailable) + " moves graded; " + unavailable + " unavailable in ordinary chess." : rec.moves.length ? "All " + rec.moves.length + " moves graded." : "";
+        $("progress").textContent = unavailable ? (rec.moves.length - unavailable) + " moves graded; " + unavailable + " unavailable" + (rulesOf(rec) ? "." : " in ordinary chess.") : rec.moves.length ? "All " + rec.moves.length + " moves graded." : "";
       }
     } catch (err) {
       if (token === state.gradeToken && err.name !== "AbortError") setError(err.message || "Move grading failed.");
@@ -2890,7 +3085,8 @@
     if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
     if (!supported) {
       showEval(false);
-      setError(record.engineUnsupportedReason || (window.STOCK_ENGINE_FILE ? "This variant has no ordinary-chess analysis adapter yet. Replay is available." : "The stock Stockfish analysis engine is unavailable. Replay is available."));
+      var rules = rulesOf(record);
+      setError(record.engineUnsupportedReason || (rules ? "The " + rules.title + " engine is not available on this page. Replay is available." : window.STOCK_ENGINE_FILE ? "This variant has no ordinary-chess analysis adapter yet. Replay is available." : "The stock Stockfish analysis engine is unavailable. Replay is available."));
       return;
     }
     if (record.moves && record.moves.length) gradeAll();
@@ -2898,14 +3094,16 @@
   }
   var importToken = 0;
   async function importPgn(text) {
-    if (!window.SFAnalysis || !SFAnalysis.Analyzer || !window.STOCK_ENGINE_FILE) throw new Error("Analysis engine is unavailable.");
-    var token = ++importToken, analyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
+    if (!window.SFAnalysis || !SFAnalysis.Analyzer) throw new Error("Analysis engine is unavailable.");
+    var slug = SFAnalysis.parsePgn(text).variant, source = { variant: { slug: slug || "classic" } };
+    if (!SFAnalysis.engineForRecord(source)) throw new Error(slug ? "The " + rulesOf(source).title + " engine is not available on this page." : "Analysis engine is unavailable.");
+    var token = ++importToken, analyzer = SFAnalysis.createAnalyzer(source);
     $("progress").textContent = "Reading PGN…";
     try {
       var rec = await analyzer.replay(text); // the displayed game stays until this validates
       if (token !== importToken) return;
       rec.id = SFHistory.newId(); rec.createdAt = Date.now(); rec.updatedAt = rec.createdAt; rec.revision = 1; rec.grades = {};
-      rec.variant = { slug: "classic", title: "Standard chess PGN", path: "/variants/classic/", supported: true };
+      if (!slug) rec.variant = { slug: "classic", title: "Standard chess PGN", path: "/variants/classic/", supported: true };
       await SFHistory.save(rec);
       await refreshHistory();
       history.replaceState(null, "", "?game=" + encodeURIComponent(rec.id));
@@ -2948,10 +3146,11 @@
     if (!state.record) return "";
     var rec = state.record, headers = Object.assign({}, rec.headers || {}, window.SFPlayerMeta ? SFPlayerMeta.exportHeaders(rec) : {}), out = "";
     if (SFAnalysis.snapshotAnalysis(rec)) headers.Variant = rec.variant.slug;
+    if (rulesOf(rec)) headers.Variant = rulesOf(rec).title;
     if (rec.startFen) { headers.SetUp = "1"; headers.FEN = rec.startFen; }
     Object.keys(headers).forEach(function (key) { out += "[" + key + " " + JSON.stringify(String(headers[key])) + "]\n"; });
     if (out) out += "\n";
-    var initial = rec.startFen ? SFAnalysis.parseBoard(rec.startFen) : { turn: "w", fullmove: 1 }, offset = initial.turn === "b" ? 1 : 0;
+    var initial = SFAnalysis.startOf(rec), offset = initial.turn === "b" ? 1 : 0;
     if (hasBranchesAt(0)) {
       state.mainBranches[0].forEach(function (root) { out += "(" + formatBranchPgn(root, initial, offset) + ") "; });
     }
@@ -3049,6 +3248,7 @@
   $("cancel").onclick = function () {
     if (state.grading || state.evalBusy || state.evalTimer) {
       var wasGrading = state.grading; stopEval(); $("eval-label").textContent = "–"; $("eval-detail").textContent = "Stopped";
+      if (!state.lines) state.lines = { rows: [], note: "Stopped" };
       if (wasGrading) { stopGrading(true); $("progress").textContent = "Grading stopped."; }
       renderControls();
     } else gradeAll();
@@ -3058,7 +3258,7 @@
   $("next").onclick = function () { stepNav(1); };
   $("last").onclick = function () { stepNav(Infinity); };
   $("flip").onclick = function () { state.flipped = !state.flipped; render(); };
-  $("new-board").onclick = function () { openScratchBoard(SFAnalysis.START_FEN, "Analysis board"); };
+  $("new-board").onclick = function () { openNewBoard().catch(function (err) { if (err.name !== "AbortError") setError(err.message || "Could not open a new board."); }); };
   $("setup-position").onclick = function () { if (state.editor) exitEditorMode(); else enterEditorMode(); };
   $("alternative-move").onclick = toggleAlternative;
   $("trap-move").onclick = toggleTrapPreview;
@@ -3123,7 +3323,7 @@
     } else {
       var before = state.record.boards && state.record.boards[state.puzzle.current().index];
       var san = before && before.board ? SFAnalysis.sanCore(before, best) : best;
-      renderPuzzleBanner("Hint: Stockfish recommends " + san + ".");
+      renderPuzzleBanner("Hint: " + engineName(state.record) + " recommends " + san + ".");
     }
     updatePuzzleHighlights();
     drawTacticalArrows();
@@ -3229,7 +3429,8 @@
         }
       }
       // Start with a fresh playable board at the starting position (user can play both sides immediately!)
-      await openRecord(createScratchRecord(SFAnalysis.START_FEN, "Analysis board"));
+      if (pageRules()) await openNewBoard();
+      else await openRecord(createScratchRecord(SFAnalysis.START_FEN, "Analysis board"));
     } catch (e) {
       render();
       setError(e.message || "History is unavailable.");
