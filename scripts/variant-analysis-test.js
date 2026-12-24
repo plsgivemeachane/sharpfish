@@ -13,10 +13,32 @@ assert.equal(core.analysisFen(scp("4k3/8/8/8/8/8/4P3/4K3 w KQkq e6 0 10"), 0), "
 assert.throws(() => core.analysisFen(scp("8/8/8/8/8/8/4P3/4K2* b - - 0 1"), 0), /king/i);
 assert.throws(() => core.analysisFen(scp("4k3/8/4*3/8/8/8/4R3/4K3 w - - 0 1"), 0), /check/i, "removing the blocker cannot leave the other king already checked");
 assert.throws(() => core.analysisFen(scp("4k3/8/4?3/8/8/8/4P3/4K3 w - - 0 1"), 0), /FEN/i);
-const zh = fen => ({ variant: { slug: "crazyhouse", supported: true, analysisMode: "standard-snapshot" }, moves: ["e2e4"], boards: [{ fen }] });
-assert.equal(core.analysisFen(zh("4k3/8/8/8/8/8/Q~7/4K3[Pn] w - - 0 1"), 0), "4k3/8/8/8/8/8/Q7/4K3 w - - 0 1", "strip Crazyhouse pockets and promoted markers");
-assert.throws(() => core.analysisFen(zh("4k3/8/1B6/8/8/8/PPPPPPPP/RNBQKBNR b - - 0 1"), 0), /more pieces/, "17 pieces cannot reach stock Stockfish");
-assert.throws(() => core.analysisFen(zh("4k3/8/8/8/8/P7/PPPPPPPP/4K3 b - - 0 1"), 0), /more pieces/, "9 pawns cannot reach stock Stockfish");
+
+// Antichess and Crazyhouse: own engine, Objective grades, tolerant parsing.
+const own = (slug, extra) => Object.assign({ variant: { slug, supported: true, analysisMode: "standard-snapshot" }, moves: ["e2e4"], boards: [] }, extra);
+assert.equal(core.snapshotAnalysis(own("crazyhouse")), false, "records saved before own-engine analysis upgrade too");
+assert.equal(core.engineForRecord(own("crazyhouse")), null, "no engine without a registry");
+globalThis.SHARPFISH_ANALYSIS_ENGINES = { crazyhouse: "/zh.js" }; globalThis.STOCK_ENGINE_FILE = "stock.js";
+assert.equal(core.engineForRecord(own("crazyhouse")), "/zh.js");
+assert.equal(core.engineForRecord(own("antichess")), null, "never falls back to the wrong rules");
+assert.equal(core.engineForRecord(own("courier")), "stock.js", "other variants keep stock Stockfish");
+globalThis.SHARPFISH_RULES = "antichess"; globalThis.ENGINE_FILE = "engine/local.js";
+assert.equal(core.engineForRecord(own("antichess")), "engine/local.js", "single-variant pages use their own engine");
+assert.notEqual(core.historyKey(own("crazyhouse"), 1), core.historyKey({ moves: ["e2e4"] }, 1));
+assert.equal(core.parsePgn('[Variant "Crazyhouse"]\n\n1. e4 d5 2. exd5 Qxd5 3. N@f3 @e6 *').variant, "crazyhouse");
+assert.equal(core.parsePgn('[Variant "Antichess"]\n\n1. e4 b5 2. a8=K *').variant, "antichess");
+assert.throws(() => core.parsePgn("1. e4 N@f3 *"), /Invalid SAN/, "no drops in ordinary chess");
+assert.throws(() => core.parsePgn('[Variant "Antichess"]\n\n1. O-O *'), /Invalid SAN/, "no castling in Antichess");
+assert.throws(() => core.parsePgn('[Variant "Horde"]\n\n1. e4 *'), /Unsupported PGN variant/);
+assert.equal(core.applyBoard({}, "N@f3", "b").f3, "n");
+assert.equal(core.applyBoard({ f3: "P" }, "N@f3", "b"), null);
+const ev = (cp, pv) => ({ cp, mate: null, depth: 8, pv });
+const pos = { fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR[] w KQkq - 0 1", legal: ["e2e4", "g1f3"] };
+for (const style of ["classic", "spicy"]) {
+  const bad = core.classify({ best: ev(40, ["g1f3"]), played: ev(-400, ["e2e4", "P@e6", "e4e5"]), side: "w", rules: "crazyhouse", pos, move: "e2e4", style, moveMeta: { wasPremove: true } });
+  assert(["blunder", "disaster"].includes(bad.key), bad.key);
+  assert.deepEqual([bad.spiceTags, bad.trap, bad.refutation.move], [[], null, "P@e6"], "engine reply is the refutation");
+}
 const a = scp(fen), b = scp(fen.replace("3*4", "4*3"));
 assert.notEqual(core.historyKey(a, 1), core.historyKey(b, 1), "same UCI moves with a different variant snapshot cannot share grades");
 assert.equal(a.boards[0].fen, fen, "projection never edits recorded replay");
@@ -25,4 +47,4 @@ const performance = core.performanceSummary({ moves: Array(10).fill("e2e4"), boa
 assert.equal(performance.b.analyzed, 10, "performance uses analysis-side metadata");
 assert.equal(performance.b.decisions, 10, "performance uses standard legal choices");
 assert.equal(performance.b.elo, 2800);
-console.log("PASS legacy variant support, SCP projection/validation, metadata repair, immutable snapshots, distinct fingerprints and standard performance decisions");
+console.log("PASS own-engine variants, legacy variant support, SCP projection/validation, metadata repair, immutable snapshots, distinct fingerprints and standard performance decisions");

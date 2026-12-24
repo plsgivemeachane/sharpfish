@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+"use strict";
+// Antichess and Crazyhouse pages analyzed by their own engine.
+//   node scripts/variant-rules-browser-test.js <playwright-tools> <page root with {slug}> [slug...]
+//   e.g. ... http://localhost:8096/variants/{slug}
+const assert = require("node:assert/strict"), path = require("node:path");
+const { chromium } = require(path.resolve(process.argv[2], "node_modules/playwright"));
+const template = (process.argv[3] || "http://localhost:8096/variants/{slug}").replace(/\/$/, "");
+const slugs = process.argv.length > 4 ? process.argv.slice(4) : ["antichess", "crazyhouse"];
+const TITLE = { antichess: "Antichess", crazyhouse: "Crazyhouse" };
+const OBJECTIVE = ["best", "excellent", "good", "ok", "inaccuracy", "mistake", "blunder", "disaster", "catastrophe"];
+const PGN = {
+  // The king is captured on move 5 and the game goes on.
+  antichess: '[Variant "Antichess"]\n[White "Alice"]\n[Black "Bob"]\n\n1. e3 b6 2. Ba6 Bxa6 3. Nh3 Bf1 4. Kxf1 *',
+  crazyhouse: '[Variant "Crazyhouse"]\n[White "Alice"]\n[Black "Bob"]\n\n1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. @e4 Nf6 *'
+};
+async function check(browser, slug) {
+  const root = template.replace("{slug}", slug), context = await browser.newContext(), page = await context.newPage(), errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.__workers = [];
+    const Native = window.Worker;
+    window.Worker = class extends Native { constructor(file, ...rest) { super(file, ...rest); window.__workers.push(String(file)); } };
+  });
+  const ownEngineOnly = async where => assert.deepEqual(await page.evaluate(() => __workers.filter(f => f.includes("stock-engine/"))), [], where + " never starts stock Stockfish");
+  const allGraded = n => page.waitForFunction(n => { for (let i = 0; i < n; i++) if (!SFReviewHooks.displayGrade(i)) return false; return true; }, n, { timeout: 60000 });
+  const keys = n => page.evaluate(n => Array.from({ length: n }, (_, i) => SFReviewHooks.displayGrade(i).key || "unavailable"), n);
+
+  // Play page: live grades and eval bar.
+  await page.goto(root + "/");
+  await page.waitForFunction(() => window.pos && !pos.pending);
+  assert.equal(await page.locator("#live-grading-style").isVisible(), false, "style does not apply");
+  await page.locator("#chk-eval").check(); await page.locator("#chk-grade").check();
+  assert.match(await page.locator("#chk-eval").evaluate(el => el.closest("label").textContent), new RegExp(TITLE[slug] + " engine"));
+  await page.locator('[data-sq="e2"]').click(); await page.locator('[data-sq="e3"]').click();
+  await page.waitForFunction(() => game.grades && game.grades[0], null, { timeout: 45000 });
+  assert(OBJECTIVE.includes(await page.evaluate(() => game.grades[0].key)));
+  assert.match(await page.locator("#evalbar").getAttribute("title"), new RegExp(TITLE[slug] + " engine"));
+  await ownEngineOnly("play page");
+  const id = await page.evaluate(() => game.historyId);
+  await page.goto(root + "/analysis.html?game=" + encodeURIComponent(id));
+  await page.waitForFunction(() => SFReviewHooks.displayGrade(0));
+  assert.match(await page.locator("#analysis-context").textContent(), new RegExp(TITLE[slug] + " engine"));
+
+  // PGN import, full grading, export.
+  await page.locator("#analysis-time").selectOption("1000");
+  await page.locator("#pgn-input").fill(PGN[slug]); await page.locator("#analyze").click();
+  await page.waitForFunction(() => document.querySelector("#tag-bottom .tag-name").textContent === "Alice");
+  const plies = slug === "antichess" ? 7 : 8;
+  await allGraded(plies);
+  assert((await keys(plies)).every(k => OBJECTIVE.includes(k)), "only Objective grades: " + await keys(plies));
+  assert.match(await page.locator("#progress").textContent(), /All \d moves graded/);
+  assert.equal(await page.locator("#special-toggle").isVisible(), false);
+  await page.locator("#next").click(); await page.locator("#last").click();
+  if (slug === "crazyhouse") {
+    await page.waitForFunction(() => document.querySelector('#tag-bottom .pocket-piece') === null);
+    for (let i = 0; i < 2; i++) await page.locator("#prev").click(); // before 4. P@e4
+    const pawn = page.locator('#tag-bottom .pocket-piece[data-drop="P@"]');
+    await pawn.waitFor();
+    assert.equal(await page.locator("#tag-top .pocket-piece").isDisabled(), true, "not Black's turn");
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    // Explore a different drop by clicking, then answer it by dragging.
+    await pawn.click();
+    assert.equal(await page.locator('.sq.var-legal[data-sq="d4"]').count(), 1);
+    await page.locator('[data-sq="d4"]').click();
+    await page.waitForFunction(() => { const v = SFReviewHooks.state().variation; return v && v.moves[0] === "P@d4"; });
+    const from = await page.locator('#tag-top .pocket-piece[data-drop="P@"]').boundingBox(), to = await page.locator('[data-sq="e6"]').boundingBox();
+    await page.mouse.move(from.x + 8, from.y + 8); await page.mouse.down();
+    await page.mouse.move(to.x + 20, to.y + 20, { steps: 5 }); await page.mouse.up();
+    await page.waitForFunction(() => { const v = SFReviewHooks.state().variation; return v && v.moves.join(" ") === "P@d4 P@e6"; });
+    await page.waitForFunction(() => SFReviewHooks.state().variation.grades.every(Boolean), null, { timeout: 30000 });
+  } else {
+    assert.equal(await page.locator('#board img[alt="black king"], #board img[alt="black bishop"]').count() > 0, true);
+    assert.equal(await page.evaluate(() => document.querySelectorAll(".sq.check").length), 0, "no check in Antichess");
+  }
+  await ownEngineOnly("analysis page");
+
+  // A new board follows the variant's rules and extends the main line.
+  await page.locator("#new-board").click();
+  await page.waitForFunction(() => SFReviewHooks.state().isScratch && SFReviewHooks.state().moveCount === 0);
+  const line = slug === "antichess" ? [["e2", "e4"], ["b7", "b5"]] : [["e2", "e4"], ["d7", "d5"], ["e4", "d5"], ["d8", "d5"], ["P@", "e4"]];
+  for (let i = 0; i < line.length; i++) {
+    await (line[i][0] === "P@" ? page.locator('#tag-bottom .pocket-piece[data-drop="P@"]') : page.locator(`[data-sq="${line[i][0]}"]`)).click();
+    await page.locator(`[data-sq="${line[i][1]}"]`).click();
+    await page.waitForFunction(n => SFReviewHooks.state().moveCount === n, i + 1);
+  }
+  if (slug === "antichess") {
+    await page.locator('[data-sq="a2"]').click();
+    assert.equal(await page.locator(".sq.var-legal").count(), 0, "a quiet move is illegal while a capture exists");
+  }
+  await allGraded(line.length);
+  assert.equal(await page.locator("#error").isVisible(), false, await page.locator("#error").textContent());
+  // Ordinary PGNs still use stock Stockfish here.
+  await page.locator("#pgn-input").fill("1. e4 e5 2. Nf3 *"); await page.locator("#analyze").click();
+  await page.waitForFunction(() => __workers.some(f => f.includes("stock-engine/")));
+  await allGraded(3);
+  assert.equal(await page.locator("#special-toggle").isVisible(), true);
+  assert.deepEqual(errors, []);
+  await context.close();
+  console.log("PASS " + slug + " play grades, review, pockets/exploration, new board, PGN import with its own engine");
+}
+(async () => {
+  const browser = await chromium.launch();
+  try { await Promise.all(slugs.map(slug => check(browser, slug))); } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exit(1); });
