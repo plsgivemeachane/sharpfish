@@ -2365,6 +2365,8 @@
         return String(Array.from(run).reduce(function (sum, digit) { return sum + Number(digit); }, 0));
       });
     }
+    // Crazyhouse-style FENs carry a pocket ("[Pn]") and promoted markers ("~").
+    fields[0] = fields[0].replace(/\[[^\]]*\]$/, "").replace(/~/g, "");
     try {
       fields[2] = fields[3] = "-";
       var parsed = parseBoard(fields.join(" ")), board = parsed.board;
@@ -2460,7 +2462,7 @@
       lines.forEach(function (line) {
         if (line.indexOf("Fen: ") === 0) fen = line.slice(5).trim();
         else if (line.indexOf("Checkers:") === 0) check = !!line.slice(9).trim();
-        else { var m = line.match(/^([a-h][1-8][a-h][1-8][qrbn]?): \d+$/); if (m) legal.push(m[1]); }
+        else { var m = line.match(/^([a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8]): \d+$/); if (m) legal.push(m[1]); }
       });
       if (!fen) throw new Error("Engine did not return a position");
       var parsed = parseBoard(fen);
