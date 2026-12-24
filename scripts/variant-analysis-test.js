@@ -47,4 +47,16 @@ const performance = core.performanceSummary({ moves: Array(10).fill("e2e4"), boa
 assert.equal(performance.b.analyzed, 10, "performance uses analysis-side metadata");
 assert.equal(performance.b.decisions, 10, "performance uses standard legal choices");
 assert.equal(performance.b.elo, 2800);
+// Remorse: ordinary analysis, but guilt is part of the game.
+const remorse = (guilty, ready) => ({ variant: { slug: "remorse", analysisMode: "standard-snapshot" }, moves: ["e2e4"], boards: [{ fen: core.START_FEN, guilty, ready }] });
+assert(core.supportsRecord(remorse(["e4"], ["a1"])));
+assert(core.snapshotAnalysis(remorse([], [])));
+const remorseEp = { variant: { slug: "remorse" }, moves: ["d7d5"], boards: [null, {
+  fen: "7k/8/8/3pP3/8/8/8/7K w - - 0 2", guilty: ["e5"]
+}] };
+assert.equal(core.analysisFen(remorseEp, 1), "7k/8/8/3pP3/8/8/8/7K w - d6 0 2", "stock analysis can consider an en passant capture barred by guilt");
+assert.throws(() => core.analysisFen({ variant: { slug: "remorse" }, boards: [{
+  fen: "4k3/8/8/8/8/8/4R3/K7 w - - 0 2", guilty: ["e2"]
+}] }, 0), /check/i, "stock analysis must not receive an orthodox position with the wrong king in check");
+assert.notEqual(core.historyKey(remorse(["e4"], []), 1), core.historyKey(remorse(["d4"], []), 1), "guilt state changes history identity");
 console.log("PASS own-engine variants, legacy variant support, SCP projection/validation, metadata repair, immutable snapshots, distinct fingerprints and standard performance decisions");
