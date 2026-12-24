@@ -480,6 +480,13 @@
     room.viewers = state.viewers || 0;
     room.rematch = state.rematch || [];
 
+    // A token change before the first move restarts the empty board.
+    var retoken = state.round === room.round && state.tokens !== room.tokens && !state.moves.length;
+    if (retoken) {
+      room.tokens = state.tokens;
+      await room.board.start(state);
+    }
+
     if (state.round && state.round !== room.round) {
       room.grading.reset();
       room.round = state.round;
@@ -512,7 +519,7 @@
     var changed = !prevOnline || prevJoined !== room.joined || prevRound !== room.round ||
       prevColor !== room.color || prevViewers !== room.viewers ||
       prevRematch !== room.rematch.join(",") || prevOver !== room.over ||
-      (prevMoves === 0 && game.moves.length > 0) || prevProfiles !== JSON.stringify(room.profiles);
+      (prevMoves === 0 && game.moves.length > 0) || retoken || prevProfiles !== JSON.stringify(room.profiles);
     if (changed) {
       syncDuoUi();
       render();
@@ -553,6 +560,16 @@
       if (room.online && game.moves.length === ply) status.textContent = error.message || "Move not sent. Try again.";
     } finally {
       room.sending = false;
+    }
+  }
+
+  async function setTokens(room, tokens) {
+    if (room.color === "v") return;
+    try {
+      await sync(room, await request("/" + room.id + "/tokens", room.seat, { tokens: tokens }));
+    } catch (error) {
+      await sync(room);
+      if (room.online) status.textContent = error.message || "Couldn't change the tokens.";
     }
   }
 
@@ -607,7 +624,8 @@
         online: false,
         board: window.installDuoVariant(variant),
         grading: window.installDuoGrading(variant),
-        submit: function (move) { return submit(room, move); }
+        submit: function (move) { return submit(room, move); },
+        setTokens: function (tokens) { return setTokens(room, tokens); }
       };
       game.duo = room;
       var url = new URL(location.href);

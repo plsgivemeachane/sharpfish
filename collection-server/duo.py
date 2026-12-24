@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 DUO_PATH = "/api/duo"
 ROOM_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 ROOM_CODE_LEN = 6
-ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch|profile|image/[0-9a-f]{16}))?")
+ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch|profile|tokens|image/[0-9a-f]{16}))?")
 SHORT_DUO = re.compile(r"/d/([A-Za-z0-9]{6})/?")
 # UCI moves, plus Antichess king promotions (e7e8k) and Crazyhouse drops (N@f3).
 # "!kind" marks an LLM Chess hallucination and "0000" its skipped turn.
@@ -277,6 +277,18 @@ class DuoRooms:
                     room["profiles"][seat] = profile
                 else:
                     room["profiles"].pop(seat, None)
+
+            elif action == "tokens":
+                # LLM Chess: either player may change the starting tokens until
+                # the round's first move, e.g. while waiting for a friend.
+                if color not in ("w", "b"):
+                    return 403, {"error": "Only players can change the tokens."}
+                tokens = body.get("tokens")
+                if type(tokens) is not int or not 0 <= tokens <= MAX_TOKENS:
+                    return 400, {"error": f"Tokens must be a whole number from 0 to {MAX_TOKENS}."}
+                if room["moves"]:
+                    return 409, {"error": "Tokens are locked once the first move is played."}
+                room["tokens"] = tokens
 
             elif action == "rematch":
                 if color not in ("w", "b"):
