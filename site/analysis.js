@@ -264,7 +264,8 @@
   function moveCount() { return state.record && state.record.moves ? state.record.moves.length : 0; }
   function isWhite(p) { return !!p && p === p.toUpperCase(); }
   function pieceAsset(piece) { if (piece === "*") return "pieces/scp096.png"; return "pieces/" + (isWhite(piece) ? "w" : "b") + piece.toUpperCase() + ".svg"; }
-  // Antichess and Crazyhouse are analyzed by their own engine (null for the rest).
+  function isRemorse(record) { return !!(record && record.variant && record.variant.slug === "remorse"); }
+  // Antichess, Crazyhouse and Atomic are analyzed by their own engine (null for the rest).
   function rulesOf(record) { return record ? SFAnalysis.variantRules(record) : null; }
   function engineName(record) { var rules = rulesOf(record); return rules ? "The " + rules.title + " engine" : "Stockfish"; }
   // Long-lived analyzers are reused only while the engine stays the same.
@@ -488,21 +489,29 @@
     el.getAnimations && el.getAnimations({ subtree: true }).forEach(function (a) { a.cancel(); });
     el.textContent = "";
     var last = lastMoveSquares(), check = checkSquare(board);
+    // Remorse Chess: guilt recorded with the game, so only on its own positions.
+    var remorse = modeKey === "played" && isRemorse(rec) && rec.boards[state.ply] || {};
     for (var row = 0; row < 8; row++) for (var col = 0; col < 8; col++) {
       var file = state.flipped ? 7 - col : col, rank = state.flipped ? row + 1 : 8 - row, sq = FILES[file] + rank;
       var cell = document.createElement("div");
-      var piece = board[sq];
+      var piece = board[sq], guilty = (remorse.guilty || []).indexOf(sq) >= 0, ready = (remorse.ready || []).indexOf(sq) >= 0;
       cell.className = "sq " + ((file + rank) % 2 ? "dark" : "light") +
         (last.indexOf(sq) >= 0 ? " last" : "") +
         (sq === check ? " check" : "") +
-        (piece ? " has-piece" : "");
+        (piece ? " has-piece" : "") + (guilty ? " remorse-guilty" : "") + (ready ? " remorse-ready" : "");
       cell.dataset.sq = sq; cell.setAttribute("role", "gridcell");
       if (col === 0) { var r = document.createElement("span"); r.className = "coord rank"; r.textContent = rank; cell.appendChild(r); }
       if (row === 7) { var f = document.createElement("span"); f.className = "coord file"; f.textContent = FILES[file]; cell.appendChild(f); }
       if (piece) {
         var img = document.createElement("img"); img.className = "piece"; img.draggable = false; img.src = pieceAsset(piece);
-        img.alt = piece === "*" ? "SCP-096" : (isWhite(piece) ? "White " : "Black ") + (PIECE_NAMES[piece.toUpperCase()] || "piece");
+        img.alt = piece === "*" ? "SCP-096" : (isWhite(piece) ? "White " : "Black ") + (PIECE_NAMES[piece.toUpperCase()] || "piece") +
+          (guilty ? ", guilty" + (ready ? ", ready to recover" : "") : "");
         cell.setAttribute("aria-label", sq + ", " + img.alt); cell.appendChild(img);
+        if (guilty) {
+          var mark = document.createElement("span");
+          mark.className = "remorse-mark" + (ready ? " ready" : ""); mark.setAttribute("aria-hidden", "true");
+          cell.appendChild(mark);
+        }
       } else cell.setAttribute("aria-label", sq);
       el.appendChild(cell);
     }
@@ -1117,7 +1126,7 @@
       if (!isValidUci(u)) break;
       try {
         out.push(SFAnalysis.sanCore(cur, u));
-        cur.board = SFAnalysis.applyBoard(cur.board, u, cur.turn);
+        cur.board = SFAnalysis.applyBoard(cur.board, u, cur.turn, rulesOf(rec));
         cur.turn = cur.turn === "w" ? "b" : "w";
         cur.ep = "-";
       } catch (_) { break; }
@@ -1295,8 +1304,13 @@
     $("copy").disabled = !rec;
     var supported = isSupported(rec);
     var rules = rulesOf(rec);
+    var remorse = isRemorse(rec), recorded = !state.alternative && !state.trapPreview && !cur;
+    $("remorse-key").hidden = !remorse || !recorded;
+    if (rec) $("board-rules").value = boardKind(rec);
+    $("board-rules").disabled = !!state.puzzle;
     $("analysis-context").hidden = !rules && (!rec || !SFAnalysis.snapshotAnalysis(rec));
     $("analysis-context").textContent = rules ? rules.title + " analysis: evaluated by the " + rules.title + " engine and graded with the nine Objective grades." :
+      remorse ? (recorded ? "Evaluation and grades follow ordinary chess and ignore guilt." : "This line follows ordinary chess, so it has no guilt markers.") :
       "Ordinary chess analysis: SCP and custom move restrictions are ignored.";
     $("eval-toggle").closest("label").querySelector(".field-note").textContent = rules ? rules.title + " engine" : "stock Stockfish";
     ["grading-style", "special-toggle"].forEach(function (id) { $(id).closest("label").hidden = !!rules; });
@@ -1512,7 +1526,7 @@
       var position = await analyzer.position(startFen, moves);
       if (token !== state.alternativeToken || rec !== state.record || ply !== state.ply) return;
       if (!alternativeGrade() || alternativeGrade().bestMove !== move) { clearAlternative(); renderControls(); return; }
-      var san = SFAnalysis.sanCore(before, move) + (position.inCheck ? position.legal.length ? "+" : "#" : "");
+      var san = SFAnalysis.sanCore(before, move) + SFAnalysis.moveSuffix(position);
       state.alternative = { move: move, position: position, san: san,
         record: projected ? { variant: rec.variant, moves: rec.moves.slice(), boards: rec.boards.slice(0, ply).concat(position) } : { startFen: startFen, variant: rec.variant, moves: moves, boards: rec.boards.slice(0, ply).concat(position) } };
       state.shapes = []; state.drawing = null;
@@ -1561,7 +1575,7 @@
       } catch (_) {
         // Pure-JS fallback so synthetic trap tests work even without a live WASM worker reply.
         if (afterPos && afterPos.board) {
-          position = { board: SFAnalysis.applyBoard(afterPos.board, baitMove), turn: afterPos.turn === "w" ? "b" : "w", inCheck: false, legal: [] };
+          position = { board: SFAnalysis.applyBoard(afterPos.board, baitMove, afterPos.turn, rulesOf(rec)), turn: afterPos.turn === "w" ? "b" : "w", inCheck: false, legal: [] };
         } else throw _;
       }
       if (token !== state.trapToken || rec !== state.record || ply !== state.ply) return;
@@ -1876,7 +1890,7 @@
     var before = rec.boards && rec.boards[item.index];
     var san = before && before.board ? SFAnalysis.sanCore(before, uci) : uci;
     var side = sideAt(rec, item.index);
-    var afterBoard = before && before.board ? SFAnalysis.applyBoard(before.board, uci, side) : null;
+    var afterBoard = before && before.board ? SFAnalysis.applyBoard(before.board, uci, side, rulesOf(rec)) : null;
 
     // 1. Exact match with Stockfish's best move -> Instant solve!
     if (uci === grade.bestMove) {
@@ -2353,7 +2367,7 @@
     }
   }
   function createChildNode(parentType, parentPly, parentId, baseSnap, beforeSnap, uci, afterSnap, absPly) {
-    var san = afterSnap.san || (SFAnalysis.sanCore(beforeSnap, uci) + (afterSnap.inCheck ? (afterSnap.legal && afterSnap.legal.length ? "+" : "#") : ""));
+    var san = afterSnap.san || (SFAnalysis.sanCore(beforeSnap, uci) + SFAnalysis.moveSuffix(Object.assign({ legal: [] }, afterSnap)));
     var node = {
       id: ++varSeq,
       parentType: parentType,
@@ -2410,7 +2424,7 @@
         var mainEpoch = state.epoch; state.varPending = true;
         try {
           afterMain = await sharedAnalyzer("varAnalyzer", rec).position(rec.startFen, rec.moves.concat(uci));
-          afterMain.san = SFAnalysis.sanCore(beforeMain, uci) + (afterMain.inCheck ? (afterMain.legal.length ? "+" : "#") : "");
+          afterMain.san = SFAnalysis.sanCore(beforeMain, uci) + SFAnalysis.moveSuffix(afterMain);
         } catch (err) {
           if (err.name !== "AbortError") setError("Could not play that move: " + (err.message || err));
         } finally { state.varPending = false; }
@@ -2802,6 +2816,7 @@
       result: "*",
       variant: { slug: "classic", title: title || (isCustom ? "From position" : "Analysis board"), path: "/variants/classic/", supported: !engineReason }
     };
+    if (SFAnalysis.isChess960(rec)) rec.variant = { slug: "chess960", title: "Chess960", path: "/variants/chess960/", supported: !engineReason, chess960: true };
     if (Array.isArray(preMoves)) {
       var curPos = pos;
       for (var i = 0; i < preMoves.length; i++) {
@@ -2813,10 +2828,29 @@
     }
     return rec;
   }
-  // The page's own variant, when its engine can analyze: its boards follow its rules.
-  function pageRules() { return SFAnalysis.variantRules({ variant: { slug: window.SHARPFISH_RULES || (window.SHARPFISH_VARIANT || {}).slug } }); }
-  async function openNewBoard() {
-    var rules = pageRules();
+  // Which rules a board follows: a RULES slug, "chess960" or "standard". Variants
+  // that only restrict the engine are analyzed as ordinary chess.
+  function boardKind(record) {
+    var rules = rulesOf(record);
+    return rules ? rules.slug : SFAnalysis.isChess960(record) ? "chess960" : "standard";
+  }
+  function pageKind() { return boardKind({ variant: { slug: window.SHARPFISH_RULES || (window.SHARPFISH_VARIANT || {}).slug } }); }
+  // Offers every kind of board this page has an engine for.
+  function fillBoardRules() {
+    var select = $("board-rules");
+    Array.from(select.options).forEach(function (option) {
+      var kind = option.value;
+      if (!SFAnalysis.engineForRecord({ variant: { slug: kind === "standard" ? "classic" : kind } })) option.remove();
+    });
+    select.value = pageKind();
+    select.onchange = function () { newBoard(select.value); };
+  }
+  function newBoard(kind) {
+    openNewBoard(kind).catch(function (err) { if (err.name !== "AbortError") setError(err.message || "Could not open a new board."); });
+  }
+  async function openNewBoard(kind) {
+    var rules = SFAnalysis.rulesFor(kind);
+    if (kind === "chess960") { await openScratchBoard(SFAnalysis.chess960Start(Math.floor(Math.random() * 960)), "Chess960 board"); return; }
     if (!rules) { await openScratchBoard(SFAnalysis.START_FEN, "Analysis board"); return; }
     var epoch = state.epoch;
     var variant = { slug: rules.slug, title: rules.title, path: "/variants/" + rules.slug + "/", supported: true };
@@ -3069,7 +3103,7 @@
         if (!rules) { next = SFAnalysis.stepPosition(pos, pv[i]); san = next.san; }
         else {
           san = SFAnalysis.formatSan(pos, pv[i]);
-          var turn = pos.turn === "w" ? "b" : "w", board = SFAnalysis.applyBoard(pos.board, pv[i], pos.turn);
+          var turn = pos.turn === "w" ? "b" : "w", board = SFAnalysis.applyBoard(pos.board, pv[i], pos.turn, rules);
           if (!board) break;
           // Only used to tell apart two pieces that reach the same square.
           next = { board: board, turn: turn, rules: pos.rules, legal: SFAnalysis.generateLegalMoves(board, turn, "-", "-") };
@@ -3299,7 +3333,7 @@
   async function importPgn(text) {
     if (!window.SFAnalysis || !SFAnalysis.Analyzer) throw new Error("Analysis engine is unavailable.");
     var slug = SFAnalysis.parsePgn(text).variant, source = { variant: { slug: slug || "classic" } };
-    if (!SFAnalysis.engineForRecord(source)) throw new Error(slug ? "The " + rulesOf(source).title + " engine is not available on this page." : "Analysis engine is unavailable.");
+    if (!SFAnalysis.engineForRecord(source)) throw new Error(slug ? "The " + (rulesOf(source) || { title: "stock" }).title + " engine is not available on this page." : "Analysis engine is unavailable.");
     var token = ++importToken, analyzer = SFAnalysis.createAnalyzer(source);
     $("progress").textContent = "Reading PGN…";
     try {
@@ -3349,7 +3383,8 @@
     if (!state.record) return "";
     var rec = state.record, headers = Object.assign({}, rec.headers || {}, window.SFPlayerMeta ? SFPlayerMeta.exportHeaders(rec) : {}), out = "";
     if (SFAnalysis.snapshotAnalysis(rec)) headers.Variant = rec.variant.slug;
-    if (rulesOf(rec)) headers.Variant = rulesOf(rec).title;
+    if (rulesOf(rec)) headers.Variant = rulesOf(rec).pgn || rulesOf(rec).title;
+    if (SFAnalysis.isChess960(rec)) headers.Variant = "Chess960";
     if (rec.startFen) { headers.SetUp = "1"; headers.FEN = rec.startFen; }
     Object.keys(headers).forEach(function (key) { if (headers[key] != null) out += "[" + key + " " + JSON.stringify(String(headers[key])) + "]\n"; });
     if (out) out += "\n";
@@ -3461,7 +3496,8 @@
   $("next").onclick = function () { stepNav(1); };
   $("last").onclick = function () { stepNav(Infinity); };
   $("flip").onclick = function () { state.flipped = !state.flipped; render(); };
-  $("new-board").onclick = function () { openNewBoard().catch(function (err) { if (err.name !== "AbortError") setError(err.message || "Could not open a new board."); }); };
+  fillBoardRules();
+  $("new-board").onclick = function () { newBoard($("board-rules").value); };
   $("setup-position").onclick = function () { if (state.editor) exitEditorMode(); else enterEditorMode(); };
   $("alternative-move").onclick = toggleAlternative;
   $("trap-move").onclick = toggleTrapPreview;
@@ -3639,7 +3675,7 @@
         }
       }
       // Start with a fresh playable board at the starting position (user can play both sides immediately!)
-      if (pageRules()) await openNewBoard();
+      if (pageKind() !== "standard") await openNewBoard(pageKind());
       else await openRecord(createScratchRecord(SFAnalysis.START_FEN, "Analysis board"));
     } catch (e) {
       render();

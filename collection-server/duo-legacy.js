@@ -78,10 +78,26 @@ window.installDuoVariant = function (variant) {
     boardResetClock();
     if (game.duo) clock.base = clock.inc = clock.left = 0;
   };
+  // A pencil beside your own name opens the profile form that duo.js runs.
+  function editButton() {
+    var edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "duo-edit-me";
+    edit.textContent = "✎";
+    edit.title = "Edit your name and picture";
+    edit.setAttribute("aria-label", edit.title);
+    edit.onclick = function () {
+      if ($("duo-profile-form").hidden) $("duo-profile").click();
+      $("duo-profile-form").scrollIntoView({ block: "nearest" });
+      $("duo-profile-name").focus();
+    };
+    return edit;
+  }
   // Show what a player declared about themselves: picture, title, name, rating.
-  function decorateTag(element, color, fallback) {
+  function decorateTag(element, color, fallback, mine) {
     var profile = (game.duo.profiles || {})[color] || {};
     var nameEl = element.querySelector(".tag-name");
+    if (mine && !element.querySelector(".duo-edit-me")) element.querySelector(".tag-rating").after(editButton());
     nameEl.textContent = profile.name || fallback;
     var avatar = element.querySelector(".avatar"), src = game.duo.images[profile.image];
     var photo = avatar.querySelector(".duo-photo");
@@ -113,7 +129,7 @@ window.installDuoVariant = function (variant) {
     } else if (game.duo) {
       boardTag(element, "you", name, selectedBot);
       var mine = game.duo.color;
-      if (who === "you") decorateTag(element, mine, "You");
+      if (who === "you") decorateTag(element, mine, "You", true);
       else decorateTag(element, mine === "w" ? "b" : "w", "Friend");
     } else boardTag(element, who, name, selectedBot);
   };

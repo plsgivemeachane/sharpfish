@@ -192,7 +192,7 @@
     document.body.classList.toggle("duo-active", active);
     document.body.classList.toggle("duo-viewer", isViewer);
     document.body.classList.toggle("duo-rematch-open", showRematchBanner);
-    profileBtn.hidden = !active || isViewer || waitingHost;
+    profileBtn.hidden = !active || isViewer;
     if (profileBtn.hidden) closeProfileForm();
 
     if (modePill) {
@@ -268,7 +268,8 @@
       start.hidden = true;
       back.hidden = false;
       bannerActions.hidden = false;
-      bannerActions.append(copy, back);
+      bannerActions.append(copy, profileBtn, back);
+      placeProfileForm(bannerActions);
       banner.append(status);
       return;
     }
@@ -321,7 +322,7 @@
       }
 
       activeBar.append(shareLinkBtn, profileBtn, back);
-      activeBar.after(profileForm);
+      placeProfileForm(activeBar);
       controls.append(status);
       return;
     }
@@ -383,6 +384,15 @@
       if (typeof data.image === "string" && data.image.startsWith("data:image/jpeg;base64,")) profile.image = data.image;
       return profile;
     } catch (error) { return {}; }
+  }
+
+  // The form follows its button from the invite card to the match controls when
+  // the friend joins. Moving it drops the focus, so hand that back.
+  function placeProfileForm(anchor) {
+    if (anchor.nextElementSibling === profileForm) return;
+    var focused = profileForm.contains(document.activeElement) ? document.activeElement : null;
+    anchor.after(profileForm);
+    if (focused) focused.focus();
   }
 
   function closeProfileForm() {

@@ -3,7 +3,7 @@
 // Installed only after joining a room. Leaving Duo reloads the solo page.
 window.installDuoGrading = function (variant) {
   var live = window.SFLive;
-  var policy = { style: "spicy", targetElo: "engine", specialMoves: variant !== "atomic" };
+  var policy = { style: "spicy", targetElo: "engine", specialMoves: true };
   var offset = 0, failed = 0, evidence = {};
   live.cancel();
   // Variant play pages normally schedule a local search after each history save.

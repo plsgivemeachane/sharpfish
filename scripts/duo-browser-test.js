@@ -135,6 +135,11 @@ async function main() {
     const expectedPath = /d="([^"]*)"/.exec(DuoQR.toSvg(invite))[1];
     assert.equal(renderedPath, expectedPath);
 
+    // The profile can be filled in while waiting; the friend joining must not lose it.
+    await host.locator("#duo-profile").click();
+    await host.locator("#duo-profile-name").fill("Half typed");
+    assert(await host.evaluate(() => document.getElementById("duo-banner").contains(document.getElementById("duo-profile-form"))), "form opens under the invite");
+
     // Mobile invite layout: Join Duo is immediately at the top above the board.
     await mobile.goto(invite);
     const mobileJoin = mobile.getByRole("button", { name: "Join Duo", exact: true });
@@ -177,6 +182,13 @@ async function main() {
     await host.waitForFunction(() => canMove());
     assert.equal(await host.locator("#duo-banner").isVisible(), false);
     assert.equal(await host.locator("#duo-back").isVisible(), true);
+
+    assert.equal(await host.locator("#duo-profile-form").isVisible(), true, "form stays open when the friend joins");
+    assert.equal(await host.locator("#duo-profile-name").inputValue(), "Half typed");
+    assert.equal(await host.evaluate(() => document.activeElement.id), "duo-profile-name", "typing goes on uninterrupted");
+    await host.locator("#duo-profile-name").fill("");
+    await host.locator("#duo-profile").click();
+    await host.locator("#duo-profile-form").waitFor({ state: "hidden" });
 
     // Play opening moves before Viewer joins mid-game.
     await boardMove(host, "e2", "e4");
@@ -232,7 +244,11 @@ async function main() {
       const x = c.getContext("2d"); x.fillStyle = "#c33"; x.fillRect(0, 0, 900, 600);
       return c.toDataURL("image/png").split(",")[1];
     });
-    await host.locator("#duo-profile").click();
+    assert.equal(await viewer.locator(".duo-edit-me").count(), 0, "no pencil for viewers");
+    assert.equal(await guest.locator(".duo-edit-me").count(), 1, "only beside your own name");
+    assert.equal(await guest.locator("#tag-bottom .duo-edit-me").count(), 1);
+    await host.locator("#tag-bottom .duo-edit-me").click();
+    await host.locator("#duo-profile-form").waitFor({ state: "visible" });
     assert.equal(await host.locator("#duo-profile-elo").inputValue(), "2450", "form keeps the current profile");
     await host.locator("#duo-profile-name").fill("Ngọc <b>Ánh</b>");
     await host.locator("#duo-profile-file").setInputFiles({ name: "me.png", mimeType: "image/png", buffer: Buffer.from(photo, "base64") });

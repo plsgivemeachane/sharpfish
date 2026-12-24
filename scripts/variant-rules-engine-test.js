@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 "use strict";
-// Grading Antichess and Crazyhouse with their own engines, end to end.
-//   node scripts/variant-rules-engine-test.js <antichess engine.js> <crazyhouse engine.js>
+// Grading Antichess, Crazyhouse and Atomic with their own engines, and Chess960
+// with stock Stockfish, end to end.
+//   node scripts/variant-rules-engine-test.js <antichess engine.js> <crazyhouse engine.js> <atomic engine.js>
 // Engine paths default to the sibling worktrees used to build those branches.
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
@@ -10,7 +11,8 @@ const path = require("node:path");
 const file = "site/engine/stockfish-19-lite-single.js";
 const engines = {
   antichess: path.resolve(process.argv[2] || path.join(__dirname, "../../antichess-wt", file)),
-  crazyhouse: path.resolve(process.argv[3] || path.join(__dirname, "../../crazyhouse-wt", file))
+  crazyhouse: path.resolve(process.argv[3] || path.join(__dirname, "../../crazyhouse-wt", file)),
+  atomic: path.resolve(process.argv[4] || path.join(__dirname, "../../atomic-wt", file))
 };
 global.Worker = class {
   constructor(script) {
@@ -21,6 +23,7 @@ global.Worker = class {
   terminate() { this.child.kill(); }
 };
 global.SHARPFISH_ANALYSIS_ENGINES = engines;
+global.STOCK_ENGINE_FILE = path.join(__dirname, "../site/stock-engine/stockfish-stock.js");
 const core = require("../site/analysis-core.js");
 const using = async (slug, body) => {
   const analyzer = core.createAnalyzer({ variant: { slug } });
@@ -87,4 +90,33 @@ async function antichess() {
   await assert.rejects(wrong.position(null, []), /does not play Antichess/);
   wrong.dispose();
 }
-Promise.all([crazyhouse(), antichess()]).then(() => console.log("PASS Antichess and Crazyhouse graded by their own engines")).catch(error => { console.error(error); process.exit(1); });
+async function atomic() {
+  await using("atomic", async a => {
+    const rec = await a.replay('[Variant "Atomic"]\n\n1. Nf3 a6 2. Ne5 h6 3. Nxd7# 1-0');
+    assert.equal(rec.variant.slug, "atomic");
+    // The capture explodes the king, the queen and both pieces that met.
+    for (const sq of ["e5", "d7", "c8", "d8", "e8"]) assert.equal(rec.boards[5].board[sq], undefined, sq);
+    assert.equal(rec.boards[5].board.e7, "p", "pawns beside the blast survive");
+    const best = await a.grade(rec, 0);
+    assert(only9.has(best.key), best.key);
+    const boom = await a.replay('[Variant "Atomic"]\n[SetUp "1"]\n[FEN "3qk3/8/8/8/8/8/8/3QK3 w - - 0 1"]\n\n1. Qxd8# 1-0');
+    const end = await a.evaluate(boom, 1, { movetime: 100 });
+    assert.equal(end.mateWinner, "w", "exploding the king wins");
+    assert.equal((await a.grade(boom, 0)).key, "best");
+    assert.equal(end.scoreText, "Win");
+  });
+}
+async function chess960() {
+  await using("chess960", async a => {
+    const fen = "rk5r/pppppppp/8/8/8/8/PPPPPPPP/RK5R w HAha - 0 1";
+    const rec = await a.replay(`[Variant "Chess960"]\n[SetUp "1"]\n[FEN "${fen}"]\n\n1. O-O O-O 2. e4 *`);
+    assert.equal(rec.moves[0], "b1h1", "castling is king takes rook");
+    assert.equal(rec.boards[1].board.g1, "K");
+    assert.equal(rec.boards[1].board.f1, "R");
+    assert.equal(rec.san[1], "O-O");
+    const g = await a.grade(rec, 0);
+    assert.equal(g.playedMove, "b1h1");
+    assert(!g.unavailable);
+  });
+}
+Promise.all([crazyhouse(), antichess(), atomic(), chess960()]).then(() => console.log("PASS Antichess, Crazyhouse, Atomic and Chess960 analysis")).catch(error => { console.error(error); process.exit(1); });

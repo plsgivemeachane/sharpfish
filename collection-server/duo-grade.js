@@ -71,11 +71,10 @@ async function grade() {
   const record = { variant: SHARPFISH_VARIANT, startFen: null, moves, boards: [] };
   if (variant === "chess960") record.startFen = require(path.join(dir, "chess960.js")).start(seed % 960);
   if (core.snapshotAnalysis(record)) record.boards[index] = await snapshot();
-  const atomic = variant === "atomic";
-  // Antichess and Crazyhouse pick their own engine and Objective grades here.
-  const analyzer = core.createAnalyzer ? core.createAnalyzer(record) : new core.Analyzer(STOCK_ENGINE_FILE, {atomic});
+  // Antichess, Atomic and Crazyhouse pick their own engine and Objective grades here.
+  const analyzer = core.createAnalyzer(record);
   try {
-    return await analyzer.grade(record, index, {style: "spicy", targetElo: "engine", specialMoves: !atomic});
+    return await analyzer.grade(record, index, {style: "spicy", targetElo: "engine", specialMoves: true});
   } finally {
     analyzer.dispose();
   }

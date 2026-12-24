@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Game variants analyzed by their own engine (RULES in site/analysis-core.js).
-OWN_ENGINE_ANALYSIS = ('antichess', 'crazyhouse')
+OWN_ENGINE_ANALYSIS = ('antichess', 'atomic', 'crazyhouse')
 
 
 def run(*args, cwd=None, **kwargs):
@@ -172,9 +172,6 @@ def build():
                 for engine_dir in ('engine', 'stock-engine'):
                     content = content.replace('\"' + engine_dir + '/',
                                               '\"assets/' + entry['commit'] + '/' + engine_dir + '/')
-                is_atomic = entry['slug'] == 'atomic'
-                if is_atomic:
-                    analysis_engines['atomic'] = '/variants/atomic/assets/' + entry['commit'] + '/engine/' + engine_name
                 if entry['slug'] in OWN_ENGINE_ANALYSIS:
                     analysis_engines[entry['slug']] = '/variants/' + entry['slug'] + '/assets/' + entry['commit'] + '/engine/' + engine_name
                 if entry['slug'] == 'classic' and (versioned / 'stock-engine/stockfish-stock.js').is_file():
@@ -186,11 +183,7 @@ def build():
                     badgePath='assets/' + entry['commit'] + '/badges/',
                     soundPath='assets/' + entry['commit'] + '/sounds/',
                     supported=entry['slug'] in ('classic', 'elo-ladder', 'alternating-colors', 'scp-096', 'sufferfish', 'stylefish', 'courier', 'chess960', 'atomic', 'remorse', 'antichess', 'crazyhouse'),
-                    analysisMode='atomic' if is_atomic else ('standard-snapshot' if entry['slug'] in ('alternating-colors', 'scp-096', 'courier', 'remorse', 'antichess', 'crazyhouse') else 'standard-line'),
-                    analysisEnginePath=('/variants/atomic/assets/' + entry['commit'] + '/engine/' + engine_name) if is_atomic else None,
-                    analysisFeatures=({'evaluation': True, 'grading': True, 'alternatives': True,
-                                       'greatBrilliant': False, 'accuracy': False,
-                                       'estimatedElo': False} if is_atomic else None),
+                    analysisMode='standard-snapshot' if entry['slug'] in ('alternating-colors', 'scp-096', 'courier', 'remorse', 'antichess', 'atomic', 'crazyhouse') else 'standard-line',
                     revision=entry['commit'])) + ';\n'
                 selector.write_text(content)
             for page_name in ('index.html', 'analysis.html', 'guide.html'):
