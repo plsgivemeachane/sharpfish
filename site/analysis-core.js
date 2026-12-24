@@ -24,7 +24,9 @@
   var RULES = {
     antichess: { slug: "antichess", title: "Antichess", engineId: /antichess/i, scale: 1.5, checks: false },
     crazyhouse: { slug: "crazyhouse", title: "Crazyhouse", engineId: /crazyhouse/i, scale: 0.6, checks: true, pockets: true },
-    atomic: { slug: "atomic", title: "Atomic Chess", pgn: "Atomic", engineId: /atomic/i, scale: 0.22, checks: true, explosions: true }
+    atomic: { slug: "atomic", title: "Atomic Chess", pgn: "Atomic", engineId: /atomic/i, scale: 0.22, checks: true, explosions: true },
+    courier: { slug: "courier", title: "Courier", engineId: /courier/i, scale: 0.61, checks: true, couriers: true },
+    remorse: { slug: "remorse", title: "Remorse Chess", pgn: "Remorse", engineId: /remorse/i, scale: 0.34, checks: true, guilt: true }
   };
   function rulesFor(slug) { return Object.prototype.hasOwnProperty.call(RULES, slug) ? RULES[slug] : null; }
   // PGN files name a variant by its title ("Atomic") or its slug.
@@ -409,15 +411,39 @@
       own[type] = (own[type] || 0) + 1;
     });
     p[4] = p[4] || "0"; p[5] = p[5] || "1";
+    // Courier's engine stores each courier as a pawn and lists their squares.
+    var couriers = p.slice(6).join(" ").match(/\bcourier=(\S+)/);
+    if (couriers) couriers[1].split(",").forEach(function (sq) {
+      if (/^p$/i.test(board[sq] || "")) board[sq] = white(board[sq]) ? "C" : "c";
+    });
     return { fen: p.join(" "), board: board, pocket: pocket, turn: p[1], halfmove: +p[4] || 0, fullmove: +p[5] || 1, castling: p[2], ep: p[3] };
   }
   function pocketOf(pos) {
     if (pos && pos.pocket) return pos.pocket;
     try { return parseVariantBoard(pos.fen).pocket; } catch (_) { return { w: {}, b: {} }; }
   }
+  // The FEN a record starts from; null for the ordinary starting position. Courier
+  // games always have one (random couriers), which played games keep elsewhere.
+  function startFenOf(record) {
+    if (!record) return null;
+    var rules = variantRules(record);
+    if (record.startFen || !rules || !rules.couriers) return record.startFen || null;
+    var first = record.boards && record.boards[0];
+    return record.meta && record.meta.courierFen || first && first.fen || null;
+  }
+  // Random couriers for a new Courier game.
+  function courierStart() {
+    function file() { return FILES[Math.floor(Math.random() * 8)]; }
+    return START_FEN + " courier=" + file() + "2," + file() + "7";
+  }
+  // Square of the side to move's courier if it can walk off the board, which wins.
+  function courierExit(pos) {
+    var own = pos.turn === "w" ? "C" : "c", rank = pos.turn === "w" ? "8" : "1";
+    return FILES.split("").some(function (file) { return pos.board[file + rank] === own; });
+  }
   // Starting position of a record, read with the record's own rules.
   function startOf(record) {
-    var fen = record && record.startFen;
+    var fen = startFenOf(record);
     if (!fen) return parseBoard(START_FEN);
     return variantRules(record) ? parseVariantBoard(fen) : parseBoard(fen, isChess960(record));
   }
@@ -533,7 +559,7 @@
       if (!oppKing) return core + "#";
       if (kingsTouch(next)) return core; // touching kings can never be captured
     }
-    if (oppKing && attacked(next, oppKing, moverWhite)) {
+    if (oppKing && attacked(next, oppKing, moverWhite, rules && rules.guilt ? guiltAfter(pos, uci).guilty : null)) {
       if (rules) return core + "+"; // a drop may still block, so never claim mate here
       var oppLegal = generateLegalMoves(next, moverWhite ? "b" : "w", "-", "-");
       return core + (oppLegal.length ? "+" : "#");
@@ -571,6 +597,7 @@
     var variantName = String(data.tags.Variant || "").trim().toLowerCase(), rules = rulesForPgn(variantName), chess960 = CHESS960_PGN.test(variantName);
     if (variantName && !rules && !chess960 && variantName !== "standard") fail("Unsupported PGN variant");
     var sanToken = rules && rules.slug === "crazyhouse" ? /^(?:O-O(?:-O)?|0-0(?:-0)?|[PNBRQ]?@[a-h][1-8]|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*$/ :
+      rules && rules.couriers ? /^(?:O-O(?:-O)?|0-0(?:-0)?|C[a-h]?[1-8]?[a-h][1-8]|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*$/ :
       rules && rules.slug === "antichess" ? /^[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBNK])?[+#]?[!?]*$/ :
       /^(?:O-O(?:-O)?|0-0(?:-0)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*$/;
     var sawResult = false;
@@ -605,11 +632,12 @@
     for (var i = 0; i < squares.length; i++) if (board[squares[i]] === target) return squares[i];
     return null;
   }
-  function attacked(board, square, byWhite) {
+  // `guilty` lists squares whose pieces cannot capture (Remorse Chess).
+  function attacked(board, square, byWhite, guilty) {
     if (!square || square.length < 2) return false;
     var tx = FILES.indexOf(square[0]), ty = +square[1];
     return Object.keys(board).some(function (from) {
-      var piece = board[from]; if (white(piece) !== byWhite) return false;
+      var piece = board[from]; if (white(piece) !== byWhite || guilty && guilty.indexOf(from) >= 0) return false;
       var x = FILES.indexOf(from[0]), y = +from[1], dx = tx - x, dy = ty - y, ax = Math.abs(dx), ay = Math.abs(dy), type = piece.toUpperCase();
       if (!ax && !ay) return false;
       if (type === "P") return ax === 1 && dy === (byWhite ? 1 : -1);
@@ -633,6 +661,33 @@
       if (board[sq].toUpperCase() !== "P" && Math.abs(FILES.indexOf(sq[0]) - file) <= 1 && Math.abs(+sq[1] - rank) <= 1) delete board[sq];
     });
     return board;
+  }
+  // Who is guilty after a Remorse Chess move: a capture makes the capturer guilty,
+  // and a guilty piece that starts and ends its turn beside a friendly bishop (or
+  // is one) recovers. `ready` lists the pieces that can recover on their next turn.
+  function guiltAfter(pos, uci) {
+    var board = pos.board, next = applyBoard(board, uci), from = uci.slice(0, 2), to = uci.slice(2, 4);
+    if (!next) return { guilty: [], ready: [] };
+    var side = white(board[from]), castle = rookCastle(board, uci), moves = {};
+    var kingSide = to[0] === "g", standard = !castle && board[from].toUpperCase() === "K" && Math.abs(FILES.indexOf(from[0]) - FILES.indexOf(to[0])) === 2;
+    moves[from] = castle ? castle.king : to;
+    if (castle) moves[to] = castle.rook;
+    if (standard) moves[(kingSide ? "h" : "a") + from[1]] = (kingSide ? "f" : "d") + from[1];
+    var took = !castle && (!!board[to] || board[from].toUpperCase() === "P" && from[0] !== to[0]);
+    function besideBishop(at, sq) {
+      return Object.keys(at).some(function (other) {
+        return at[other].toUpperCase() === "B" && white(at[other]) === white(at[sq]) &&
+          Math.max(Math.abs(FILES.indexOf(other[0]) - FILES.indexOf(sq[0])), Math.abs(+other[1] - +sq[1])) <= 1;
+      });
+    }
+    var guilty = (pos.guilty || []).filter(function (sq) { return board[sq]; }).map(function (sq) {
+      return { sq: moves[sq] || sq, own: white(board[sq]) === side, ready: besideBishop(board, sq) };
+    }).filter(function (item) {
+      if (!next[item.sq] || !item.own && (white(next[item.sq]) === side)) return false; // captured
+      return !(item.own && item.ready && !(took && item.sq === to) && besideBishop(next, item.sq));
+    }).map(function (item) { return item.sq; });
+    if (took && guilty.indexOf(to) < 0) guilty.push(to);
+    return { guilty: guilty, ready: guilty.filter(function (sq) { return besideBishop(next, sq); }) };
   }
   // `turn` is only needed for drops, which have no origin square to read a color
   // from; `rules` only for variants whose captures change more than two squares.
@@ -2835,7 +2890,7 @@
   function snapshotAnalysis(record) {
     var variant = record && record.variant;
     if (variantRules(record)) return false; // graded by its own engine
-    return !!variant && (["alternating-colors", "scp-096", "courier", "remorse"].includes(variant.slug) || variant.analysisMode === "standard-snapshot");
+    return !!variant && (["alternating-colors", "scp-096"].includes(variant.slug) || variant.analysisMode === "standard-snapshot");
   }
   function unavailable(message) {
     var error = new Error(message); error.name = "AnalysisUnavailableError"; return error;
@@ -2845,13 +2900,6 @@
     if (!fen) throw unavailable("This position has no saved board for ordinary chess analysis.");
     // Variant engines may append their own fields after the six ordinary ones.
     var fields = String(fen).trim().split(/\s+/).slice(0, 6), originalRights = fields[2], ep = fields[3];
-    // Remorse omits en passant captures its own rule forbids; ordinary chess allows them.
-    var last = record.variant && record.variant.slug === "remorse" && ep === "-" && (snapshot.lastMove || (record.moves || [])[ply - 1]);
-    if (last && last[0] === last[2] && /^.(?:2.4|7.5)$/.test(last)) {
-      try {
-        if (/p/i.test(parseVariantBoard(fen).board[last.slice(2, 4)] || "")) ep = last[0] + (last[1] === "2" ? "3" : "6");
-      } catch (_) {}
-    }
     if (record.variant && record.variant.slug === "scp-096") {
       fields[0] = fields[0].replace(/\*/g, "1").replace(/[1-8]+/g, function (run) {
         return String(Array.from(run).reduce(function (sum, digit) { return sum + Number(digit); }, 0));
@@ -2873,15 +2921,15 @@
   function positionCommand(record, ply, extra) {
     if (snapshotAnalysis(record)) return "position fen " + analysisFen(record, ply) + (extra && extra.length ? " moves " + extra.join(" ") : "");
     var moves = record.moves.slice(0, ply).concat(extra || []);
-    return (record.startFen ? "position fen " + record.startFen : "position startpos") + (moves.length ? " moves " + moves.join(" ") : "");
+    var start = startFenOf(record);
+    return (start ? "position fen " + start : "position startpos") + (moves.length ? " moves " + moves.join(" ") : "");
   }
   function historyKey(record, ply) {
-    var key = (record.startFen || START_FEN) + "|" + record.moves.slice(0, ply).join(" "), rules = variantRules(record);
+    var key = (startFenOf(record) || START_FEN) + "|" + record.moves.slice(0, ply).join(" "), rules = variantRules(record);
     if (rules) key += "|rules:" + rules.slug;
     if (snapshotAnalysis(record)) {
       var snapshot = record.boards && record.boards[ply - 1] || {};
       key += "|standard-snapshot-v1|" + (snapshot.fen || "missing");
-      if (record.variant && record.variant.slug === "remorse") key += "|guilty:" + (snapshot.guilty || []).slice().sort().join(",") + "|ready:" + (snapshot.ready || []).slice().sort().join(",");
     }
     return key;
   }
@@ -2922,14 +2970,21 @@
   function moveSuffix(pos, rules) {
     rules = rules || rulesFor(pos.rules);
     if (rules && !rules.checks) return "";
-    return gameOver(pos) && terminalWinner(pos, rules) ? "#" : pos.inCheck ? "+" : "";
+    // A courier wins on its own turn, so the opponent's last move is not a mate.
+    return gameOver(pos) && !escaped(pos) && terminalWinner(pos, rules) ? "#" : pos.inCheck ? "+" : "";
   }
-  function gameOver(pos) { return !pos.legal.length || pos.atomicResult === "draw"; }
+  // Courier: the side to move walks its courier off the board and wins, unless it
+  // is already checkmated. Engine positions carry the answer, saved ones do not.
+  function escaped(pos) {
+    return !!pos.escaped || !!pos.board && pos.rules === "courier" && !(pos.inCheck && !pos.legal.length) && courierExit(pos);
+  }
+  function gameOver(pos) { return !pos.legal.length || pos.atomicResult === "draw" || escaped(pos); }
   // Who has won a position with no moves left; null for a draw.
   function terminalWinner(pos, rules) {
     var opponent = pos.turn === "w" ? "b" : "w";
     if (rules && rules.slug === "antichess") return pos.turn; // running out of moves (or pieces) wins
     if (rules && rules.explosions && (!findKing(pos.board, true) || !findKing(pos.board, false))) return findKing(pos.board, true) ? "w" : "b";
+    if (rules && rules.couriers && escaped(pos)) return pos.turn;
     return pos.inCheck && !pos.legal.length ? opponent : null;
   }
   function Analyzer(workerFile, analyzerOptions) {
@@ -2998,10 +3053,11 @@
     async function position(record, ply, token, extra, timeout) {
       assertActive(token);
       var lines = await request(positionCommands(record, ply, extra).concat("d", "go perft 1", "isready"), function (line) { return line === "readyok"; }, token, timeout);
-      var fen = "", check = false, legal = [], declared = null;
+      var fen = "", check = false, legal = [], declared = null, guilt = { guilty: [], ready: [] };
       lines.forEach(function (line) {
         if (line.indexOf("Fen: ") === 0) fen = line.slice(5).trim();
         else if (line.indexOf("Checkers:") === 0) check = !!line.slice(9).trim();
+        else if (/^Remorse (?:guilty|ready):/.test(line)) guilt[line.slice(8, line.indexOf(":"))] = line.slice(line.indexOf(":") + 1).trim().split(/\s+/).filter(Boolean);
         else if (/^Atomic result: /.test(line)) declared = line.slice(15).trim();
         else { var m = line.match(/^([a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8]): \d+$/); if (m) legal.push(m[1]); }
       });
@@ -3009,6 +3065,8 @@
       var parsed = rules ? parseVariantBoard(fen) : parseBoard(fen);
       var pos = { fen: fen, board: parsed.board, turn: parsed.turn, castling: parsed.castling, ep: parsed.ep, legal: legal, inCheck: check };
       if (rules) Object.assign(pos, { rules: rules.slug, pocket: parsed.pocket });
+      if (rules && rules.guilt) Object.assign(pos, guilt);
+      if (rules && rules.couriers && escaped(pos)) { pos.escaped = true; pos.legal = []; } // the game is over
       if (declared) pos.atomicResult = declared;
       return pos;
     }
@@ -3026,7 +3084,7 @@
       if (startCheck || posCheck) throw unavailable(startCheck || posCheck);
       if (gameOver(pos)) {
         var winner = terminalWinner(pos, rules);
-        return { cp: winner ? null : 0, mate: winner ? 0 : null, mateWinner: winner, wdl: winner === "w" ? [1000, 0, 0] : winner === "b" ? [0, 0, 1000] : [0, 1000, 0], depth: 0, pv: [], alternatives: [], scoreText: winner ? (pos.inCheck ? "Checkmate" : "Win") : "Draw" };
+        return { cp: winner ? null : 0, mate: winner ? 0 : null, mateWinner: winner, wdl: winner === "w" ? [1000, 0, 0] : winner === "b" ? [0, 0, 1000] : [0, 1000, 0], depth: 0, pv: [], alternatives: [], scoreText: winner ? (pos.inCheck && winner !== pos.turn ? "Checkmate" : "Win") : "Draw" };
       }
       var timed = Number.isFinite(options.movetime), depth = options.depth || (timed ? null : 12);
       var forced = options.searchmoves ? [].concat(options.searchmoves) : null;
@@ -3449,6 +3507,10 @@
     createAnalyzer: createAnalyzer,
     engineForRecord: engineForRecord,
     variantRules: variantRules,
+    startFenOf: startFenOf,
+    courierStart: courierStart,
+    guiltAfter: guiltAfter,
+    gameOver: gameOver,
     rulesFor: rulesFor,
     isChess960: isChess960,
     moveSuffix: moveSuffix,
