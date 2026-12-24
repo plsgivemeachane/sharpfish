@@ -2885,12 +2885,12 @@
   function supportsRecord(record) {
     if (!record || record.engineUnsupportedReason) return false;
     var variant = record.variant;
-    return !variant || ["classic", "alternating-colors", "scp-096", "sufferfish", "stylefish", "courier", "chess960", "remorse"].includes(variant.slug) || variant.supported !== false;
+    return !variant || ["classic", "alternating-colors", "scp-096", "sufferfish", "stylefish", "courier", "chess960", "remorse", "llm-chess"].includes(variant.slug) || variant.supported !== false;
   }
   function snapshotAnalysis(record) {
     var variant = record && record.variant;
     if (variantRules(record)) return false; // graded by its own engine
-    return !!variant && (["alternating-colors", "scp-096"].includes(variant.slug) || variant.analysisMode === "standard-snapshot");
+    return !!variant && (["alternating-colors", "scp-096", "llm-chess"].includes(variant.slug) || variant.analysisMode === "standard-snapshot");
   }
   function unavailable(message) {
     var error = new Error(message); error.name = "AnalysisUnavailableError"; return error;

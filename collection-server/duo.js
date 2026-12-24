@@ -485,6 +485,7 @@
       room.round = state.round;
       room.color = state.color;
       room.seed = state.seed;
+      room.tokens = state.tokens;
       room.rematching = false;
       $("game-heading").textContent = headingFor(room);
       await room.board.start(state);
@@ -581,7 +582,9 @@
       var key = "sharpfish.duo." + joinId;
       var seat = (joinId && sessionStorage.getItem(key)) || seatToken();
       if (joinId) sessionStorage.setItem(key, seat);
-      var state = await request(joinId ? "/" + joinId + "/join" : "", seat, {});
+      // A variant may add room settings at creation (LLM Chess: starting tokens).
+      var options = !joinId && typeof window.SFDuoCreateOptions === "function" ? window.SFDuoCreateOptions() : {};
+      var state = await request(joinId ? "/" + joinId + "/join" : "", seat, options);
       roomId = state.room;
       create = false;
       roomInfo = null;
@@ -594,6 +597,7 @@
         joined: state.joined,
         round: state.round || 1,
         seed: state.seed,
+        tokens: state.tokens,
         viewers: state.viewers || 0,
         rematch: state.rematch || [],
         over: false,

@@ -23,7 +23,9 @@ ROOM_CODE_LEN = 6
 ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch|profile|image/[0-9a-f]{16}))?")
 SHORT_DUO = re.compile(r"/d/([A-Za-z0-9]{6})/?")
 # UCI moves, plus Antichess king promotions (e7e8k) and Crazyhouse drops (N@f3).
-MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8]")
+# "!kind" marks an LLM Chess hallucination and "0000" its skipped turn.
+MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbnk]?(?:![a-z]{2,8})?|[PNBRQ]@[a-h][1-8]|0000")
+MAX_TOKENS, DEFAULT_TOKENS = 1000, 3
 SEAT = re.compile(r"[a-f0-9]{32}")
 # Chess titles a player may show beside their name (FIDE plus common national/online ones).
 TITLES = ("GM", "IM", "FM", "CM", "NM", "WGM", "WIM", "WFM", "WCM", "WNM", "LM")
@@ -95,7 +97,8 @@ class DuoRooms:
             with self.lock:
                 if self.rooms.get(room_id) is not room or room["grades"] is not results:
                     return
-                job = dict(variant=room["variant"], seed=room["seed"], moves=room["moves"][:index + 1])
+                job = dict(variant=room["variant"], seed=room["seed"], tokens=room["tokens"],
+                           moves=room["moves"][:index + 1])
             for _ in range(2):
                 try:
                     grade = calculate_grade(job)
@@ -165,6 +168,9 @@ class DuoRooms:
                     return 400, {"error": "Invalid seat token."}
                 if len(self.rooms) >= 4096:
                     return 503, {"error": "Too many active rooms. Try again later."}
+                tokens = body.get("tokens", DEFAULT_TOKENS)
+                if type(tokens) is not int:
+                    tokens = DEFAULT_TOKENS
                 room_id = self._new_code()
                 self.rooms[room_id] = {
                     "w": seat,
@@ -175,6 +181,8 @@ class DuoRooms:
                     "expires": now + ROOM_TTL,
                     "variant": variant,
                     "seed": secrets.randbits(32),
+                    # Hallucination tokens per side (LLM Chess); kept across rematches.
+                    "tokens": max(0, min(MAX_TOKENS, tokens)),
                     "round": 1,
                     "rematch": set(),
                     "viewers": {},
@@ -320,6 +328,7 @@ class DuoRooms:
             "joined": room["b"] is not None,
             "variant": room["variant"],
             "seed": room["seed"],
+            "tokens": room["tokens"],
             "round": room["round"],
             "rematch": sorted(room["rematch"]),
             "viewers": cls._active_viewers(room, now),

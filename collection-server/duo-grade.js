@@ -6,9 +6,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
-const { variant, seed, moves } = JSON.parse(fs.readFileSync(0, "utf8"));
+const { variant, seed, moves, tokens } = JSON.parse(fs.readFileSync(0, "utf8"));
 if (!/^[a-z0-9-]+$/.test(variant) || !moves.length ||
-    !moves.every(move => /^([a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8])$/.test(move))) throw Error("Invalid room line");
+    !moves.every(move => /^([a-h][1-8][a-h][1-8][qrbnk]?(?:![a-z]{2,8})?|[PNBRQ]@[a-h][1-8]|0000)$/.test(move))) throw Error("Invalid room line");
 const site = path.resolve("site");
 const dir = path.join(site, "variants", variant);
 global.window = global;
@@ -34,6 +34,18 @@ global.Worker = class EngineWorker {
 // Snapshot variants analyze the ordinary-chess projection of the pre-move
 // board. Reconstruct it from the room seed, never from a player's supplied FEN.
 async function snapshot() {
+  // LLM Chess keeps its rules in JavaScript; replay them with the room's tokens.
+  if (variant === "llm-chess") {
+    const rules = require(path.join(dir, "llm-rules.js"));
+    const start = rules.start(0);
+    start.tok = { w: rules.clampTokens(tokens), b: rules.clampTokens(tokens) };
+    let state = start;
+    for (const move of moves.slice(0, -1)) {
+      if (!rules.legal(state).includes(move)) throw Error("Illegal LLM Chess move " + move);
+      state = rules.play(state, move);
+    }
+    return { fen: rules.fen(state) };
+  }
   const worker = new Worker(ENGINE_FILE);
   try {
     const prefix = moves.slice(0, -1);

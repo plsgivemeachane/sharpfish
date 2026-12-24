@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 #   standard  no special rules (Classic, Chess960): stock Stockfish, all grades
 RULES = ('both', 'bot', 'standard')
 # Bot-only rules whose games ordinary chess can't replay from the first move.
-SNAPSHOT_ANALYSIS = ('alternating-colors', 'scp-096')
+SNAPSHOT_ANALYSIS = ('alternating-colors', 'scp-096', 'llm-chess')
 
 
 def run(*args, cwd=None, **kwargs):

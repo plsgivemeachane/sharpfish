@@ -166,6 +166,7 @@ window.installDuoVariant = function (variant) {
   return {
     async start(state) {
       var boardColor = state.color === "v" ? "w" : state.color;
+      if (game.duo) game.duo.tokens = state.tokens; // read by LLM Chess when the board starts
       var configured = Promise.resolve();
       var ready = afterPosition(0, function () {
         if (variant === "scp-096" || variant === "alternating-colors") {
