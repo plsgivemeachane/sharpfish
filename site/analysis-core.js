@@ -22,9 +22,9 @@
   // the same winning chances and every threshold below keeps its meaning.
   // These games only use the nine Objective grades.
   var RULES = {
-    antichess: { slug: "antichess", title: "Antichess", engineId: /antichess/i, scale: 1.5, checks: false },
+    antichess: { slug: "antichess", title: "Antichess", engineId: /antichess/i, scale: 0.58, checks: false },
     crazyhouse: { slug: "crazyhouse", title: "Crazyhouse", engineId: /crazyhouse/i, scale: 0.6, checks: true, pockets: true },
-    atomic: { slug: "atomic", title: "Atomic Chess", pgn: "Atomic", engineId: /atomic/i, scale: 0.22, checks: true, explosions: true },
+    atomic: { slug: "atomic", title: "Atomic Chess", pgn: "Atomic", engineId: /atomic/i, scale: 0.15, checks: true, explosions: true },
     courier: { slug: "courier", title: "Courier", engineId: /courier/i, scale: 0.61, checks: true, couriers: true },
     remorse: { slug: "remorse", title: "Remorse Chess", pgn: "Remorse", engineId: /remorse/i, scale: 0.34, checks: true, guilt: true }
   };
@@ -2989,12 +2989,12 @@
   }
   function Analyzer(workerFile, analyzerOptions) {
     var rules = rulesFor(analyzerOptions && analyzerOptions.rules);
-    var self = this, worker = null, active = null, ready = null, castling960 = false, disposed = false, generation = 0, queue = Promise.resolve();
+    var self = this, worker = null, active = null, ready = null, castling960 = false, lastHashScope = null, disposed = false, generation = 0, queue = Promise.resolve();
     function assertActive(token) { if (disposed || token !== generation) throw abortError(); }
     function stopWorker(error) {
       if (active) active.reject(error || abortError());
       if (worker) worker.terminate();
-      worker = null; ready = null; castling960 = false;
+      worker = null; ready = null; castling960 = false; lastHashScope = null;
     }
     // Switches the engine between ordinary and Chess960 castling when needed.
     function positionCommands(record, ply, extra) {
@@ -3092,7 +3092,10 @@
       var count = Math.min(options.multiPV || 2, forced ? forced.length : pos.legal.length);
       var limit = (timed ? "movetime " + Math.max(1, Math.floor(options.movetime)) : "") +
         (depth ? (timed ? " " : "") + "depth " + depth : "");
-      var commands = options.keepHash ? [] : ["setoption name Clear Hash"];
+      var hashScope = (rules ? rules.slug : "stock") + "|" + (record.startFen || START_FEN) + "|" + (isChess960(record) ? 1 : 0);
+      var shouldClear = options.clearHash === true || (!options.keepHash && lastHashScope !== null && lastHashScope !== hashScope);
+      var commands = shouldClear ? ["setoption name Clear Hash"] : [];
+      lastHashScope = hashScope;
       commands = commands.concat("setoption name MultiPV value " + count, positionCommands(record, ply),
         "go " + limit + (forced ? " searchmoves " + forced.join(" ") : ""));
       var onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
@@ -3174,7 +3177,7 @@
           throw new Error("No legal move at requested index");
         }
         // Without special-move probes, a variant grade can spend more on the search itself.
-        var rootShare = !rules ? 800 : pos.legal.length === 1 ? 300 : 1000, playedShare = rules ? 650 : 550;
+        var rootShare = !rules ? 800 : pos.legal.length === 1 ? 300 : 1250, playedShare = rules ? 650 : 550;
         var prevPos = originalIndex > 0 ? posFromRecord(originalRecord, originalIndex - 1) : null;
         var prevMove = originalIndex > 0 ? originalRecord.moves[originalIndex - 1] : null;
         if (snapshotAnalysis(record)) {
@@ -3233,8 +3236,8 @@
             }
           }
           if (deep && !rules && options.difficulty !== false) {
-            var shallow = await search(index + 1, 25, { depth: 4, multiPV: 1 });
-            var medium = await search(index + 1, 45, { depth: 7, multiPV: 1 });
+            var shallow = await search(index + 1, 25, { depth: 4, multiPV: 1, clearHash: true });
+            var medium = await search(index + 1, 45, { depth: 7, multiPV: 1, clearHash: true });
             if (shallow && medium && deep.depth > medium.depth && medium.depth >= shallow.depth) {
               var unseen = centipawnLoss(deep, shallow, afterPos.turn);
               var mediumGap = centipawnLoss(deep, medium, afterPos.turn);
