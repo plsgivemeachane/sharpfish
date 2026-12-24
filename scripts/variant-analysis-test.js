@@ -13,6 +13,8 @@ assert.equal(core.analysisFen(scp("4k3/8/8/8/8/8/4P3/4K3 w KQkq e6 0 10"), 0), "
 assert.throws(() => core.analysisFen(scp("8/8/8/8/8/8/4P3/4K2* b - - 0 1"), 0), /king/i);
 assert.throws(() => core.analysisFen(scp("4k3/8/4*3/8/8/8/4R3/4K3 w - - 0 1"), 0), /check/i, "removing the blocker cannot leave the other king already checked");
 assert.throws(() => core.analysisFen(scp("4k3/8/4?3/8/8/8/4P3/4K3 w - - 0 1"), 0), /FEN/i);
+const zh = fen => ({ variant: { slug: "crazyhouse", supported: true, analysisMode: "standard-snapshot" }, moves: ["e2e4"], boards: [{ fen }] });
+assert.equal(core.analysisFen(zh("4k3/8/8/8/8/8/Q~7/4K3[Pn] w - - 0 1"), 0), "4k3/8/8/8/8/8/Q7/4K3 w - - 0 1", "strip Crazyhouse pockets and promoted markers");
 const a = scp(fen), b = scp(fen.replace("3*4", "4*3"));
 assert.notEqual(core.historyKey(a, 1), core.historyKey(b, 1), "same UCI moves with a different variant snapshot cannot share grades");
 assert.equal(a.boards[0].fen, fen, "projection never edits recorded replay");

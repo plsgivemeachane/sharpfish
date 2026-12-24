@@ -235,7 +235,7 @@
 
   // ------------------------------------------------------------ Positions & Reclassification
   function boardFromFen(fen) {
-    var out = {}, rows = String(fen || "").split(" ")[0].split("/");
+    var out = {}, rows = String(fen || "").split(" ")[0].replace(/\[[^\]]*\]$/, "").replace(/~/g, "").split("/");
     rows.forEach(function (row, y) { var x = 0; for (var i = 0; i < row.length; i++) { var c = row[i]; if (/\d/.test(c)) x += Number(c); else out[FILES[x++] + (8 - y)] = c; } });
     return out;
   }
@@ -564,7 +564,7 @@
     return g + '<polyline points="' + str(pts) + '" fill="none" stroke="' + color + '" stroke-width="' + (s.width || 0.16) + '" stroke-linejoin="round"' + dash + '/><polygon points="' + str(head) + '" fill="' + color + '"/></g>';
   }
   function isValidUci(u) {
-    return typeof u === "string" && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u);
+    return typeof u === "string" && /^([a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8])$/.test(u);
   }
   function drawTacticalArrows() {
     var svg = $("tactical-shapes"); if (!svg) return;
