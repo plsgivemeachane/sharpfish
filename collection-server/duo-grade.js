@@ -8,7 +8,7 @@ const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const { variant, seed, moves } = JSON.parse(fs.readFileSync(0, "utf8"));
 if (!/^[a-z0-9-]+$/.test(variant) || !moves.length ||
-    !moves.every(move => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move))) throw Error("Invalid room line");
+    !moves.every(move => /^([a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8])$/.test(move))) throw Error("Invalid room line");
 const site = path.resolve("site");
 const dir = path.join(site, "variants", variant);
 global.window = global;

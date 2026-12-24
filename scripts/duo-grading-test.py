@@ -89,5 +89,25 @@ class GradingTest(unittest.TestCase):
             self.request(self.black, "move", {"move": "c7c5", "ply": 1})
 
 
+class VariantMoveFormatTest(unittest.TestCase):
+    def test_server_accepts_drops_and_king_promotions_only_in_uci_shape(self):
+        for move in ("e2e4", "e7e8q", "e7e8k", "P@e4", "N@f3", "Q@h8"):
+            self.assertTrue(duo.MOVE.fullmatch(move), move)
+        for move in ("K@e4", "p@e4", "P@e9", "e7e8x", "e2e4k5", "@e4", "P@"):
+            self.assertFalse(duo.MOVE.fullmatch(move), move)
+
+    def test_crazyhouse_drop_is_relayed_to_the_opponent(self):
+        service = duo.DuoRooms()
+        self.addCleanup(service.workers.shutdown)
+        white, black = "a"*32, "b"*32
+        code = service.request(None, None, "crazyhouse", white, {})[1]["room"]
+        self.assertEqual(service.request(code, "join", "crazyhouse", black, {})[0], 200)
+        with patch.object(duo, "calculate_grade", return_value=None):
+            for ply, (seat, move) in enumerate([(white, "e2e4"), (black, "d7d5"), (white, "e4d5"), (black, "g8f6"), (white, "P@e4")]):
+                status, result = service.request(code, "move", "crazyhouse", seat, {"move": move, "ply": ply})
+                self.assertEqual(status, 200, result)
+        self.assertEqual(service.request(code, None, "crazyhouse", black, {})[1]["moves"][-1], "P@e4")
+
+
 if __name__ == "__main__":
     unittest.main()

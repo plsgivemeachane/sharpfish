@@ -19,7 +19,8 @@ ROOM_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 ROOM_CODE_LEN = 6
 ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch))?")
 SHORT_DUO = re.compile(r"/d/([A-Za-z0-9]{6})/?")
-MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbn]?")
+# UCI moves, plus Antichess king promotions (e7e8k) and Crazyhouse drops (N@f3).
+MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8]")
 SEAT = re.compile(r"[a-f0-9]{32}")
 ROOM_TTL = 6 * 60 * 60
 VIEWER_ACTIVE_TTL = 20

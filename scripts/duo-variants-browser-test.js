@@ -26,7 +26,8 @@ async function synchronized(host, guest, ply) {
 
 async function makeMove(page, move) {
   await page.waitForFunction(() => canMove());
-  await page.locator(`[data-sq="${move.slice(0, 2)}"]`).click();
+  if (move[1] === "@") await page.locator(`.pocket-piece.mine[data-drop="${move.slice(0, 2)}"]`).click(); // Crazyhouse drop
+  else await page.locator(`[data-sq="${move.slice(0, 2)}"]`).click();
   await page.locator(`[data-sq="${move.slice(2, 4)}"]`).click();
 }
 
@@ -78,7 +79,10 @@ async function verifyVariant(browser, variant) {
       assert.deepEqual(Object.values(state.board).filter(piece => /[Cc]/.test(piece)).sort(), ["C", "c"]);
     }
 
-    const opening = variant === "atomic" || variant === "remorse" ? ["e2e4", "d7d5", "e4d5"] : ["d2d4", "d7d5", "g1f3", "g8f6"];
+    const opening = variant === "atomic" || variant === "remorse" ? ["e2e4", "d7d5", "e4d5"]
+      : variant === "antichess" ? ["e2e4", "d7d5", "e4d5", "d8d5"]
+      : variant === "crazyhouse" ? ["e2e4", "d7d5", "e4d5", "g8f6", "P@e4"]
+      : ["d2d4", "d7d5", "g1f3", "g8f6"];
     for (let ply = 0; ply < opening.length && !state.over; ply++) {
       const player = ply % 2 ? guest : host;
       const desired = opening[ply];
@@ -86,6 +90,8 @@ async function verifyVariant(browser, variant) {
         assert(!state.legal.includes("e2e3"));
         assert(state.legal.includes("e2e4"));
       }
+      if (variant === "antichess" && ply === 3) assert.deepEqual(state.legal, ["d8d5"], "captures are forced");
+      if (variant === "crazyhouse" && ply === 4) assert(state.legal.includes("P@e4"), "captured pawn is in the pocket");
       const move = variant === "scp-096" && ply % 2 ? await scpMove(player, desired)
         : state.legal.includes(desired) ? desired : state.legal.find(legal => legal.length === 4);
       await makeMove(player, move);
@@ -94,6 +100,7 @@ async function verifyVariant(browser, variant) {
     }
     if (variant === "atomic") assert.equal(state.board.d5, undefined);
     if (variant === "remorse") assert(state.guilty.includes("d5"));
+    if (variant === "crazyhouse") assert.equal(state.board.e4, "P", "the dropped pawn reached both players");
     await Promise.all([host.reload(), guest.reload()]);
     assert.deepEqual(await synchronized(host, guest, state.moves.length), state);
     assert.equal(await host.evaluate(() => game.playerColor), "w");

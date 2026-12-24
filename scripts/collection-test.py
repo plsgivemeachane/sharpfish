@@ -166,6 +166,15 @@ class CollectionTest(unittest.TestCase):
         self.assertIn('"supported": true', selector)
         self.assertIn('"analysisMode": "standard-snapshot"', selector)
 
+    def test_antichess_and_crazyhouse_export_standard_snapshots(self):
+        for slug, title in (('antichess', 'Antichess'), ('crazyhouse', 'Crazyhouse')):
+            collection.add(argparse.Namespace(branch='fixture', slug=slug, title=title, description=title + ' rules'))
+        self.build()
+        for slug in ('antichess', 'crazyhouse'):
+            selector = (self.root / 'deploy/site/variants' / slug / 'engine-file.js').read_text()
+            self.assertIn('"supported": true', selector)
+            self.assertIn('"analysisMode": "standard-snapshot"', selector)
+
     def test_failed_build_preserves_previous_output(self):
         self.build()
         before = (self.root / 'deploy/site/build-info.json').read_bytes()
