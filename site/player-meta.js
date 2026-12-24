@@ -17,6 +17,7 @@
   // Names the site writes itself; they are not real accounts.
   var PLACEHOLDER_NAMES = /^(white|black|you|friend|\?|stockfish.*)$/i;
   var MAX_NAME = 40;
+  var ELO_MIN = -1e9, ELO_MAX = 1e9;
   var IMAGE_SIZE = 96;
   var pending = {};
   var scratchOverrides = {};
@@ -62,8 +63,10 @@
     return name ? Array.from(name).slice(0, MAX_NAME).join("") : null;
   }
   function validElo(value) {
-    var n = Number(String(value == null ? "" : value).trim());
-    return Number.isInteger(n) && n >= 100 && n <= 3500 ? n : null;
+    var text = String(value == null ? "" : value).trim();
+    if (!text) return null;
+    var n = Number(text);
+    return Number.isInteger(n) && n >= ELO_MIN && n <= ELO_MAX ? n : null;
   }
   function validTitle(value) {
     var t = String(value || "").trim().toUpperCase();
@@ -91,12 +94,13 @@
     var side = color === "w" ? "White" : "Black";
     var override = overridesFor(rec)[color] || {};
     var hidden = override.image === "none";
+    var overrideElo = validElo(override.elo);
     return {
       name: validName(override.name) || headers[side] || "",
       // The name to look up on Chess.com, whatever the user renamed it to.
       account: headers[side] || "",
       imageHidden: hidden,
-      elo: validElo(override.elo) || validElo(headers[side + "Elo"]),
+      elo: overrideElo != null ? overrideElo : validElo(headers[side + "Elo"]),
       title: validTitle(override.title) || validTitle(headers[side + "Title"]),
       image: hidden ? null : validImage(override.image) || validImage(headers[side + "Avatar"]) || validImage(headers[side + "Image"]),
       chessCom: isChessCom(headers)
@@ -225,10 +229,10 @@
     });
     select.value = info.title || "";
     var input = document.createElement("input");
-    input.type = "number"; input.min = "100"; input.max = "3500"; input.step = "1";
-    input.inputMode = "numeric"; input.placeholder = side + " rating";
+    input.type = "number"; input.min = String(ELO_MIN); input.max = String(ELO_MAX); input.step = "1";
+    input.placeholder = side + " rating";
     input.setAttribute("aria-label", side + " rating");
-    input.value = info.elo || "";
+    input.value = info.elo != null ? String(info.elo) : "";
     var save = document.createElement("button");
     save.type = "submit"; save.className = "btn primary"; save.textContent = "Save";
     var cancel = document.createElement("button");
@@ -294,7 +298,7 @@
     form.onsubmit = function (event) {
       event.preventDefault();
       var raw = input.value.trim(), elo = raw ? validElo(raw) : null;
-      if (raw && !elo) { error.textContent = "Rating must be a whole number from 100 to 3500."; input.focus(); return; }
+      if (raw && elo == null) { error.textContent = "Rating must be a whole number from " + ELO_MIN + " to " + ELO_MAX + "."; input.focus(); return; }
       var typed = link.value.trim(), url = typed && webImage(typed);
       if (typed && !url) { error.textContent = "The picture link must start with http:// or https://."; link.focus(); return; }
       save.disabled = true;
@@ -303,7 +307,7 @@
         var name = validName(nameInput.value);
         var saved = setOverride(rec, color, {
           name: name && name !== info.account ? name : undefined,
-          elo: elo || undefined,
+          elo: elo != null ? elo : undefined,
           title: select.value || undefined,
           image: url || image || undefined
         });
@@ -349,7 +353,7 @@
     var title = child(tag, "tag-title", nameEl);
     title.textContent = info.title || "";
     title.hidden = !info.title;
-    rating.textContent = info.elo ? "(" + info.elo + ")" : "";
+    rating.textContent = info.elo != null ? "(" + info.elo + ")" : "";
     setAvatar(tag, info.image);
 
     var named = info.account && !PLACEHOLDER_NAMES.test(info.account.trim());
@@ -370,7 +374,8 @@
     ["w", "b"].forEach(function (color) {
       var side = color === "w" ? "White" : "Black", value = overrides[color] || {};
       if (validName(value.name)) out[side] = validName(value.name);
-      if (validElo(value.elo)) out[side + "Elo"] = String(validElo(value.elo));
+      var exportedElo = validElo(value.elo);
+      if (exportedElo != null) out[side + "Elo"] = String(exportedElo);
       if (validTitle(value.title)) out[side + "Title"] = validTitle(value.title);
       ["Avatar", "Image"].forEach(function (tag) {
         var own = rec && rec.headers && rec.headers[side + tag];
