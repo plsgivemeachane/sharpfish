@@ -10,6 +10,7 @@
   var ELO_KEY = "sharpfish.targetElo";
   var FX_KEY = "sharpfish.gradeFx";
   var ARROWS_KEY = "sharpfish.tacticalArrows";
+  var TOP_MOVE_KEY = "sharpfish.topMove";
 
   var $ = function (id) { return document.getElementById(id); };
   var FILES = "abcdefgh";
@@ -121,6 +122,7 @@
     shapes: [], drawing: null,
     alternative: null, alternativeAnalyzer: null, alternativeToken: 0, alternativePending: false,
     trapPreview: null, trapAnalyzer: null, trapToken: 0, trapPending: false,
+    topMove: readStorage(TOP_MOVE_KEY, "0") === "1", topLine: null,
     puzzle: null, puzzleAnalyzer: null, puzzleToken: 0,
     mainBranches: Object.create(null), nodeById: Object.create(null),
     activeNodeId: null, lastActiveNodeId: null,
@@ -637,6 +639,8 @@
     var svg = $("shapes"); if (!svg) return;
     var list = state.drawing ? state.shapes.concat(Object.assign({ preview: true }, state.drawing)) : state.shapes;
     if (state.alternative) list = list.concat({ from: state.alternative.move.slice(0, 2), to: state.alternative.move.slice(2, 4), color: "green" });
+    var top = shownTopMove();
+    if (top) list = list.concat({ from: top.slice(0, 2), to: top.slice(2, 4), color: "blue", opacity: 0.85, kind: "top-move" });
     svg.innerHTML = list.map(shapeSvg).join("");
   }
   function clearShapes() { state.shapes = []; state.drawing = null; drawShapes(); }
@@ -1299,6 +1303,11 @@
     alternativeButton.setAttribute("aria-pressed", String(!!state.alternative));
     alternativeButton.title = state.alternative ? "Return to the recorded move" : "Show Stockfish's alternative to the recorded move";
 
+    var topBtn = $("top-move");
+    topBtn.disabled = !engineReady();
+    topBtn.textContent = state.topMove ? "Hide top move" : "Top move";
+    topBtn.setAttribute("aria-pressed", String(state.topMove));
+    if ($("top-move-status").hidden === topMoveOn()) { renderTopMove(); drawShapes(); }
     var trapBtn = $("trap-move"), tg = trapGrade();
     var showTrap = !state.puzzle && (!!state.trapPreview || state.trapPending || !!tg);
     trapBtn.hidden = !showTrap;
@@ -2721,7 +2730,40 @@
   }
 
   // ------------------------------------------------------------ Evaluation
-  function evalOn() { return !!state.record && isSupported(state.record) && $("eval-toggle").checked && !!window.SFAnalysis && !state.puzzle && !state.editor; }
+  function engineReady() { return !!state.record && isSupported(state.record) && !!window.SFAnalysis && !state.puzzle && !state.editor; }
+  function evalOn() { return engineReady() && $("eval-toggle").checked; }
+  // "Top move" shares the eval search, so it also runs that search when the eval bar is off.
+  function topMoveOn() { return state.topMove && engineReady(); }
+  function searchOn() { return evalOn() || topMoveOn(); }
+  function shownTopMove() {
+    return topMoveOn() && state.topLine && isValidUci(state.topLine.move) ? state.topLine.move : null;
+  }
+  function setTopLine(e, record, ply, partial) {
+    var pv = e && Array.isArray(e.pv) ? e.pv : [];
+    state.topLine = { move: pv[0] || null, line: formatPvSan(record, ply, pv), score: e.scoreText || "", depth: e.depth || 0, partial: !!partial };
+    drawShapes(); renderTopMove();
+  }
+  function renderTopMove(message) {
+    var el = $("top-move-status"); if (!el) return;
+    el.hidden = !topMoveOn();
+    if (el.hidden) return;
+    el.textContent = "";
+    var t = state.topLine;
+    if (message) { el.textContent = message; return; }
+    if (!t) { el.textContent = "Finding Stockfish's top move…"; return; }
+    if (!t.move) { el.textContent = t.score === "Checkmate" ? "Checkmate: no moves left." : "No legal moves."; return; }
+    var moves = t.line.split(" ");
+    el.append("Top move: ");
+    var strong = document.createElement("strong"); strong.textContent = moves[0] || t.move; el.append(strong);
+    el.append(" (" + t.score + (t.depth ? ", depth " + t.depth : "") + (t.partial ? "…" : "") + ")");
+    if (moves.length > 1) el.append(" · line " + t.line);
+  }
+  function toggleTopMove() {
+    state.topMove = !state.topMove;
+    writeStorage(TOP_MOVE_KEY, state.topMove ? "1" : "0");
+    if (state.topMove && !state.evalBusy && !state.topLine) scheduleEval(true);
+    drawShapes(); renderTopMove(); renderControls();
+  }
   function showEval(visible) { $("evalbar").classList.toggle("off", !visible); $("eval-readout").classList.toggle("off", !visible); }
   function stopEval() {
     clearTimeout(state.evalTimer); state.evalTimer = 0; state.evalToken++;
@@ -2730,8 +2772,9 @@
   }
   function scheduleEval(immediate) {
     stopEval();
-    if (!evalOn()) { showEval(false); renderControls(); return; }
-    showEval(true);
+    state.topLine = null; drawShapes(); renderTopMove();
+    showEval(evalOn());
+    if (!searchOn()) { renderControls(); return; }
     $("eval-readout").classList.add("pending"); $("eval-label").textContent = "…"; $("eval-detail").textContent = "Evaluating";
     state.evalTimer = setTimeout(function () { state.evalTimer = 0; evaluatePosition(); }, immediate ? 0 : 60);
     renderControls();
@@ -2747,7 +2790,7 @@
     $("eval-readout").classList.toggle("black-better", cp < 0);
   }
   async function evaluatePosition() {
-    if (!evalOn()) return;
+    if (!searchOn()) return;
     var token = ++state.evalToken, epoch = state.epoch, ply = state.ply, target = state.alternative ? state.alternative.record : state.record;
     var cur = activeNode();
     if (cur) {
@@ -2757,15 +2800,16 @@
     if (!state.evalAnalyzer) state.evalAnalyzer = new SFAnalysis.Analyzer(window.STOCK_ENGINE_FILE);
     state.evalBusy = true; renderControls();
     try {
-      var live = function (e) { if (token === state.evalToken && epoch === state.epoch) showEvaluation(e, true); };
+      var live = function (e) { if (token === state.evalToken && epoch === state.epoch) { showEvaluation(e, true); setTopLine(e, target, ply, true); } };
       var e = await state.evalAnalyzer.evaluate(target, ply, { movetime: analysisTime(), onProgress: live });
       if (token !== state.evalToken || epoch !== state.epoch) return;
-      showEvaluation(e, false);
+      showEvaluation(e, false); setTopLine(e, target, ply, false);
     } catch (err) {
       if (token === state.evalToken && epoch === state.epoch && err.name !== "AbortError") {
         $("eval-label").textContent = "—"; $("eval-detail").textContent = "Unavailable";
         $("eval-readout").classList.remove("pending"); $("eval-readout").title = err.message;
         $("evalbar").classList.add("off");
+        renderTopMove("Top move unavailable for this position.");
         if (err.name !== "AnalysisUnavailableError") setError("Evaluation could not finish: " + err.message);
       }
     } finally {
@@ -2885,6 +2929,7 @@
         ply: state.ply, flipped: state.flipped, shapes: state.shapes.slice(), grading: state.grading,
         style: currentStyle(), targetElo: currentTargetElo(), gradeFx: gradeFxOn(),
         trapPreview: !!state.trapPreview, puzzleActive: !!state.puzzle,
+        topMove: shownTopMove(), topLine: state.topLine ? Object.assign({}, state.topLine) : null,
         editorActive: !!state.editor,
         isScratch: !!(state.record && state.record.isScratch),
         startFen: state.record && state.record.startFen || null,
@@ -3121,6 +3166,7 @@
   $("setup-position").onclick = function () { if (state.editor) exitEditorMode(); else enterEditorMode(); };
   $("alternative-move").onclick = toggleAlternative;
   $("trap-move").onclick = toggleTrapPreview;
+  $("top-move").onclick = toggleTopMove;
 
   // Board Editor ("From position") controls
   $("editor-start").onclick = function () { loadFenIntoEditor(SFAnalysis.START_FEN, false); };
@@ -3235,6 +3281,7 @@
     if (e.key === "Escape" && state.editor) { e.preventDefault(); exitEditorMode(); return; }
     if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.key === "f" || e.key === "F") { $("flip").click(); return; }
+    if ((e.key === "t" || e.key === "T") && !$("top-move").disabled) { toggleTopMove(); return; }
     if (state.puzzle || state.editor) return;
     var step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -Infinity, ArrowDown: Infinity, Home: -Infinity, End: Infinity }[e.key];
     if (step === undefined || !state.record) return;
