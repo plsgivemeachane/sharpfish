@@ -1245,6 +1245,7 @@
       var tag = $(t[0]), white = t[1] === "w";
       tag.querySelector(".tag-side").className = "tag-side " + t[1];
       tag.querySelector(".tag-name").textContent = (white ? h.White : h.Black) || (white ? "White" : "Black");
+      if (window.SFPlayerMeta) SFPlayerMeta.render(tag, rec, t[1], render);
     });
     var varLabel = "";
     if (cur) {
@@ -2945,7 +2946,7 @@
   }
   function pgnText() {
     if (!state.record) return "";
-    var rec = state.record, headers = Object.assign({}, rec.headers || {}), out = "";
+    var rec = state.record, headers = Object.assign({}, rec.headers || {}, window.SFPlayerMeta ? SFPlayerMeta.exportHeaders(rec) : {}), out = "";
     if (SFAnalysis.snapshotAnalysis(rec)) headers.Variant = rec.variant.slug;
     if (rec.startFen) { headers.SetUp = "1"; headers.FEN = rec.startFen; }
     Object.keys(headers).forEach(function (key) { out += "[" + key + " " + JSON.stringify(String(headers[key])) + "]\n"; });
