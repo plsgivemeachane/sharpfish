@@ -68,7 +68,7 @@
           <img id="duo-profile-preview" alt="" hidden>
           <input id="duo-profile-file" type="file" accept="image/*" aria-label="Picture file" hidden>
           <button id="duo-profile-upload" class="btn quiet" type="button">Upload picture</button>
-          <button id="duo-profile-remove" class="btn quiet" type="button" hidden>Remove picture</button>
+          <button id="duo-profile-remove" class="btn quiet" type="button" aria-label="Remove picture" hidden>Remove</button>
         </div>
         <button class="btn primary" type="submit">Save</button>
       </form>
