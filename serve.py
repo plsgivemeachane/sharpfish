@@ -19,7 +19,8 @@ SITE = os.path.join(ROOT, "site")
 class Handler(http.server.SimpleHTTPRequestHandler):
     # Some Pythons don't know .wasm; browsers need the right type to stream-compile it
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
-                      ".wasm": "application/wasm", ".js": "text/javascript"}
+                      ".wasm": "application/wasm", ".js": "text/javascript",
+                      ".mjs": "text/javascript", ".onnx": "application/octet-stream"}
 
     def end_headers(self):
         # Always fetch the latest engine after a rebuild

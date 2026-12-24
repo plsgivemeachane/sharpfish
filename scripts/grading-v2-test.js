@@ -677,4 +677,209 @@ assert.equal(core.stockfishSupportError(core.positionFromFen("rnbqkbnr/pppppppp/
 assert.match(core.stockfishSupportError(core.positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNQQKQNR w KQkq - 0 1").board), /remove 2 White pawns/i, "3Q + 8P reports exact Stockfish limit");
 assert.match(core.stockfishSupportError(core.positionFromFen("rnbqkbnr/pppppppp/8/8/8/8/QQQQQQQQ/QQQQKQQQ w kq - 0 1").board), /remove 6 White/i, "15Q + 0P reports exact Stockfish limit");
 
-console.log("PASS grading v2: 36 canonical grades, opening book, WDL/Elo model, all special detectors, 2-ply/3-ply reclassifyGame, cache stability, gameInsights, and 36 Guide Book examples");
+// ============================================================ 11. Maia 3 human model (mocked raw.maia)
+const MAIA = "maia3-5m-fp16";
+function maiaRaw(entries, probedReplies) {
+  const byElo = {};
+  for (const [elo, e] of Object.entries(entries)) {
+    byElo[elo] = { before: { playedProb: 0.1, bestProb: 0.2, topMoves: [], ...(e.before || {}) } };
+    if (e.after) byElo[elo].after = { refutationProb: null, topReplies: [], replyProbs: {}, queenCaptureProb: null, ...e.after };
+  }
+  return { model: MAIA, byElo, probedReplies: probedReplies || {} };
+}
+function withMaia(input, maia) { return { ...input, raw: { ...(input.raw || {}), maia } }; }
+const trickyInput = {
+  best: { cp: 50, pv: ["d2d3"] }, played: { cp: -70, pv: ["f3g5"] }, side: "w",
+  pos: trickyPos, afterPos: trickyAfter, move: "f3g5", bestMove: "d2d3",
+  raw: {
+    afterReply1: { cp: -70, pv: ["d7d5", "e4d5"] },
+    afterReply2: { cp: 280, pv: ["g8h6", "g5f7"] },
+    probes: { shallow: { cp: -50, pv: ["g8h6"] }, medium: { cp: -70, pv: ["d7d5"] }, deep: { cp: -70, pv: ["d7d5"] } }
+  },
+  style: "expressive"
+};
+
+// 11a. Fallback parity: no raw.maia (or no entry for the bucket) grades exactly as Stockfish-only.
+const plainTricky = core.classify(trickyInput);
+assert.equal(plainTricky.humanModel, null);
+assert.equal(plainTricky.human, null);
+const emptyMaia = core.classify(withMaia(trickyInput, { model: MAIA, byElo: {}, probedReplies: {} }));
+assert.equal(emptyMaia.key, plainTricky.key);
+assert.equal(emptyMaia.explanation, plainTricky.explanation);
+assert.deepEqual(emptyMaia.spiceTags, plainTricky.spiceTags);
+for (const g of [plainTricky, blornGrade, poisGrade, csGrade, botezGrade, oracleGrade]) assert.equal(g.human, null, "no human data without raw.maia");
+
+// 11b. Tricky: humans at the active bucket (engine -> 1600) actually fall for the bait.
+const humanTricky = core.classify(withMaia(trickyInput, maiaRaw({ 1600: { after: { replyProbs: { d7d5: 0.30, g8h6: 0.45 } } } })));
+assert.equal(humanTricky.key, "tricky");
+assert.equal(humanTricky.humanModel, MAIA);
+assert.equal(humanTricky.trap.baitMove, "g8h6");
+assert.equal(humanTricky.trap.baitProb, 0.45);
+assert.equal(humanTricky.trap.humanElo, 1600);
+assert.equal(humanTricky.human.trapFailProb, 0.45);
+assert.equal(humanTricky.human.safeReplyProb, 0.30);
+assert.match(humanTricky.explanation, /45% of 1600/);
+
+// 11c. Tricky suppressed: most humans find the safe reply, even though shallow search falls for it.
+const safeTricky = core.classify(withMaia(trickyInput, maiaRaw({ 1600: { after: { replyProbs: { d7d5: 0.80, g8h6: 0.05 } } } })));
+assert.notEqual(safeTricky.key, "tricky", "safeReplyProb > 0.55 rejects Tricky");
+assert(!safeTricky.trap || safeTricky.trap.kind === "offer" || !safeTricky.spiceTags.includes("Trap") || safeTricky.key !== "tricky");
+
+// 11d. Maia-guided Stockfish probe supplies the bait; the bucket follows targetElo.
+const probed = { h7h6: { cp: 300, pv: ["h7h6", "g5f7"] } };
+const probedMaia = maiaRaw({
+  800: { after: { replyProbs: { d7d5: 0.25, h7h6: 0.40, g8h6: 0.02 } } },
+  1600: { after: { replyProbs: { d7d5: 0.85, h7h6: 0.05 } } }
+}, probed);
+const probedTricky = core.classify({ ...withMaia(trickyInput, probedMaia), targetElo: 800 });
+assert.equal(probedTricky.key, "tricky");
+assert.equal(probedTricky.trap.baitMove, "h7h6");
+assert.equal(probedTricky.trap.punishMove, "g5f7");
+assert.equal(probedTricky.trap.humanElo, 800);
+assert.notEqual(core.classify({ ...withMaia(trickyInput, maiaRaw({
+  800: { after: { replyProbs: { d7d5: 0.25, h7h6: 0.40 } } },
+  1600: { after: { replyProbs: { d7d5: 0.85, h7h6: 0.05 } } }
+}, probed)), targetElo: 1600 }).key, "tricky", "a stronger bucket sees through the same trap");
+// Reclassification reuses stored raw.maia when the rating changes.
+const probedCached = makeCached({ ...probedTricky, playedMove: "f3g5", bestMove: "d2d3",
+  raw: { ...trickyInput.raw, best: trickyInput.best, played: trickyInput.played, maia: probedMaia } });
+const tRec = { moves: ["f3g5"], boards: [trickyPos, trickyAfter] };
+assert.equal(core.reclassifyMove(probedCached, tRec, 0, { style: "expressive", targetElo: 800 }).key, "tricky");
+assert.notEqual(core.reclassifyMove(probedCached, tRec, 0, { style: "expressive", targetElo: 1600 }).key, "tricky");
+
+// 11e. Human trap stats over verified replies.
+const stats = core.humanTrapStats({ elo: 1200, after: { replyProbs: { d7d5: 0.3, g8h6: 0.15 } }, probed },
+  trickyInput.raw.afterReply1, trickyInput.raw.afterReply2, "b");
+assert.equal(stats.refutationProb, 0.3);
+assert.equal(stats.safeReplyProb, 0.3);
+assert.equal(stats.trapFailProb, 0.15);
+assert.equal(stats.bestBait, null, "no single bait reaches 20%");
+assert.equal(stats.topFail.move, "g8h6");
+assert.equal(stats.topFail.dropCp, 350);
+
+// 11f. Blorn: allowed when few humans find the refutation, suppressed when most do.
+const blornInput = {
+  best: { cp: 20, pv: ["c2c3"] }, played: { cp: -300, pv: ["c4f7"] }, side: "w",
+  pos: blornPos, afterPos: blornAfter, move: "c4f7", bestMove: "c2c3",
+  difficulty: { discoverability: "hard", naturalness: "unnatural" },
+  raw: {
+    afterReply1: { cp: -300, pv: ["e8f7", "f3e5"] },
+    afterReply2: { cp: 150, pv: ["e8f8", "f3e5"] },
+    probes: { shallow: { cp: 40, pv: ["e8f8"] }, medium: { cp: -200, pv: ["e8f7"] }, deep: { cp: -300, pv: ["e8f7"] } }
+  },
+  style: "spicy"
+};
+const humanBlorn = core.classify(withMaia(blornInput, maiaRaw({ 1600: { after: { replyProbs: { e8f7: 0.25, e8f8: 0.55 } } } })));
+assert.equal(humanBlorn.key, "blorn");
+assert.match(humanBlorn.explanation, /25% of 1600/);
+const obviousBlorn = core.classify(withMaia(blornInput, maiaRaw({ 1600: { after: { replyProbs: { e8f7: 0.70, e8f8: 0.20 } } } })));
+assert.notEqual(obviousBlorn.key, "blorn", "P(refutation) >= 0.60 suppresses Blorn");
+const temptingBlorn = core.classify(withMaia(blornInput, maiaRaw({ 1600: { after: { replyProbs: { e8f7: 0.45, e8f8: 0.45 } } } })));
+assert.equal(temptingBlorn.key, "blorn", "trapFailProb >= 0.40 keeps Blorn despite a 45% refutation");
+
+// 11g. Poisoned: the capture must tempt humans.
+const poisInput = {
+  best: { cp: 30, pv: ["c2c3"] }, played: { cp: -400, pv: ["f3e5"] }, side: "w",
+  pos: poisPos, move: "f3e5", bestMove: "c2c3", style: "spicy"
+};
+const topFive = ["c2c3", "d2d3", "b1c3", "h2h3", "a2a3"].map(move => ({ move, prob: 0.15 }));
+assert.notEqual(core.classify(withMaia(poisInput, maiaRaw({ 1600: { before: { playedProb: 0.02, bestProb: 0.15, topMoves: topFive } } }))).key, "poisoned");
+const humanPoison = core.classify(withMaia(poisInput, maiaRaw({ 1600: { before: { playedProb: 0.30, bestProb: 0.15 } } })));
+assert.equal(humanPoison.key, "poisoned");
+assert.match(humanPoison.explanation, /30% of 1600/);
+assert.equal(core.classify(withMaia(poisInput, maiaRaw({ 1600: { before: { playedProb: 0.05, bestProb: 0.15,
+  topMoves: [{ move: "c2c3", prob: 0.15 }, { move: "f3e5", prob: 0.05 }] } } }))).key, "poisoned", "a top-3 human move stays tempting");
+
+// 11h. Cheap Shot: needs an easy human defense; a hard one turns the threat into a trap.
+const csInput = {
+  best: { cp: -450, pv: ["c4b3"] }, played: { cp: -850, pv: ["d1f3"] }, side: "w",
+  pos: csPos2, afterPos: csAfter, move: "d1f3",
+  difficulty: { discoverability: "very-easy", naturalness: "natural" }, style: "spicy"
+};
+const easyDefense = core.classify(withMaia(csInput, maiaRaw({ 1600: { after: { mateThreat: { defenseProb: 0.80, failReply: "a7a6", failProb: 0.05, mateMove: "f3f7" } } } })));
+assert.equal(easyDefense.key, "cheap_shot");
+assert.match(easyDefense.explanation, /80% of 1600/);
+assert.notEqual(core.classify(withMaia(csInput, maiaRaw({ 1600: { after: { mateThreat: { defenseProb: 0.50, failReply: "a7a6", failProb: 0.2, mateMove: "f3f7" } } } }))).key, "cheap_shot", "0.45-0.60 is neither");
+const hardDefense = core.classify(withMaia(csInput, maiaRaw({ 1600: { after: { mateThreat: { defenseProb: 0.30, failReply: "a7a6", failProb: 0.40, mateMove: "f3f7" } } } })));
+assert.notEqual(hardDefense.key, "cheap_shot");
+assert(hardDefense.trap && hardDefense.trap.kind === "mate-threat" && hardDefense.trap.baitMove === "a7a6" && hardDefense.trap.punishMove === "f3f7");
+assert.equal(hardDefense.trap.baitProb, 0.40);
+assert.equal(hardDefense.trap.trapFailProb, 0.7);
+assert(hardDefense.spiceTags.includes("Trap"));
+
+// 11i. Botez Gambit: humans must actually take the queen.
+const botezInput = {
+  best: { cp: 30, pv: ["g1f3"] }, played: { cp: -850, pv: ["d1g4"] }, side: "w",
+  pos: botezPos, afterPos: botezAfter, move: "d1g4",
+  difficulty: { discoverability: "very-easy", naturalness: "very-natural", immediate: true },
+  raw: { afterReply1: { cp: -850, pv: ["c8g4"] } }, style: "spicy"
+};
+assert.equal(core.classify(withMaia(botezInput, maiaRaw({ 1600: { after: { queenCaptureProb: 0.92, replyProbs: { c8g4: 0.92 } } } }))).key, "botez_gambit");
+assert.notEqual(core.classify(withMaia(botezInput, maiaRaw({ 1600: { after: { queenCaptureProb: 0.30, replyProbs: { c8g4: 0.30 } } } }))).key, "botez_gambit");
+
+// 11j. Oracle: gated on 2000-rated humans not finding it.
+const oracleInput = {
+  best: { cp: 150, depth: 18, pv: ["g1f3"] }, played: { cp: 150, depth: 18, pv: ["g1f3"] }, side: "w",
+  pos: pStart, move: "g1f3", legalMoveCount: 20,
+  raw: { rootShallow: { best: { cp: 120, pv: ["e2e4"] }, played: { cp: -100, pv: ["g1f3"] }, depth: 5 } },
+  style: "expressive"
+};
+assert.equal(core.classify(withMaia(oracleInput, maiaRaw({ 2000: { before: { playedProb: 0.04, bestProb: 0.04 } } }))).key, "oracle");
+assert.notEqual(core.classify(withMaia(oracleInput, maiaRaw({ 2000: { before: { playedProb: 0.30, bestProb: 0.30 } } }))).key, "oracle");
+
+// 11k. Human difficulty adjustment: forgive natural misses of obscure moves, punish obvious misses.
+const slipHuman = (before, targetElo) => core.classify({ ...slip, targetElo, raw: { maia: maiaRaw({ 1600: { before }, 800: { before } }) } });
+assert.equal(slipHuman({ playedProb: 0.10, bestProb: 0.30 }, "engine").key, "inaccuracy", "neutral human data changes nothing");
+assert.equal(slipHuman({ playedProb: 0.30, bestProb: 0.05 }, "engine").key, "ok", "+1 when the best move is obscure");
+assert.equal(slipHuman({ playedProb: 0.30, bestProb: 0.01 }, "engine").key, "good", "+2 when the best move is very obscure");
+assert.equal(slipHuman({ playedProb: 0.30, bestProb: 0.01 }, "engine").human.adjustment, 2);
+assert.equal(slipHuman({ playedProb: 0.02, bestProb: 0.80 }, 800).key, "ok", "-1 when the best move was obvious (800: good -> ok)");
+
+// 11l. Cache validity: display tolerance and upgrade-only regrading.
+const classicRec = { moves: ["e2e4"], startFen: core.START_FEN };
+const sfGrade = { version: core.VERSION, model: "centipawn", depth: 16, historyKey: core.historyKey(classicRec, 1),
+  config: { model: "centipawn", movetime: 2000, specialMoves: true, engine: "e", humanModel: null } };
+const huGrade = { ...sfGrade, config: { ...sfGrade.config, humanModel: MAIA } };
+assert(core.isValidGrade(sfGrade, classicRec, 0, "e", true, 2000), "display check accepts Stockfish-only grades");
+assert(core.isValidGrade(huGrade, classicRec, 0, "e", true, 2000), "display check accepts human grades");
+assert(!core.isValidGrade(sfGrade, classicRec, 0, "e", true, 2000, MAIA), "a ready model upgrades Stockfish-only grades");
+assert(core.isValidGrade(huGrade, classicRec, 0, "e", true, 2000, MAIA));
+assert(!core.isValidGrade(huGrade, classicRec, 0, "e", true, 2000, null), "explicit Stockfish-only rejects human grades");
+const scpRec = { ...classicRec, variant: { slug: "scp-096" } };
+const scpGrade = { ...sfGrade, historyKey: core.historyKey(scpRec, 1) };
+assert(core.isValidGrade(scpGrade, scpRec, 0, "e", true, 2000, MAIA), "other variants stay Stockfish-only");
+assert.equal(core.humanModelFor(scpRec, MAIA), null);
+assert.equal(core.humanModelFor({ ...classicRec, variant: { slug: "elo-ladder" } }, MAIA), MAIA);
+
+// 11m. buildMaiaPayload: per-bucket summaries, probabilities for verified replies, queen and mate-threat data.
+const policyOf = (entries) => Object.fromEntries(entries);
+const out = [
+  Object.fromEntries(core.MAIA_BUCKETS.map(elo => [elo, { policy: policyOf([["d2d3", 0.5], ["f3g5", 0.2], ["b1c3", 0.3]]) }])),
+  Object.fromEntries(core.MAIA_BUCKETS.map(elo => [elo, { policy: policyOf([["d7d5", 0.6], ["g8h6", 0.3], ["h7h6", 0.004], ["a7a6", 0.096]]) }]))
+];
+const payload = core.buildMaiaPayload(MAIA, out, trickyPos, trickyAfter, "f3g5", "d2d3",
+  { afterReply1: { pv: ["d7d5"] }, afterReply2: { pv: ["g8h6"] } }, { h7h6: { cp: 300, pv: ["h7h6", "g5f7"] } }, "w");
+assert.equal(payload.model, MAIA);
+assert.deepEqual(Object.keys(payload.byElo).map(Number), core.MAIA_BUCKETS);
+const p1600 = payload.byElo[1600];
+assert.equal(p1600.before.playedProb, 0.2);
+assert.equal(p1600.before.bestProb, 0.5);
+assert.equal(p1600.before.topMoves[0].move, "d2d3");
+assert.equal(p1600.after.refutationProb, 0.6);
+assert.equal(p1600.after.replyProbs.h7h6, 0.004, "probed replies are kept even below the 1% list cutoff");
+assert.equal(p1600.after.queenCaptureProb, 0, "no reply attacks the queen square");
+assert.equal(p1600.after.mateThreat, undefined, "no mate threat in this position");
+assert.equal(core.buildMaiaPayload(MAIA, null, trickyPos, trickyAfter, "f3g5", "d2d3", {}, {}, "w"), null);
+const csPayload = core.buildMaiaPayload(MAIA, [
+  { 1600: { policy: { d1f3: 0.4 } } },
+  { 1600: { policy: { e7e6: 0.5, a7a6: 0.3, d7d5: 0.2 } } }
+], csPos2, csAfter, "d1f3", "c4b3", { afterReply1: { pv: ["e7e6"] } }, {}, "w");
+const threat = csPayload.byElo[1600].after.mateThreat;
+assert(threat, "mate-in-1 threats record human defense odds");
+assert.equal(threat.failReply, "a7a6");
+assert(["f3f7", "c4f7"].includes(threat.mateMove), "Qxf7# or Bxf7# punishes a7a6");
+assert(Math.abs(threat.defenseProb - 0.7) < 1e-9);
+assert.deepEqual(Object.keys(csPayload.byElo), ["1600"], "buckets without output are skipped");
+assert(JSON.parse(JSON.stringify(payload)), "payload is serialisable for IndexedDB");
+
+console.log("PASS grading v2: 36 canonical grades, opening book, WDL/Elo model, all special detectors, 2-ply/3-ply reclassifyGame, cache stability, gameInsights, 36 Guide Book examples, and Maia human-model rules");
