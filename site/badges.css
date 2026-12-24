@@ -26,15 +26,204 @@
 table.moves { table-layout: fixed; width: 100%; }
 table.moves th:first-child { width: 3em; }
 table.moves td { overflow: hidden; }
-/* Tint the last-move squares in the colour of the move's grade badge. */
-.board[data-grade="brilliant"] { --last-move: rgba(143, 92, 242, 0.5); }
-.board[data-grade="great"] { --last-move: rgba(24, 181, 143, 0.5); }
-.board[data-grade="best"] { --last-move: rgba(76, 184, 74, 0.5); }
-.board[data-grade="excellent"] { --last-move: rgba(134, 178, 58, 0.5); }
-.board[data-grade="good"] { --last-move: rgba(111, 148, 104, 0.5); }
-.board[data-grade="ok"] { --last-move: rgba(109, 125, 151, 0.5); }
-.board[data-grade="inaccuracy"] { --last-move: rgba(227, 170, 28, 0.5); }
-.board[data-grade="mistake"] { --last-move: rgba(232, 120, 29, 0.5); }
-.board[data-grade="blunder"] { --last-move: rgba(216, 52, 63, 0.5); }
-.board[data-grade="disaster"] { --last-move: rgba(176, 18, 58, 0.5); }
-.board[data-grade="catastrophe"] { --last-move: rgba(116, 16, 32, 0.5); }
+
+/* Tint the last-move squares in the colour of the move's grade badge (all 36). */
+.board[data-grade="brilliant"]      { --last-move: rgba(143, 92, 242, 0.5); }
+.board[data-grade="great"]          { --last-move: rgba(24, 181, 143, 0.5); }
+.board[data-grade="best"]           { --last-move: rgba(76, 184, 74, 0.5); }
+.board[data-grade="excellent"]      { --last-move: rgba(134, 178, 58, 0.5); }
+.board[data-grade="good"]           { --last-move: rgba(111, 148, 104, 0.5); }
+.board[data-grade="ok"]             { --last-move: rgba(109, 125, 151, 0.5); }
+.board[data-grade="inaccuracy"]     { --last-move: rgba(227, 170, 28, 0.5); }
+.board[data-grade="mistake"]        { --last-move: rgba(232, 120, 29, 0.5); }
+.board[data-grade="blunder"]        { --last-move: rgba(216, 52, 63, 0.5); }
+.board[data-grade="disaster"]       { --last-move: rgba(176, 18, 58, 0.5); }
+.board[data-grade="catastrophe"]    { --last-move: rgba(116, 16, 32, 0.5); }
+.board[data-grade="galaxy_brain"]   { --last-move: rgba(110, 92, 246, 0.5); }
+.board[data-grade="oracle"]         { --last-move: rgba(47, 87, 224, 0.5); }
+.board[data-grade="quiet_genius"]   { --last-move: rgba(45, 141, 158, 0.5); }
+.board[data-grade="lifeline"]       { --last-move: rgba(16, 196, 155, 0.5); }
+.board[data-grade="zwischenzug"]    { --last-move: rgba(20, 152, 216, 0.5); }
+.board[data-grade="underpromotion"] { --last-move: rgba(26, 166, 184, 0.5); }
+.board[data-grade="desperado"]      { --last-move: rgba(217, 122, 30, 0.5); }
+.board[data-grade="flex"]           { --last-move: rgba(212, 51, 168, 0.5); }
+.board[data-grade="book"]           { --last-move: rgba(158, 107, 59, 0.5); }
+.board[data-grade="forced"]         { --last-move: rgba(78, 122, 168, 0.5); }
+.board[data-grade="tricky"]         { --last-move: rgba(201, 133, 30, 0.5); }
+.board[data-grade="blorn"]          { --last-move: rgba(179, 72, 153, 0.5); }
+.board[data-grade="double_blorn"]   { --last-move: rgba(176, 50, 184, 0.5); }
+.board[data-grade="swindle"]        { --last-move: rgba(31, 168, 102, 0.5); }
+.board[data-grade="stalemate_trap"] { --last-move: rgba(122, 120, 173, 0.5); }
+.board[data-grade="miss"]           { --last-move: rgba(224, 82, 60, 0.5); }
+.board[data-grade="poisoned"]       { --last-move: rgba(130, 196, 31, 0.5); }
+.board[data-grade="cheap_shot"]     { --last-move: rgba(191, 126, 42, 0.5); }
+.board[data-grade="botez_gambit"]   { --last-move: rgba(224, 36, 107, 0.5); }
+.board[data-grade="mouse_slip"]     { --last-move: rgba(168, 112, 82, 0.5); }
+.board[data-grade="reverse_uno"]    { --last-move: rgba(156, 25, 79, 0.5); }
+.board[data-grade="rollercoaster"]  { --last-move: rgba(235, 107, 33, 0.5); }
+.board[data-grade="premonition"]    { --last-move: rgba(43, 181, 224, 0.5); }
+.board[data-grade="bullet_reflex"]  { --last-move: rgba(242, 190, 22, 0.5); }
+.board[data-grade="think_tank"]     { --last-move: rgba(143, 74, 86, 0.5); }
+
+/* Spice & Outcome Pills */
+.grade-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+}
+.spice-pill,
+.outcome-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.45;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.spice-pill {
+  color: #f3ecff;
+  background: linear-gradient(180deg, rgba(143, 92, 242, 0.34), rgba(62, 34, 128, 0.52));
+  border-color: rgba(196, 162, 255, 0.42);
+}
+.outcome-pill {
+  color: #eef4fb;
+  background: linear-gradient(180deg, rgba(109, 125, 151, 0.34), rgba(40, 50, 68, 0.56));
+  border-color: rgba(180, 198, 224, 0.35);
+}
+.outcome-pill.outcome-sprung {
+  color: #fff2d6;
+  background: linear-gradient(180deg, rgba(217, 132, 30, 0.44), rgba(112, 34, 138, 0.58));
+  border-color: rgba(255, 198, 92, 0.52);
+}
+.outcome-pill.outcome-escaped {
+  color: #d8fff2;
+  background: linear-gradient(180deg, rgba(24, 181, 143, 0.42), rgba(7, 74, 62, 0.6));
+  border-color: rgba(96, 238, 198, 0.48);
+}
+.outcome-pill.outcome-punished {
+  color: #ffe0e4;
+  background: linear-gradient(180deg, rgba(216, 52, 63, 0.46), rgba(96, 12, 24, 0.62));
+  border-color: rgba(255, 126, 136, 0.5);
+}
+.outcome-pill.outcome-sidestepped {
+  color: #daf2ff;
+  background: linear-gradient(180deg, rgba(43, 152, 216, 0.42), rgba(16, 54, 92, 0.6));
+  border-color: rgba(122, 212, 255, 0.48);
+}
+.outcome-pill.outcome-missed {
+  color: #ffe7dc;
+  background: linear-gradient(180deg, rgba(224, 82, 60, 0.42), rgba(104, 30, 18, 0.58));
+  border-color: rgba(255, 150, 126, 0.48);
+}
+
+/* Optional Board Micro-FX (active only when .board.grade-fx-on is set) */
+@keyframes sf-grade-pop {
+  0%   { opacity: 0; transform: translate(50%, -50%) scale(0.55); }
+  62%  { opacity: 1; transform: translate(50%, -50%) scale(1.12); }
+  100% { opacity: 1; transform: translate(50%, -50%) scale(1); }
+}
+
+@keyframes sf-fx-brilliant {
+  0%   { opacity: 0; transform: translate(50%, -50%) scale(0.55); filter: drop-shadow(0 0 0 rgba(162, 107, 255, 0)); }
+  45%  { opacity: 1; transform: translate(50%, -50%) scale(1.16); filter: drop-shadow(0 0 11px rgba(185, 135, 255, 0.95)) drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+  75%  { transform: translate(50%, -50%) scale(0.98); filter: drop-shadow(0 0 6px rgba(162, 107, 255, 0.7)) drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+  100% { opacity: 1; transform: translate(50%, -50%) scale(1); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+}
+
+@keyframes sf-fx-galaxy-brain {
+  0%   { opacity: 0; transform: translate(50%, -50%) scale(0.5); filter: drop-shadow(0 0 0 rgba(110, 240, 255, 0)); }
+  35%  { opacity: 1; transform: translate(50%, -50%) scale(1.18); filter: drop-shadow(0 0 13px rgba(110, 242, 255, 0.95)) drop-shadow(0 0 5px rgba(143, 92, 242, 0.9)); }
+  68%  { transform: translate(50%, -50%) scale(1.04); filter: drop-shadow(0 0 11px rgba(212, 92, 255, 0.9)) drop-shadow(0 0 4px rgba(110, 242, 255, 0.75)); }
+  100% { opacity: 1; transform: translate(50%, -50%) scale(1); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+}
+
+@keyframes sf-fx-blorn {
+  0%   { opacity: 0; transform: translate(50%, -50%) scale(0.6); filter: drop-shadow(0 0 10px rgba(162, 107, 255, 0.95)); }
+  22%  { opacity: 1; transform: translate(calc(50% - 2px), calc(-50% - 1px)) scale(1.14); filter: drop-shadow(0 0 12px rgba(255, 52, 74, 0.95)); }
+  38%  { transform: translate(calc(50% + 2px), calc(-50% + 1px)) scale(1.06); filter: drop-shadow(0 0 12px rgba(162, 107, 255, 0.95)); }
+  54%  { transform: translate(calc(50% - 2px), calc(-50% + 1px)) scale(1.09); filter: drop-shadow(0 0 10px rgba(255, 52, 74, 0.9)); }
+  72%  { transform: translate(calc(50% + 2px), calc(-50% - 1px)) scale(1.02); filter: drop-shadow(0 0 8px rgba(190, 86, 255, 0.8)); }
+  100% { opacity: 1; transform: translate(50%, -50%) scale(1); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+}
+
+@keyframes sf-fx-tricky {
+  0%   { opacity: 0; transform: translate(50%, -50%) scale(0.6) rotate(-18deg); filter: drop-shadow(0 0 0 rgba(255, 190, 79, 0)); }
+  45%  { opacity: 1; transform: translate(50%, -50%) scale(1.12) rotate(12deg); filter: drop-shadow(0 0 10px rgba(255, 196, 72, 0.92)) brightness(1.15); }
+  75%  { transform: translate(50%, -50%) scale(1.02) rotate(-4deg); filter: drop-shadow(0 0 5px rgba(201, 133, 30, 0.65)); }
+  100% { opacity: 1; transform: translate(50%, -50%) scale(1) rotate(0deg); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+}
+
+@keyframes sf-fx-ember {
+  0%   { opacity: 0; transform: translate(50%, -50%) scale(0.62); filter: drop-shadow(0 0 0 rgba(255, 42, 31, 0)); }
+  38%  { opacity: 1; transform: translate(50%, -50%) scale(1.14); filter: drop-shadow(0 0 12px rgba(255, 54, 42, 0.95)) drop-shadow(0 1px 2px rgba(0, 0, 0, .8)); }
+  66%  { transform: translate(50%, -50%) scale(0.97); filter: drop-shadow(0 0 8px rgba(230, 30, 107, 0.78)); }
+  84%  { transform: translate(50%, -50%) scale(1.05); filter: drop-shadow(0 0 10px rgba(255, 62, 46, 0.82)); }
+  100% { opacity: 1; transform: translate(50%, -50%) scale(1); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+}
+
+@keyframes sf-fx-swindle {
+  0%   { opacity: 0; transform: translate(50%, calc(-50% + 6px)) scale(0.68); filter: drop-shadow(0 0 8px rgba(240, 200, 72, 0.9)); }
+  52%  { opacity: 1; transform: translate(50%, calc(-50% - 3px)) scale(1.13); filter: drop-shadow(0 0 11px rgba(64, 224, 146, 0.9)) drop-shadow(0 0 4px rgba(255, 224, 96, 0.8)); }
+  100% { opacity: 1; transform: translate(50%, -50%) scale(1); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+}
+
+@keyframes sf-fx-botez {
+  0%   { opacity: 0; transform: translate(50%, -50%) scale(0.6) rotate(0deg); filter: drop-shadow(0 0 0 rgba(224, 36, 107, 0)); }
+  28%  { opacity: 1; transform: translate(50%, -50%) scale(1.12) rotate(-14deg); filter: drop-shadow(0 0 10px rgba(255, 72, 138, 0.92)); }
+  52%  { transform: translate(50%, -50%) scale(1.04) rotate(11deg); filter: drop-shadow(0 0 8px rgba(224, 36, 107, 0.8)); }
+  74%  { transform: translate(50%, -50%) scale(1.02) rotate(-6deg); }
+  88%  { transform: translate(50%, -50%) scale(1) rotate(3deg); }
+  100% { opacity: 1; transform: translate(50%, -50%) scale(1) rotate(0deg); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); }
+}
+
+.board.grade-fx-on .move-grade-overlay.fx-pop {
+  animation: sf-grade-pop 280ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+.board.grade-fx-on .move-grade-overlay.grade-brilliant,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-brilliant {
+  animation: sf-fx-brilliant 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.board.grade-fx-on .move-grade-overlay.grade-galaxy_brain,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-galaxy_brain {
+  animation: sf-fx-galaxy-brain 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.board.grade-fx-on .move-grade-overlay.grade-blorn,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-blorn,
+.board.grade-fx-on .move-grade-overlay.grade-double_blorn,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-double_blorn {
+  animation: sf-fx-blorn 520ms ease-out both;
+}
+.board.grade-fx-on .move-grade-overlay.grade-tricky,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-tricky {
+  animation: sf-fx-tricky 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.board.grade-fx-on .move-grade-overlay.grade-catastrophe,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-catastrophe,
+.board.grade-fx-on .move-grade-overlay.grade-reverse_uno,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-reverse_uno {
+  animation: sf-fx-ember 640ms ease-out both;
+}
+.board.grade-fx-on .move-grade-overlay.grade-swindle,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-swindle {
+  animation: sf-fx-swindle 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.board.grade-fx-on .move-grade-overlay.grade-botez_gambit,
+.board.grade-fx-on .move-grade-overlay.fx-pop.grade-botez_gambit {
+  animation: sf-fx-botez 620ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board.grade-fx-on .move-grade-overlay,
+  .board.grade-fx-on .move-grade-overlay.fx-pop {
+    animation: none !important;
+    transition: none !important;
+  }
+}

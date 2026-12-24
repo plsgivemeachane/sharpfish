@@ -1,11 +1,86 @@
 /* Background grading shares the review policy and never occupies the playing engine. */
 (function (root) {
   "use strict";
+  var STYLE_KEY = "sharpfish.gradingStyle";
+  var ELO_KEY = "sharpfish.targetElo";
   var specialMoves = true, enabled = false, current = null, analyzer = null, running = null, epoch = 0, failed = {};
+  var style = "spicy", targetElo = "engine";
+
+  function normalizeStyle(value) {
+    return value === "classic" || value === "expressive" || value === "spicy" ? value : "spicy";
+  }
+  function normalizeTargetElo(value) {
+    if (value === "engine" || value == null || value === "") return "engine";
+    var num = Number(value);
+    return (num === 800 || num === 1200 || num === 1600 || num === 2000) ? num : "engine";
+  }
   function remember(value) { try { root.localStorage.setItem("sharpfish-live-grading", value ? "1" : "0"); } catch (_) {} }
+  function rememberStyle(value) { try { root.localStorage.setItem(STYLE_KEY, value); } catch (_) {} }
+  function rememberTargetElo(value) { try { root.localStorage.setItem(ELO_KEY, String(value)); } catch (_) {} }
   function status(text) { if (root.SFAppHooks && root.SFAppHooks.onGradeStatus) root.SFAppHooks.onGradeStatus(text); }
   function valid(grade, record, index) {
     return root.SFAnalysis && root.SFAnalysis.isValidGrade(grade, record, index, root.STOCK_ENGINE_FILE, specialMoves);
+  }
+  function gradeSignature(grade) {
+    if (!grade) return "";
+    return [
+      grade.key || "",
+      grade.label || "",
+      grade.outcome || "",
+      grade.explanation || "",
+      Array.isArray(grade.spiceTags) ? grade.spiceTags.join(",") : "",
+      grade.style || "",
+      grade.targetElo != null ? String(grade.targetElo) : ""
+    ].join("|");
+  }
+  function deliver(patch, record, meta) {
+    var indices = Object.keys(patch || {});
+    if (!indices.length || !root.SFAppHooks) return;
+    if (typeof root.SFAppHooks.setGrades === "function") {
+      root.SFAppHooks.setGrades(patch, record.id, record.revision, meta || {});
+      return;
+    }
+    if (typeof root.SFAppHooks.setGrade === "function") {
+      indices.forEach(function (i) {
+        var ply = +i;
+        var itemMeta = Object.assign({}, meta || {}, {
+          isNew: meta && meta.newIndex === ply,
+          reclassified: !!(meta && (meta.reclassified || (meta.newIndex != null && meta.newIndex !== ply)))
+        });
+        root.SFAppHooks.setGrade(ply, patch[i], record.id, record.revision, itemMeta);
+      });
+    }
+  }
+  function reclassifyCurrent(newIndex) {
+    if (!current || !current.grades || !root.SFAnalysis || typeof root.SFAnalysis.reclassifyGame !== "function") {
+      var fallback = {};
+      if (newIndex != null && current && current.grades && current.grades[newIndex]) fallback[newIndex] = current.grades[newIndex];
+      return fallback;
+    }
+    var validMap = {}, beforeSig = {};
+    Object.keys(current.grades).forEach(function (i) {
+      var ply = +i;
+      if (valid(current.grades[i], current, ply)) {
+        validMap[i] = current.grades[i];
+        beforeSig[i] = gradeSignature(current.grades[i]);
+      }
+    });
+    if (!Object.keys(validMap).length) return {};
+    var reclassified = root.SFAnalysis.reclassifyGame(current, validMap, {
+      style: style,
+      targetElo: targetElo,
+      specialMoves: specialMoves
+    });
+    var patch = {};
+    Object.keys(reclassified || {}).forEach(function (i) {
+      var nextGrade = reclassified[i];
+      if (!nextGrade) return;
+      current.grades[i] = nextGrade;
+      if (+i === newIndex || gradeSignature(nextGrade) !== beforeSig[i]) {
+        patch[i] = nextGrade;
+      }
+    });
+    return patch;
   }
   function interrupt() {
     epoch++;
@@ -13,7 +88,7 @@
     analyzer = null; running = null;
   }
   function drain() {
-    if (running || !enabled || !current || !root.SFAnalysis || !root.STOCK_ENGINE_FILE || !root.SFAnalysis.supportsRecord(current)) return;
+    if (running || !enabled || !current || !root.SFAnalysis || !root.SFAnalysis.engineForRecord(current) || !root.SFAnalysis.supportsRecord(current)) return;
     var record = current;
     var index = -1, retry = -1, unavailable = 0;
     for (var i = record.moves.length - 1; i >= 0; i--) {
@@ -26,20 +101,28 @@
     if (index < 0) index = retry;
     if (index < 0) {
       var incompatible = Object.keys(record.grades || {}).filter(function (i) { return valid(record.grades[i], record, +i) && record.grades[i].unavailable; }).length;
-      status(unavailable ? unavailable + (unavailable === 1 ? " move" : " moves") + " could not be graded after retrying. Toggle grading to retry." : incompatible ? "Moves graded; " + incompatible + " unavailable in ordinary chess." : "Moves graded"); return;
+      status(unavailable ? unavailable + (unavailable === 1 ? " move" : " moves") + " could not be graded after retrying. Toggle grading to retry." : incompatible ? "Moves graded; " + incompatible + " unavailable" + (root.SFAnalysis.variantRules(record) ? "." : " in ordinary chess.") : "Moves graded"); return;
     }
-    if (!analyzer) analyzer = new root.SFAnalysis.Analyzer(root.STOCK_ENGINE_FILE);
+    if (!analyzer) analyzer = root.SFAnalysis.createAnalyzer(record);
     var job = { epoch: epoch, id: record.id, index: index, key: root.SFAnalysis.historyKey(record, index + 1) };
+    var moveMeta = record.moveMeta && record.moveMeta[index] ? record.moveMeta[index] : null;
     running = job; status((failed[job.key] ? "Retrying move " : "Grading move ") + (index + 1) + "…");
-    analyzer.grade(record, index, { specialMoves: specialMoves }).then(async function (grade) {
+    analyzer.grade(record, index, {
+      specialMoves: specialMoves,
+      style: style,
+      targetElo: targetElo,
+      moveMeta: moveMeta
+    }).then(async function (grade) {
       if (!enabled || epoch !== job.epoch || !current || current.id !== job.id || root.SFAnalysis.historyKey(current, index + 1) !== job.key) return;
-      current.grades = current.grades || {}; current.grades[index] = grade;
+      current.grades = current.grades || {};
+      current.grades[index] = grade;
       delete failed[job.key];
-      var patch = {}; patch[index] = grade;
+      var patch = reclassifyCurrent(index);
+      if (!patch[index]) patch[index] = current.grades[index];
       try { await root.SFHistory.updateGrades(current.id, current.revision, patch); }
       catch (_) { status("Grade ready; local saving failed."); }
-      if (epoch === job.epoch && current && current.id === job.id && root.SFAnalysis.historyKey(current, index + 1) === job.key && root.SFAppHooks && root.SFAppHooks.setGrade) {
-        root.SFAppHooks.setGrade(index, grade, current.id, current.revision);
+      if (epoch === job.epoch && current && current.id === job.id && root.SFAnalysis.historyKey(current, index + 1) === job.key) {
+        deliver(patch, current, { newIndex: index });
       }
     }).catch(function (error) {
       if (job.epoch !== epoch) return;
@@ -65,19 +148,72 @@
     // A newer move can be saved before the previous grade's write completes.
     // Deliver retained grades to that revision too, or the UI stays blank even
     // though drain correctly sees a completed grade in its own copy.
-    carriedIndices.forEach(function (i) {
-      if (root.SFAppHooks && root.SFAppHooks.setGrade) root.SFAppHooks.setGrade(+i, carried[i], record.id, record.revision);
-    });
-    if (carriedIndices.length) root.SFHistory.updateGrades(record.id, record.revision, carried).catch(function () { status("Grade ready; local saving failed."); });
+    if (carriedIndices.length) {
+      deliver(carried, record, { carried: true });
+      root.SFHistory.updateGrades(record.id, record.revision, carried).catch(function () { status("Grade ready; local saving failed."); });
+    }
     drain();
   }
-  root.SFLive = {
-    init: function () { try { enabled = root.localStorage.getItem("sharpfish-live-grading") === "1"; specialMoves = root.localStorage.getItem("sharpfish-special-grading") !== "0"; } catch (_) {} return enabled; },
+  function setOptions(opts) {
+    opts = opts || {};
+    var changed = false;
+    if (opts.style !== undefined) {
+      var nextStyle = normalizeStyle(opts.style);
+      if (nextStyle !== style) changed = true;
+      style = nextStyle;
+      rememberStyle(style);
+    }
+    if (opts.targetElo !== undefined) {
+      var nextElo = normalizeTargetElo(opts.targetElo);
+      if (nextElo !== targetElo) changed = true;
+      targetElo = nextElo;
+      rememberTargetElo(targetElo);
+    }
+    if (opts.specialMoves !== undefined) {
+      var nextSpecial = !!opts.specialMoves;
+      if (nextSpecial !== specialMoves) {
+        specialMoves = nextSpecial;
+        try { root.localStorage.setItem("sharpfish-special-grading", specialMoves ? "1" : "0"); } catch (_) {}
+        interrupt();
+        failed = {};
+        drain();
+        return { style: style, targetElo: targetElo, specialMoves: specialMoves };
+      }
+    }
+    if (changed && current && current.grades) {
+      var patch = reclassifyCurrent(null);
+      if (Object.keys(patch).length) {
+        deliver(patch, current, { reclassified: true });
+        if (root.SFHistory && root.SFHistory.updateGrades) {
+          root.SFHistory.updateGrades(current.id, current.revision, patch).catch(function () { status("Grade ready; local saving failed."); });
+        }
+      }
+    }
+    return { style: style, targetElo: targetElo, specialMoves: specialMoves };
+  }
+  var api = {
+    init: function (opts) {
+      try {
+        enabled = root.localStorage.getItem("sharpfish-live-grading") === "1";
+        specialMoves = root.localStorage.getItem("sharpfish-special-grading") !== "0";
+        style = normalizeStyle(root.localStorage.getItem(STYLE_KEY));
+        targetElo = normalizeTargetElo(root.localStorage.getItem(ELO_KEY));
+      } catch (_) {}
+      if (opts && opts.style !== undefined) style = normalizeStyle(opts.style);
+      if (opts && opts.targetElo !== undefined) targetElo = normalizeTargetElo(opts.targetElo);
+      return enabled;
+    },
     enabled: function () { return enabled; },
     specialMoves: function () { return specialMoves; },
+    style: function () { return style; },
+    targetElo: function () { return targetElo; },
+    options: function () { return { style: style, targetElo: targetElo, specialMoves: specialMoves }; },
+    setOptions: setOptions,
     setSpecialMoves: function (value) { specialMoves = !!value; try { root.localStorage.setItem("sharpfish-special-grading", specialMoves ? "1" : "0"); } catch (_) {} interrupt(); failed = {}; drain(); },
     toggle: function (value) { enabled = !!value; remember(enabled); failed = {}; if (!enabled) { interrupt(); status(""); } else drain(); return enabled; },
     schedule: schedule,
     cancel: function () { interrupt(); current = null; failed = {}; status(""); }
   };
+  root.SFLive = api;
+  root.SFLiveAnalysis = api;
 })(typeof self === "object" ? self : window);
