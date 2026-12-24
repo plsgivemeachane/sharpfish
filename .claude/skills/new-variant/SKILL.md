@@ -25,7 +25,17 @@ in one line before starting.
    with no allowed move (in check, or at all), say so in the final message
    and offer an exemption. Don't add one silently. (The alternating-colors
    variant lifts its rule in check because the user asked for that.)
-5. Commit on the variant branch when it works. Don't push. The remote is
+5. **Classify every new variant: who do its rules bind?** This decides what
+   grades the games, so settle it before coding (ask only if the request is
+   unclear):
+   - **Only the bot** ("Stockfish but X"): stock Stockfish evaluates and grades.
+     Register with `--rules bot`. Rules 1 and 2 apply.
+   - **Both players** (new pieces, drops, new win conditions, changed captures):
+     the variant's **own engine** evaluates and grades, with only the nine
+     Objective grades. Register with `--rules both`, and rules 1 and 2 do not
+     apply. Follow the `both` checklist in `AGENTS.md`, "Add a new variant".
+     The variant is not finished while its moves show "Unavailable".
+6. Commit on the variant branch when it works. Don't push. The remote is
    upstream `nmrugg/stockfish.js`.
 
 ## Steps
@@ -148,7 +158,8 @@ build output if git shows it. Don't push.
 
 ### 8. Report
 
-Tell the user: the branch name, what the engine does now, how it was tested
+Tell the user: the branch name, who the rules bind and so which engine grades
+it (standing rule 5), what the engine does now, how it was tested
 (`selfplay.js` results for both colors, edge cases), anything you couldn't do
 (e.g. no-move situations, rule 4), and how to play it: `python3 serve.py
 --build`.
