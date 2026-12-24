@@ -1,9 +1,10 @@
 "use strict";
 
-// Ratings, titles and avatars beside the player names on the analysis board.
+// Names, ratings, titles and avatars of the two players on the analysis board.
 //
 // Each comes from, in order:
-//   1. a value the user set with the edit button (kept per saved game),
+//   1. a value the user set with the edit button (kept per saved game;
+//      a scratch board's last until the page closes),
 //   2. the PGN tags ([WhiteElo], [WhiteTitle], [WhiteAvatar] / [WhiteImage]),
 //   3. for Chess.com games, the player's public Chess.com profile (avatar and title),
 // and otherwise the plain colored dot.
@@ -15,32 +16,51 @@
   var MISS_TTL = 24 * 3600 * 1000;
   // Names the site writes itself; they are not real accounts.
   var PLACEHOLDER_NAMES = /^(white|black|you|friend|\?|stockfish.*)$/i;
+  var MAX_NAME = 40;
+  var IMAGE_SIZE = 96;
   var pending = {};
+  var scratchOverrides = {};
+  var parsedOverrides = { raw: null, value: {} };
 
   function storage(key, value) {
     try {
       if (value === undefined) return JSON.parse(localStorage.getItem(key) || "null");
       localStorage.setItem(key, JSON.stringify(value));
+      return true;
     } catch (_) { return null; }
   }
 
   function recordKey(rec) { return rec && rec.id ? String(rec.id) : "scratch"; }
 
+  // Read on every render, and pictures make it large, so parse only on change.
+  function savedOverrides() {
+    var raw = null;
+    try { raw = localStorage.getItem(OVERRIDES_KEY); } catch (_) {}
+    if (raw !== parsedOverrides.raw) parsedOverrides = { raw: raw, value: storage(OVERRIDES_KEY) || {} };
+    return parsedOverrides.value;
+  }
+  // Scratch-board ids start over on every visit, so theirs are never stored.
   function overridesFor(rec) {
-    var all = storage(OVERRIDES_KEY) || {};
-    return all[recordKey(rec)] || {};
+    return (!rec || rec.isScratch ? scratchOverrides : savedOverrides())[recordKey(rec)] || {};
   }
 
+  // False when the browser has no room left for it.
   function setOverride(rec, color, value) {
-    var all = storage(OVERRIDES_KEY) || {}, key = recordKey(rec);
-    var entry = all[key] || {};
-    if (value && (value.elo || value.title)) entry[color] = value;
+    var scratch = !rec || rec.isScratch, key = recordKey(rec);
+    var all = Object.assign({}, scratch ? scratchOverrides : savedOverrides());
+    var entry = Object.assign({}, all[key]);
+    if (Object.keys(value).some(function (k) { return value[k] !== undefined; })) entry[color] = value;
     else delete entry[color];
     if (Object.keys(entry).length) all[key] = entry;
     else delete all[key];
-    storage(OVERRIDES_KEY, all);
+    if (scratch) { scratchOverrides = all; return true; }
+    return storage(OVERRIDES_KEY, all) === true;
   }
 
+  function validName(value) {
+    var name = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+    return name ? Array.from(name).slice(0, MAX_NAME).join("") : null;
+  }
   function validElo(value) {
     var n = Number(String(value == null ? "" : value).trim());
     return Number.isInteger(n) && n >= 100 && n <= 3500 ? n : null;
@@ -49,7 +69,11 @@
     var t = String(value || "").trim().toUpperCase();
     return TITLES.indexOf(t) >= 0 ? t : null;
   }
+  var DATA_IMAGE = /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
   function validImage(value) {
+    return DATA_IMAGE.test(value) ? value : webImage(value);
+  }
+  function webImage(value) {
     try {
       var url = new URL(String(value || "").trim());
       return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
@@ -66,11 +90,15 @@
     var headers = rec && rec.headers || {};
     var side = color === "w" ? "White" : "Black";
     var override = overridesFor(rec)[color] || {};
+    var hidden = override.image === "none";
     return {
-      name: headers[side] || "",
+      name: validName(override.name) || headers[side] || "",
+      // The name to look up on Chess.com, whatever the user renamed it to.
+      account: headers[side] || "",
+      imageHidden: hidden,
       elo: validElo(override.elo) || validElo(headers[side + "Elo"]),
       title: validTitle(override.title) || validTitle(headers[side + "Title"]),
-      image: validImage(headers[side + "Avatar"]) || validImage(headers[side + "Image"]),
+      image: hidden ? null : validImage(override.image) || validImage(headers[side + "Avatar"]) || validImage(headers[side + "Image"]),
       chessCom: isChessCom(headers)
     };
   }
@@ -139,6 +167,30 @@
     img.src = url;
   }
 
+  function loadImage(url) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.referrerPolicy = "no-referrer";
+      img.onload = function () { resolve(img); };
+      img.onerror = reject;
+      img.src = url;
+    });
+  }
+  // Center-crop a chosen file to a small square, so it fits in localStorage.
+  function shrinkImage(file) {
+    var url = URL.createObjectURL(file);
+    return loadImage(url).then(function (img) {
+      var side = Math.min(img.naturalWidth, img.naturalHeight), canvas = document.createElement("canvas");
+      if (!side) throw new Error("Empty image");
+      canvas.width = canvas.height = IMAGE_SIZE;
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, IMAGE_SIZE, IMAGE_SIZE);
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, IMAGE_SIZE, IMAGE_SIZE);
+      return canvas.toDataURL("image/jpeg", 0.85);
+    }).finally(function () { URL.revokeObjectURL(url); });
+  }
+
   function closeForms() {
     document.querySelectorAll(".player-meta-form").forEach(function (form) {
       var owner = document.getElementById(form.dataset.for);
@@ -158,6 +210,12 @@
     form.dataset.for = tag.id;
     form.autocomplete = "off";
     form.noValidate = true;
+    var override = overridesFor(rec)[color] || {};
+    var nameInput = document.createElement("input");
+    nameInput.type = "text"; nameInput.maxLength = MAX_NAME; nameInput.className = "player-meta-name";
+    nameInput.placeholder = info.account || side;
+    nameInput.setAttribute("aria-label", side + " name");
+    nameInput.value = info.name;
     var select = document.createElement("select");
     select.setAttribute("aria-label", side + " title");
     [""].concat(TITLES).forEach(function (t) {
@@ -177,7 +235,58 @@
     cancel.type = "button"; cancel.className = "btn"; cancel.textContent = "Cancel";
     var error = document.createElement("span");
     error.className = "player-meta-error"; error.setAttribute("role", "status");
-    form.append(select, input, save, cancel, error);
+
+    // Picture: `image` is the pending override ("none" hides the game's own one).
+    var shown = tag.querySelector(".tag-avatar"), image = override.image;
+    var original = override.image ? null : shown && shown.dataset.src;
+    var preview = document.createElement("img");
+    preview.className = "player-meta-preview"; preview.alt = "";
+    preview.referrerPolicy = "no-referrer";
+    var file = document.createElement("input");
+    file.type = "file"; file.accept = "image/*"; file.hidden = true;
+    file.setAttribute("aria-label", side + " picture file");
+    var upload = document.createElement("button");
+    upload.type = "button"; upload.className = "btn"; upload.textContent = "Upload picture";
+    upload.onclick = function () { file.click(); };
+    var link = document.createElement("input");
+    link.type = "url"; link.className = "player-meta-link"; link.placeholder = "or paste an image link";
+    link.setAttribute("aria-label", side + " picture link");
+    link.value = webImage(override.image) || "";
+    var reset = document.createElement("button");
+    reset.type = "button"; reset.className = "btn";
+    function showPicture() {
+      var src = image === "none" ? null : image || original;
+      preview.hidden = !src;
+      if (src) preview.src = src; else preview.removeAttribute("src");
+      reset.hidden = !image && !original;
+      reset.textContent = image === "none" ? "Restore picture" : "Remove picture";
+    }
+    preview.onerror = function () { preview.hidden = true; };
+    reset.onclick = function () {
+      // Removing your own picture brings back the game's; removing that hides it.
+      image = image ? undefined : "none";
+      link.value = ""; error.textContent = "";
+      showPicture();
+      if (reset.hidden) upload.focus();
+    };
+    file.onchange = function () {
+      var chosen = file.files[0];
+      file.value = "";
+      if (!chosen) return;
+      error.textContent = "";
+      shrinkImage(chosen).then(function (data) { image = data; link.value = ""; showPicture(); }, function () {
+        error.textContent = "That file isn't a picture this browser can read.";
+      });
+    };
+    showPicture();
+
+    function row() {
+      var div = document.createElement("div");
+      div.className = "player-meta-row";
+      div.append.apply(div, arguments);
+      return div;
+    }
+    form.append(row(nameInput, select, input), row(preview, upload, file, link, reset), row(save, cancel), error);
     cancel.onclick = function () { closeForms(); tag.querySelector(".tag-edit").focus(); };
     form.addEventListener("keydown", function (event) {
       if (event.key === "Escape") { event.preventDefault(); cancel.onclick(); }
@@ -186,15 +295,31 @@
       event.preventDefault();
       var raw = input.value.trim(), elo = raw ? validElo(raw) : null;
       if (raw && !elo) { error.textContent = "Rating must be a whole number from 100 to 3500."; input.focus(); return; }
-      setOverride(rec, color, { elo: elo || undefined, title: select.value || undefined });
-      closeForms();
-      tag.dataset.metaKey = "";
-      if (onChange) onChange();
-      tag.querySelector(".tag-edit").focus();
+      var typed = link.value.trim(), url = typed && webImage(typed);
+      if (typed && !url) { error.textContent = "The picture link must start with http:// or https://."; link.focus(); return; }
+      save.disabled = true;
+      (url && url !== override.image ? loadImage(url) : Promise.resolve()).then(function () {
+        if (!form.isConnected) return;
+        var name = validName(nameInput.value);
+        var saved = setOverride(rec, color, {
+          name: name && name !== info.account ? name : undefined,
+          elo: elo || undefined,
+          title: select.value || undefined,
+          image: url || image || undefined
+        });
+        if (!saved) { error.textContent = "This browser's storage is full, so nothing was saved."; return; }
+        closeForms();
+        tag.dataset.metaKey = "";
+        if (onChange) onChange();
+        tag.querySelector(".tag-edit").focus();
+      }, function () {
+        error.textContent = "That link didn't load as a picture. Try uploading it instead.";
+        link.focus();
+      }).finally(function () { save.disabled = false; });
     };
     tag.after(form);
     tag.querySelector(".tag-edit").setAttribute("aria-expanded", "true");
-    input.focus();
+    nameInput.focus();
   }
 
   // Decorate one player tag. Cheap to call on every render.
@@ -202,7 +327,7 @@
     if (!tag) return;
     var info = declared(rec, color);
     var nameEl = tag.querySelector(".tag-name");
-    var key = [recordKey(rec), color, info.name, info.elo, info.title, info.image, info.chessCom].join("|");
+    var key = [recordKey(rec), color, info.name, info.elo, info.title, info.image, info.imageHidden, info.chessCom].join("|");
     // Rating and edit button sit right after the name, whatever follows it.
     var rating = child(tag, "tag-rating", nameEl.nextSibling);
     var edit = child(tag, "tag-edit", rating.nextSibling);
@@ -213,8 +338,8 @@
       edit.setAttribute("aria-expanded", "false");
     }
     var sideName = color === "w" ? "White" : "Black";
-    edit.setAttribute("aria-label", "Set " + sideName + " rating and title");
-    edit.title = "Set " + sideName + " rating and title";
+    edit.setAttribute("aria-label", "Edit " + sideName + " name, picture, rating and title");
+    edit.title = "Edit " + sideName + " name, picture, rating and title";
     edit.onclick = function () { openForm(tag, rec, color, onChange); };
     if (tag.dataset.metaKey === key) return;
     tag.dataset.metaKey = key;
@@ -227,23 +352,31 @@
     rating.textContent = info.elo ? "(" + info.elo + ")" : "";
     setAvatar(tag, info.image);
 
-    var named = info.name && !PLACEHOLDER_NAMES.test(info.name.trim());
-    if (info.chessCom && named && (!info.image || !info.title)) {
-      chessComProfile(info.name).then(function (profile) {
+    var named = info.account && !PLACEHOLDER_NAMES.test(info.account.trim());
+    var wantsImage = !info.image && !info.imageHidden;
+    if (info.chessCom && named && (wantsImage || !info.title)) {
+      chessComProfile(info.account).then(function (profile) {
         if (!profile || tag.dataset.metaKey !== key) return;
-        if (!info.image && profile.avatar) setAvatar(tag, profile.avatar);
+        if (wantsImage && profile.avatar) setAvatar(tag, profile.avatar);
         if (!info.title && profile.title) { title.textContent = profile.title; title.hidden = false; }
       });
     }
   }
 
-  // Header values the user set, for the exported PGN.
+  // Header values the user set, for the exported PGN. Null drops the game's own
+  // tag: a hidden picture, or an uploaded one, which is too long for a PGN tag.
   function exportHeaders(rec) {
     var out = {}, overrides = overridesFor(rec);
     ["w", "b"].forEach(function (color) {
       var side = color === "w" ? "White" : "Black", value = overrides[color] || {};
+      if (validName(value.name)) out[side] = validName(value.name);
       if (validElo(value.elo)) out[side + "Elo"] = String(validElo(value.elo));
       if (validTitle(value.title)) out[side + "Title"] = validTitle(value.title);
+      ["Avatar", "Image"].forEach(function (tag) {
+        var own = rec && rec.headers && rec.headers[side + tag];
+        if (own && (value.image || DATA_IMAGE.test(own))) out[side + tag] = null;
+      });
+      if (webImage(value.image)) out[side + "Avatar"] = webImage(value.image);
     });
     return out;
   }

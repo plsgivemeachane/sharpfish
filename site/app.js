@@ -7,6 +7,49 @@
 "use strict";
 
 var BADGE_ROOT = (window.SHARPFISH_VARIANT || {}).badgePath || "badges/";
+var GRADE_FX_KEY = "sharpfish.gradeFx";
+
+function escHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+function gradeKeyOf(grade) {
+  if (!grade) return "";
+  if (grade.key) return String(grade.key).toLowerCase();
+  var label = String(grade.label || grade.objectiveLabel || "").trim();
+  if (window.SFAnalysis && window.SFAnalysis.GRADE_META) {
+    var keys = Object.keys(window.SFAnalysis.GRADE_META);
+    for (var i = 0; i < keys.length; i++) {
+      if (window.SFAnalysis.GRADE_META[keys[i]].label === label) return keys[i];
+    }
+  }
+  return label.toLowerCase().replace(/[^a-z]+/g, "_").replace(/^_|_$/g, "");
+}
+function gradeTitleOf(grade) {
+  if (!grade) return "";
+  var label = grade.label || grade.objectiveLabel || "";
+  return label + (grade.explanation ? " — " + grade.explanation : "");
+}
+function outcomeClassOf(outcome) {
+  if (outcome === "Sprung!") return "outcome-sprung";
+  if (outcome === "Got away with it") return "outcome-escaped";
+  if (outcome === "Punished") return "outcome-punished";
+  if (outcome === "Sidestepped") return "outcome-sidestepped";
+  if (outcome === "Missed punishment") return "outcome-missed";
+  return "";
+}
+function readGradeFx() {
+  try {
+    var v = localStorage.getItem(GRADE_FX_KEY);
+    return v !== "false" && v !== "0";
+  } catch (_) { return true; }
+}
+function writeGradeFx(value) {
+  try { localStorage.setItem(GRADE_FX_KEY, value ? "true" : "false"); } catch (_) {}
+}
 
 // ---------------------------------------------------------------- Engine
 // Avatar next to your name: a drawn person. The engine's avatar comes from
@@ -25,11 +68,44 @@ function setTag(el, who, engineName, selectedBot) {
   tagState.set(el, key);
   var avatarClass = who === "you" ? "avatar-you" : displayBot.id === "stockfish" ? "avatar-engine" : "avatar-bot";
   el.innerHTML = '<span class="avatar ' + avatarClass + '"></span><span class="tag-name"></span>' +
-    '<span class="tag-rating"></span>';
+    '<span class="tag-rating"></span><span class="tag-material"></span>';
   if (who === "you") el.firstChild.innerHTML = YOU_AVATAR;
   else el.firstChild.appendChild(avatarImg(displayBot));
   el.children[1].textContent = name;
   el.children[2].textContent = rating ? "(" + rating + ")" : "";
+}
+
+function renderMaterial(board, flipped) {
+  if (!window.SFAnalysis || !SFAnalysis.materialSummary) return;
+  var startBoard = game.boards && game.boards[0] && game.boards[0].board || null;
+  var mat = SFAnalysis.materialSummary(board, startBoard);
+  function fill(tagId, side) {
+    var host = $(tagId);
+    if (!host) return;
+    var el = host.querySelector(".tag-material");
+    if (!el) return;
+    var caps = mat.captured[side] || [], adv = mat.advantage[side] || 0;
+    var key = caps.join("") + "|" + adv;
+    if (el.dataset.matKey === key) return;
+    el.dataset.matKey = key;
+    if (!caps.length && !adv) { el.innerHTML = ""; el.removeAttribute("aria-label"); return; }
+    var html = "", prev = null;
+    for (var i = 0; i < caps.length; i++) {
+      var pc = caps[i], type = pc.toUpperCase();
+      if (type !== prev) {
+        if (prev !== null) html += "</span>";
+        html += '<span class="mat-group">';
+        prev = type;
+      }
+      html += '<img class="mat-piece" src="' + pieceImg(pc) + '" alt="" aria-hidden="true">';
+    }
+    if (prev !== null) html += "</span>";
+    if (adv > 0) html += '<span class="mat-diff">+' + adv + "</span>";
+    el.innerHTML = html;
+    el.setAttribute("aria-label", (adv > 0 ? "Up " + adv + " material" : "Material even"));
+  }
+  fill("tag-top", flipped ? "w" : "b");
+  fill("tag-bottom", flipped ? "b" : "w");
 }
 
 function avatarImg(b) {
@@ -138,6 +214,7 @@ var engineName = "Stockfish";
 var game = {
   moves: [],        // UCI moves from the start position
   san: [],          // matching SAN strings
+  moveMeta: [],     // per-ply timing & premove metadata: { movetimeMs, clockRemainingMs, wasPremove }
   repKeys: [],      // position keys, for threefold repetition
   playerColor: "w",
   flipped: false,
@@ -153,19 +230,28 @@ var pos = null;     // { fen, board, turn, legal: [uci], inCheck }
 var selected = null;
 var thinking = false;
 var premoves = []; // queued UCI moves, checked against engine legality one at a time
+var turnStartedAt = 0;
+var gradeFxEnabled = readGradeFx();
+var pendingFxPopPly = null;
+var playedGradeAudio = Object.create(null);
 
 var $ = function (id) { return document.getElementById(id); };
 var boardEl = $("board");
 
 function variantInfo() {
   var v = window.SHARPFISH_VARIANT || {};
-  return { slug: v.slug || "classic", title: v.title || "Classic", path: v.path || location.pathname, supported: v.supported !== false, analysisMode: v.analysisMode };
+  return { slug: v.slug || window.SHARPFISH_RULES || "classic", title: v.title || "Classic", path: v.path || location.pathname, supported: v.supported !== false, analysisMode: v.analysisMode };
 }
+// Set on variants whose own engine drives the eval bar and grades (Antichess,
+// Crazyhouse); null where stock Stockfish does.
+function analysisRules() { return window.SFAnalysis ? SFAnalysis.variantRules({ variant: variantInfo() }) : null; }
 function historyRecord() {
   if (!game.historyId) return null;
   return {
     id: game.historyId, createdAt: game.historyCreatedAt, updatedAt: Date.now(), revision: game.historyRevision,
-    variant: variantInfo(), startFen: null, moves: game.moves.slice(), san: game.san.slice(), boards: game.boards.map(function (b) {
+    variant: variantInfo(), startFen: null, moves: game.moves.slice(), san: game.san.slice(),
+    moveMeta: (game.moveMeta || []).map(function (m) { return m ? Object.assign({}, m) : null; }),
+    boards: game.boards.map(function (b) {
       return Object.assign({}, b);
     }), headers: {
       White: game.botMatch ? game.matchBots.w.name : game.playerColor === "w" ? "You" : bot.name,
@@ -194,10 +280,36 @@ function updateHistoryLinks() {
   var href = game.historyId ? "analysis.html?game=" + encodeURIComponent(game.historyId) : "analysis.html";
   ["history-link", "analyze-link"].forEach(function (id) { var el = $(id); if (el) el.href = href; });
 }
-window.SFAppHooks.setGrade = function (index, grade, id, revision) {
-  if (id !== game.historyId || revision !== game.historyRevision || index >= game.moves.length) return;
-  game.grades[index] = grade;
-  render();
+function applyIncomingGrades(patch, id, revision, meta) {
+  if (id !== game.historyId || revision !== game.historyRevision) return;
+  meta = meta || {};
+  var newIdx = meta.newIndex;
+  var applied = false;
+  Object.keys(patch || {}).forEach(function (k) {
+    var idx = Number(k), grade = patch[k];
+    if (!Number.isInteger(idx) || idx < 0 || idx >= game.moves.length || !grade) return;
+    game.grades[idx] = grade;
+    applied = true;
+    var isFresh = !meta.reclassified && !meta.carried && (newIdx == null || idx === newIdx);
+    if (isFresh && !grade.unavailable) {
+      var gradeSeenKey = id + ":" + idx + ":" + (grade.historyKey || idx);
+      if (!playedGradeAudio[gradeSeenKey]) {
+        playedGradeAudio[gradeSeenKey] = true;
+        if (idx === shownPly() - 1) pendingFxPopPly = idx;
+        if (game.view === null && window.SFSound && typeof window.SFSound.playGrade === "function") {
+          window.SFSound.playGrade(gradeKeyOf(grade));
+        }
+      }
+    }
+  });
+  if (applied) render();
+}
+window.SFAppHooks.setGrade = function (index, grade, id, revision, meta) {
+  var patch = {}; patch[index] = grade;
+  applyIncomingGrades(patch, id, revision, Object.assign({ newIndex: meta && meta.reclassified ? null : index }, meta || {}));
+};
+window.SFAppHooks.setGrades = function (patch, id, revision, meta) {
+  applyIncomingGrades(patch, id, revision, meta);
 };
 window.SFAppHooks.onGradeError = function () { $("grade-status").textContent = "Some moves need another analysis attempt. Toggle grading to retry."; };
 window.SFAppHooks.onGradeStatus = function (text) { $("grade-status").textContent = text; };
@@ -330,14 +442,16 @@ function analyse() {
       if (!m) return;
       var depth = (l.match(/ depth (\d+)/) || [])[1];
       var n = Number(m[2]);
-      var title = "Stock Stockfish · depth " + depth;
+      var rules = analysisRules();
+      var title = (rules ? rules.title + " engine" : "Stock Stockfish") + " · depth " + depth;
       if (m[1] === "mate") {
         // "mate 0" = the side to move is already mated
         var whiteWins = n === 0 ? turn === "b" : (n > 0) === (turn === "w");
         setEvalBar(whiteWins ? 1 : 0, n === 0 ? "#" : "M" + Math.abs(n), title);
       } else {
-        var cp = turn === "w" ? n : -n;
-        setEvalBar(winShare(cp), (Math.abs(cp) / 100).toFixed(1), title + " · " + formatScore(l, turn));
+        // Variant engines score on their own scale; show ordinary-chess centipawns.
+        var cp = (turn === "w" ? n : -n) * (rules ? rules.scale : 1);
+        setEvalBar(winShare(cp), (Math.abs(cp) / 100).toFixed(1), title + " · " + (rules ? (cp >= 0 ? "+" : "") + (cp / 100).toFixed(2) : formatScore(l, turn)));
       }
     }
   ).then(function () { if (evalKey === key) evalRunning = false; });
@@ -373,11 +487,16 @@ function viewPly(ply) {
 }
 function shownPly() { return game.view === null ? game.boards.length - 1 : game.view; }
 
-function playMove(uci) {
+function playMove(uci, opts) {
+  opts = opts || {};
+  var wasPremove = !!opts.wasPremove;
+  var movetimeMs = wasPremove ? 0 : (turnStartedAt > 0 ? Math.max(0, Math.round(performance.now() - turnStartedAt)) : null);
+  var clockRemainingMs = null;
   $("promo").hidden = true;
   if (!game.botMatch && pos.turn === game.playerColor) { // your move stops your clock
     var timed = !!clock.since;
     stopClock();
+    if (clock.base > 0) clockRemainingMs = Math.max(0, Math.round(clock.left));
     if (timed) clock.left += clock.inc;
   }
   var token = game.token;
@@ -385,6 +504,7 @@ function playMove(uci) {
   if (pos.turn === game.playerColor) shapes = []; // your move clears your arrows
   game.san.push(toSan(pos, uci));
   game.moves.push(uci);
+  game.moveMeta.push({ movetimeMs: movetimeMs, clockRemainingMs: clockRemainingMs, wasPremove: wasPremove });
   if (!drag) selected = null;
   pos = Object.assign({}, pos, { lastMove: uci, pending: true });
   render();
@@ -401,8 +521,9 @@ function playMove(uci) {
     else if (next.inCheck) game.san[i] += "+";
 
     checkGameOver();
-    if (window.SFSound && game.view === null) SFSound.move(before, uci, next, !!game.over);
+    if (window.SFSound && game.view === null) SFSound.move(before, uci, next, !!game.over, !game.botMatch && before.turn !== game.playerColor);
     persistGame();
+    turnStartedAt = performance.now();
     if (game.over) clearPremoves();
     if (runPremove()) return;
     render();
@@ -496,9 +617,12 @@ function newGame(color, botMatch, silent) {
   pos = null;
   if (thinking) engine.stop();
   thinking = false;
-  game.moves = []; game.san = []; game.over = null;
+  game.moves = []; game.san = []; game.moveMeta = []; game.over = null;
   game.botProfiles = [];
   game.historyId = null; game.historyCreatedAt = null; game.historyRevision = 0; game.grades = {};
+  playedGradeAudio = Object.create(null);
+  pendingFxPopPly = null;
+  turnStartedAt = 0;
   updateHistoryLinks();
   if (window.SFLive) window.SFLive.cancel();
   updateHistoryLinks();
@@ -516,6 +640,7 @@ function newGame(color, botMatch, silent) {
     pos = p;
     game.repKeys = [p.repKey];
     game.boards = [snapshot(p, null)];
+    turnStartedAt = performance.now();
     render();
     if (window.SFSound && !silent) SFSound.play("start");
     maybeEngineTurn();
@@ -533,11 +658,16 @@ function takeBack() {
   thinking = false;
   // Undo back to the last position where it is the player's turn.
   do {
-    game.moves.pop(); game.san.pop(); game.repKeys.pop();
+    game.moves.pop(); game.san.pop(); game.moveMeta.pop(); game.repKeys.pop();
   } while (game.moves.length && (game.moves.length % 2 === 0 ? "w" : "b") !== game.playerColor);
   // If that leaves the engine to move (playing Black, all undone), it moves again below.
   game.boards.length = game.moves.length + 1;
   Object.keys(game.grades).forEach(function (k) { if (Number(k) >= game.moves.length) delete game.grades[k]; });
+  Object.keys(playedGradeAudio).forEach(function (k) {
+    var parts = k.split(":");
+    if (Number(parts[1]) >= game.moves.length) delete playedGradeAudio[k];
+  });
+  pendingFxPopPly = null;
   game.historyRevision++;
   game.view = null;
   game.over = null;
@@ -546,6 +676,7 @@ function takeBack() {
     if (token !== game.token) return;
     p.lastMove = game.moves[game.moves.length - 1];
     pos = p;
+    turnStartedAt = performance.now();
     render();
     if (window.SFSound) SFSound.play("move");
     persistGame();
@@ -689,6 +820,7 @@ function premoveMoves(from) {
 
 function queuePremove(uci) {
   premoves.push(uci);
+  if (window.SFSound) SFSound.play("premove");
   selected = null;
   noAnimSq = null;
   render();
@@ -698,7 +830,7 @@ function runPremove() {
   if (!premoves.length || !canMove()) return false;
   var uci = premoves.shift();
   if (pos.legal.indexOf(uci) < 0) { clearPremoves(); return false; }
-  playMove(uci);
+  playMove(uci, { wasPremove: true });
   return true;
 }
 
@@ -1071,6 +1203,12 @@ function render() {
   if (projecting) board = premoveBoard(board);
 
   var html = "", shownGradeKey = "";
+  var liveRecord = game.historyId ? historyRecord() : null;
+  var liveSpecial = window.SFLive ? SFLive.specialMoves() : true;
+  var moveIndex = shownPly() - 1;
+  var activeGrade = game.grades && game.grades[moveIndex];
+  var canShowBoardGrade = !projecting && !pos.pending && $("chk-grade").checked && activeGrade && !activeGrade.unavailable &&
+    window.SFAnalysis && window.SFAnalysis.isValidGrade(activeGrade, liveRecord, moveIndex, window.STOCK_ENGINE_FILE, liveSpecial);
   for (var row = 0; row < 8; row++) {
     for (var col = 0; col < 8; col++) {
       var file = flipped ? 7 - col : col;
@@ -1104,29 +1242,29 @@ function render() {
       if (pc) {
         html += '<img class="piece" draggable="false" src="' + pieceImg(pc) + '" alt="' + label + '">';
         if (guilty) html += '<span class="remorse-mark' + (ready ? ' ready' : '') + '" aria-hidden="true"></span>';
-        var moveIndex = shownPly() - 1;
         var displayedMove = last.length === 2 && last[1] === sq;
-        var grade = game.grades && game.grades[moveIndex];
-        var record = game.historyId ? historyRecord() : null;
-        var gradeVisible = !projecting && !pos.pending && displayedMove && $("chk-grade").checked && grade && !grade.unavailable &&
-          window.SFAnalysis && window.SFAnalysis.isValidGrade(grade, record, moveIndex, window.STOCK_ENGINE_FILE, window.SFLive ? SFLive.specialMoves() : true);
-        if (gradeVisible) {
-          var gradeKey = String(grade.label || grade.objectiveLabel || "").toLowerCase().replace(/[^a-z]+/g, "-");
+        if (canShowBoardGrade && displayedMove) {
+          var gradeKey = gradeKeyOf(activeGrade);
+          var gradeLabel = activeGrade.label || activeGrade.objectiveLabel || "";
+          var gradeTitle = gradeTitleOf(activeGrade);
+          var fxPop = pendingFxPopPly === moveIndex ? " fx-pop" : "";
           shownGradeKey = gradeKey;
-          html += '<img class="move-grade-overlay grade-' + gradeKey + '" src="' + BADGE_ROOT + gradeKey + '.png" alt="' +
-            grade.label + '" title="' + grade.label + '" aria-label="' + grade.label + '">';
+          html += '<img class="move-grade-overlay grade-' + escHtml(gradeKey) + fxPop + '" src="' + BADGE_ROOT + escHtml(gradeKey) + '.png" alt="' +
+            escHtml(gradeLabel) + '" title="' + escHtml(gradeTitle) + '" aria-label="' + escHtml(gradeLabel) + '">';
         }
       }
       if (queuedAt.length) html += '<span class="premove-order">' + queuedAt.join(",") + "</span>";
       html += "</div>";
     }
   }
+  pendingFxPopPly = null;
   html += '<svg id="shapes" class="shapes" viewBox="0 0 8 8" aria-hidden="true"></svg>';
   if (projecting || shownPremoves) { anims = []; noAnimSq = null; }
   else diffAnims(shownBoard, board);
   shownPremoves = projecting;
   shownBoard = board;
   boardEl.innerHTML = html;
+  boardEl.classList.toggle("grade-fx-on", gradeFxEnabled);
   if (shownGradeKey) boardEl.dataset.grade = shownGradeKey; else delete boardEl.dataset.grade;
   applyAnims();
   // The board DOM changes when the bot moves, but the user's pointer capture
@@ -1151,6 +1289,7 @@ function render() {
     setTag($("tag-top"), youTop ? "you" : "engine", engineName);
     setTag($("tag-bottom"), youTop ? "engine" : "you", engineName);
   }
+  renderMaterial(board, flipped);
 
   // Status line
   var status;
@@ -1174,6 +1313,7 @@ function render() {
   $("status").classList.toggle("reviewing", game.view !== null);
 
   renderMoves();
+  renderStreaks(flipped, liveRecord, liveSpecial);
   $("btn-undo").disabled = game.botMatch || clock.flagged || !game.moves.length;
   var ply = shownPly(), live = game.boards.length - 1;
   $("btn-first").disabled = $("btn-prev").disabled = ply <= 0;
@@ -1183,21 +1323,83 @@ function render() {
   analyse();
 }
 
+function liveBestStreak(side, record, special) {
+  if (!$("chk-grade").checked || !window.SFAnalysis || !record) return 0;
+  var limit = shownPly() - 1;
+  if (limit < 0) return 0;
+  function validAt(ply) {
+    var g = game.grades && game.grades[ply];
+    return window.SFAnalysis.isValidGrade(g, record, ply, window.STOCK_ENGINE_FILE, special) ? g : null;
+  }
+  var sidePlies = [];
+  for (var i = 0; i <= limit; i++) {
+    var b = game.boards[i];
+    var s = (b && b.turn) || (i % 2 === 0 ? "w" : "b");
+    if (s === side) sidePlies.push(i);
+  }
+  if (!sidePlies.length) return 0;
+  var end = sidePlies.length - 1;
+  if (!validAt(sidePlies[end]) && end > 0 && validAt(sidePlies[end - 1])) end--;
+  var streak = 0;
+  for (var k = end; k >= 0; k--) {
+    var g = validAt(sidePlies[k]);
+    if (!g || g.unavailable) break;
+    var isBest = g.objectiveKey === "best" || g.objectiveLabel === "Best" || g.key === "best";
+    if (!isBest) break;
+    streak++;
+  }
+  return streak;
+}
+function formatStreak(count) {
+  if (count >= 10) return { text: count + "\u00d7 Stockfish Mode!", cls: "streak-stockfish", tier: "stockfish" };
+  if (count >= 5) return { text: count + "\u00d7 Machine Mode", cls: "streak-machine", tier: "machine" };
+  if (count >= 3) return { text: count + "\u00d7 Streak", cls: "streak-warm", tier: "streak" };
+  return null;
+}
+function renderStreaks(flipped, record, special) {
+  function apply(el, count) {
+    if (!el) return;
+    var info = formatStreak(count);
+    el.className = "streak-pill" + (info ? " " + info.cls : "");
+    if (!info) {
+      el.hidden = true;
+      el.textContent = "";
+      delete el.dataset.tier;
+      delete el.dataset.streak;
+      el.removeAttribute("title");
+      return;
+    }
+    el.hidden = false;
+    el.textContent = info.text;
+    el.dataset.tier = info.tier;
+    el.dataset.streak = String(count);
+    el.title = count + " consecutive Best moves";
+  }
+  apply($("streak-top"), liveBestStreak(flipped ? "w" : "b", record, special));
+  apply($("streak-bottom"), liveBestStreak(flipped ? "b" : "w", record, special));
+}
+
 function renderMoves() {
   var body = $("moves");
   var rows = "";
   var cur = shownPly() - 1; // index into game.san of the move shown on the board
+  var record = game.historyId ? historyRecord() : null;
+  var special = window.SFLive ? SFLive.specialMoves() : true;
   function validLiveGrade(index) {
     var grade = game.grades && game.grades[index];
-    if (!$("chk-grade").checked || !window.SFAnalysis || !game.historyId) return null;
-    return window.SFAnalysis.isValidGrade(grade, historyRecord(), index, window.STOCK_ENGINE_FILE, window.SFLive ? SFLive.specialMoves() : true) ? grade : null;
+    if (!$("chk-grade").checked || !window.SFAnalysis || !record) return null;
+    return window.SFAnalysis.isValidGrade(grade, record, index, window.STOCK_ENGINE_FILE, special) ? grade : null;
   }
   function cell(j) {
     if (j >= game.san.length) return "<td></td>";
-    var grade = validLiveGrade(j), label = grade && (grade.label || grade.objectiveLabel), key = label && String(label).toLowerCase().replace(/[^a-z]+/g, "-");
-    var icon = label ? '<img class="move-grade-list-icon" src="' + BADGE_ROOT + key + '.png" alt="" aria-hidden="true">' : "";
-    var textGrade = grade && grade.unavailable ? ' <span class="move-grade" title="Unavailable in ordinary chess">Unavailable</span>' : label ? ' <span class="move-grade grade-' + key + '" title="' + label + '" aria-label="' + label + '">' + label + "</span>" : "";
-    return '<td data-ply="' + (j + 1) + '" class="' + (j === cur ? "current" : "") + '"><span class="move-grade-slot" title="' + (label || "Grade pending") + '">' + icon + '</span>' + game.san[j] + textGrade + "</td>";
+    var grade = validLiveGrade(j);
+    var label = grade && !grade.unavailable && (grade.label || grade.objectiveLabel);
+    var key = label ? gradeKeyOf(grade) : "";
+    var title = label ? gradeTitleOf(grade) : "";
+    var icon = label ? '<img class="move-grade-list-icon" src="' + BADGE_ROOT + escHtml(key) + '.png" alt="" aria-hidden="true">' : "";
+    var textGrade = grade && grade.unavailable ? ' <span class="move-grade" title="Unavailable">Unavailable</span>' : label ? ' <span class="move-grade grade-' + escHtml(key) + '" title="' + escHtml(title) + '" aria-label="' + escHtml(label) + '">' + escHtml(label) + "</span>" : "";
+    var outcome = grade && grade.outcome ? ' <span class="outcome-pill ' + escHtml(outcomeClassOf(grade.outcome)) + '" title="' + escHtml(grade.outcome) + '">' + escHtml(grade.outcome) + "</span>" : "";
+    return '<td data-ply="' + (j + 1) + '" class="' + (j === cur ? "current" : "") + '"><span class="move-grade-slot" title="' + escHtml(title || "Grade pending") + '">' + icon + '</span>' + escHtml(game.san[j]) + textGrade + outcome + "</td>";
   }
   for (var i = 0; i < game.san.length; i += 2) {
     rows += "<tr><td>" + (i / 2 + 1) + ".</td>" + cell(i) + cell(i + 1) + "</tr>";
@@ -1277,9 +1479,13 @@ $("moves").onclick = function (e) {
   if (td) viewPly(Number(td.dataset.ply));
 };
 document.addEventListener("keydown", function (e) {
-  if (e.key === "Escape") { clearPremoves(); render(); return; }
+  if (e.key === "Escape") {
+    var guideModal = $("grades-guide-modal");
+    if (guideModal && !guideModal.hidden) { closeGradesGuide(); return; }
+    clearPremoves(); render(); return;
+  }
   if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
-  var to = { ArrowLeft: shownPly() - 1, ArrowRight: shownPly() + 1, Home: 0, End: Infinity }[e.key];
+  var to = { ArrowLeft: shownPly() - 1, ArrowRight: shownPly() + 1, ArrowUp: 0, ArrowDown: Infinity, Home: 0, End: Infinity }[e.key];
   if (to === undefined || !game.boards.length) return;
   e.preventDefault();
   viewPly(to);
@@ -1293,17 +1499,164 @@ boardEl.addEventListener("pointerdown", function (e) {
 $("chk-eval").onchange = toggleEval;
 if (variantInfo().slug === "remorse") $("remorse-rules").hidden = $("remorse-key").hidden = false;
 if (window.SFSound) SFSound.bindToggle($("chk-sound"));
+var gradingSupported = !!window.SFAnalysis && !!SFAnalysis.engineForRecord({ variant: variantInfo() }) && SFAnalysis.supportsRecord({ variant: variantInfo() });
 $("chk-grade").checked = window.SFLive ? window.SFLive.init() : false;
-if (!window.STOCK_ENGINE_FILE || !SFAnalysis.supportsRecord({ variant: variantInfo() })) {
+if (!gradingSupported) {
   $("chk-grade").checked = false; $("chk-grade").disabled = true;
   $("grade-status").textContent = "Move grading is available for standard chess.";
 }
 // Great/Brilliant needs extra engine evidence; its own switch (persisted by
 // SFLive) cancels the in-flight grade and regrades with the new setting.
 $("chk-special-grades").checked = window.SFLive ? SFLive.specialMoves() : true;
-$("chk-special-grades").disabled = !window.STOCK_ENGINE_FILE || !SFAnalysis.supportsRecord({ variant: variantInfo() });
+$("chk-special-grades").disabled = !gradingSupported;
 $("chk-special-grades").onchange = function () { if (window.SFLive) SFLive.setSpecialMoves(this.checked); render(); };
 $("chk-grade").onchange = function () { if (window.SFLive) window.SFLive.toggle(this.checked); render(); };
+
+// Live Grading v2 controls (synced via localStorage with analysis.html)
+function syncGradingControls() {
+  var styleSel = $("live-grading-style");
+  var eloSel = $("live-target-elo");
+  var fxChk = $("live-grade-fx");
+  if (styleSel) {
+    styleSel.value = window.SFLive ? SFLive.style() : "spicy";
+    styleSel.disabled = !gradingSupported;
+  }
+  if (eloSel) {
+    eloSel.value = window.SFLive ? String(SFLive.targetElo()) : "engine";
+    eloSel.disabled = !gradingSupported;
+  }
+  if (fxChk) {
+    fxChk.checked = gradeFxEnabled;
+    fxChk.disabled = !gradingSupported;
+  }
+  boardEl.classList.toggle("grade-fx-on", gradeFxEnabled);
+}
+syncGradingControls();
+if (analysisRules()) {
+  // These games use the Objective grades only, so style and special probes do not apply.
+  ["live-grading-style", "chk-special-grades"].forEach(function (id) { if ($(id)) $(id).closest("label").hidden = true; });
+  $("chk-eval").closest("label").querySelector(".field-note").textContent = analysisRules().title + " engine";
+}
+if ($("live-grading-style")) {
+  $("live-grading-style").onchange = function () {
+    if (window.SFLive) SFLive.setOptions({ style: this.value });
+    render();
+  };
+}
+if ($("live-target-elo")) {
+  $("live-target-elo").onchange = function () {
+    if (window.SFLive) SFLive.setOptions({ targetElo: this.value });
+    render();
+  };
+}
+if ($("live-grade-fx")) {
+  $("live-grade-fx").onchange = function () {
+    gradeFxEnabled = !!this.checked;
+    writeGradeFx(gradeFxEnabled);
+    boardEl.classList.toggle("grade-fx-on", gradeFxEnabled);
+  };
+}
+function syncStoredGradingPrefs() {
+  gradeFxEnabled = readGradeFx();
+  if (window.SFLive) {
+    var storedStyle = null, storedElo = null;
+    try {
+      storedStyle = localStorage.getItem("sharpfish.gradingStyle");
+      storedElo = localStorage.getItem("sharpfish.targetElo");
+    } catch (_) {}
+    var opts = {};
+    if (storedStyle !== null) opts.style = storedStyle;
+    if (storedElo !== null) opts.targetElo = storedElo;
+    if (opts.style !== undefined || opts.targetElo !== undefined) SFLive.setOptions(opts);
+  }
+  syncGradingControls();
+  render();
+}
+window.addEventListener("storage", function (e) {
+  if (!e.key || e.key === "sharpfish.gradingStyle" || e.key === "sharpfish.targetElo" || e.key === GRADE_FX_KEY) {
+    syncStoredGradingPrefs();
+  }
+});
+window.addEventListener("pageshow", syncStoredGradingPrefs);
+
+// Move Grades Guide Modal (rendered dynamically from SFAnalysis.GRADE_META)
+var GUIDE_CATEGORIES = [
+  { id: "positive",  title: "Special Positive" },
+  { id: "clock",     title: "Clock & Premove" },
+  { id: "trap",      title: "Trap & Chaos" },
+  { id: "negative",  title: "Special Negative" },
+  { id: "context",   title: "Context & Neutral" },
+  { id: "objective", title: "Objective Core" }
+];
+var TIER_LABELS = { classic: "Classic", expressive: "Expressive", spicy: "Spicy" };
+var gradesGuideBuilt = false;
+
+function buildGradesGuide() {
+  var body = $("grades-guide-body");
+  if (!body || gradesGuideBuilt || !window.SFAnalysis || !window.SFAnalysis.GRADE_META) return;
+  var meta = window.SFAnalysis.GRADE_META;
+  var keys = Array.isArray(window.SFAnalysis.ALL_LABELS) ? window.SFAnalysis.ALL_LABELS : Object.keys(meta);
+  var grouped = Object.create(null);
+  keys.forEach(function (key) {
+    var entry = meta[key];
+    if (!entry) return;
+    var cat = entry.category || "other";
+    (grouped[cat] || (grouped[cat] = [])).push(entry);
+  });
+  var html = "";
+  var renderedCats = Object.create(null);
+  function renderGroup(catId, title) {
+    var list = grouped[catId];
+    if (!list || !list.length) return;
+    renderedCats[catId] = true;
+    html += '<section class="guide-group" data-category="' + escHtml(catId) + '">';
+    html += '<h3 class="guide-group-title">' + escHtml(title) + ' (' + list.length + ')</h3>';
+    html += '<div class="guide-grid">';
+    list.forEach(function (entry) {
+      var styleKey = entry.style || "classic";
+      var tierLabel = TIER_LABELS[styleKey] || styleKey;
+      var gInfo = window.SFAnalysis.GRADE_GUIDE && window.SFAnalysis.GRADE_GUIDE[entry.key];
+      html += '<article class="guide-item" data-grade-key="' + escHtml(entry.key) + '" style="--grade-accent:' + escHtml(entry.color || "#1fa3b8") + '">';
+      html += '<img class="guide-coin" src="' + BADGE_ROOT + escHtml(entry.key) + '.png" alt="' + escHtml(entry.label) + '" width="30" height="30" loading="lazy">';
+      html += '<div class="guide-meta"><div class="guide-head">';
+      html += '<span class="guide-name">' + escHtml(entry.label) + '</span>';
+      html += '<span class="guide-tier tier-' + escHtml(styleKey) + '">' + escHtml(tierLabel) + '</span>';
+      html += '</div><p class="guide-desc">' + escHtml(entry.shortDesc || "") + '</p>';
+      if (gInfo && gInfo.howToAcquire) {
+        html += '<p class="guide-how"><strong>How to acquire:</strong> ' + escHtml(gInfo.howToAcquire) + '</p>';
+      }
+      html += '<a class="guide-example-link" href="guide.html#grade-' + escHtml(entry.key) + '">See verified example →</a>';
+      html += '</div></article>';
+    });
+    html += '</div></section>';
+  }
+  GUIDE_CATEGORIES.forEach(function (cat) { renderGroup(cat.id, cat.title); });
+  Object.keys(grouped).forEach(function (catId) { if (!renderedCats[catId]) renderGroup(catId, catId); });
+  body.innerHTML = html;
+  gradesGuideBuilt = true;
+}
+function openGradesGuide() {
+  var modal = $("grades-guide-modal");
+  if (!modal) return;
+  buildGradesGuide();
+  modal.hidden = false;
+  var closeBtn = $("btn-grades-guide-close");
+  if (closeBtn) closeBtn.focus();
+}
+function closeGradesGuide() {
+  var modal = $("grades-guide-modal");
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  var trigger = $("btn-grades-guide");
+  if (trigger) trigger.focus();
+}
+if ($("btn-grades-guide")) $("btn-grades-guide").onclick = openGradesGuide;
+if ($("btn-grades-guide-close")) $("btn-grades-guide-close").onclick = closeGradesGuide;
+if ($("grades-guide-modal")) {
+  $("grades-guide-modal").addEventListener("click", function (e) {
+    if (e.target === this) closeGradesGuide();
+  });
+}
 
 (function start() {
   if (!window.ENGINE_FILE) {
@@ -1312,8 +1665,9 @@ $("chk-grade").onchange = function () { if (window.SFLive) window.SFLive.toggle(
   }
   engine = new Engine(window.ENGINE_FILE);
   $("evalbar").classList.toggle("off", !$("chk-eval").checked); // off unless ticked
-  if (window.STOCK_ENGINE_FILE) {
-    evalEngine = new Engine(window.STOCK_ENGINE_FILE);
+  var evalFile = window.SFAnalysis ? SFAnalysis.engineForRecord({ variant: variantInfo() }) : window.STOCK_ENGINE_FILE;
+  if (evalFile) {
+    evalEngine = new Engine(evalFile);
     evalEngine.worker.onerror = function () { $("evalbar").classList.add("off"); evalEngine = null; };
     evalEngine.request(["uci"], function (l) { return l === "uciok"; });
   } else {
