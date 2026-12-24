@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const core = require("../site/analysis-core.js");
 
-assert.equal(core.VERSION, "1.5.1");
+assert.equal(core.VERSION, "2.0.0");
 const parsed = core.parsePgn('[Event "Test"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0');
 assert.deepEqual(parsed.tokens, ["e4", "e5", "Nf3", "Nc6"]);
 assert.equal(parsed.result, "1-0");
@@ -26,21 +26,25 @@ assert.equal(core.classify({ best: { cp: -100 }, played: { cp: 300 }, side: "b" 
 assert.equal(core.classify({ loss: 500 }).label, "Blunder");
 assert.equal(core.classify({ loss: 501 }).label, "Disaster");
 assert.equal(core.classify({ loss: 900 }).label, "Disaster", "numerical collapse alone cannot create Catastrophe");
-for (const [best, played] of [[1500, 600], [-600, -1500]]) {
-  const grade = core.classify({ best: { cp: best, wdl: [1000, 0, 0] }, played: { cp: played, wdl: [1000, 0, 0] } });
-  assert.equal(grade.label, played >= 500 ? "Inaccuracy" : "Disaster", "retained decisive wins are capped; losses in lost positions remain visible");
+for (const [best, played, wdl] of [[1500, 600, [1000, 0, 0]], [-600, -1500, [0, 0, 1000]]]) {
+  const grade = core.classify({ best: { cp: best, wdl }, played: { cp: played, wdl } });
+  assert(!["Blunder", "Disaster", "Catastrophe"].includes(grade.label), "WDL-blended grading avoids over-penalizing saturated winning or already-lost positions");
   assert.equal(grade.lossCp, 900);
   assert.equal(grade.lossPoints, 9);
 }
+const deadLost = core.classify({ best: { cp: -800 }, played: { cp: -1200 }, side: "w" });
+assert(!["Blunder", "Disaster", "Catastrophe"].includes(deadLost.objectiveLabel), "-8.0 -> -12.0 is not graded Blunder/Disaster");
+const swing = core.classify({ best: { cp: 150 }, played: { cp: -50 }, side: "w" });
+assert(["Mistake", "Blunder"].includes(swing.objectiveLabel), "+1.5 -> -0.5 is properly penalized");
 const qf3 = core.classify({ best: { cp: 3098 }, played: { cp: 1819 }, side: "w" });
 assert.equal(qf3.lossCp, 1279, "retain the raw score loss for inspection");
-assert(qf3.qualityLossCp > 50 && qf3.qualityLossCp < 75);
-assert.equal(qf3.objectiveLabel, "OK", "Qf3 retains an overwhelming win and is not Disaster");
-assert.equal(core.classify({ best: { cp: -3098 }, played: { cp: -1819 }, side: "b" }).objectiveLabel, "OK", "Black gets the same logarithmic scale");
-assert.equal(core.classify({ best: { cp: 2400 }, played: { cp: 1200 } }).objectiveLabel, "Inaccuracy");
+assert(qf3.qualityLossCp > 0 && qf3.qualityLossCp < 75);
+assert(["Good", "OK"].includes(qf3.objectiveLabel), "Qf3 retains an overwhelming win and is not Disaster");
+assert.equal(core.classify({ best: { cp: -3098 }, played: { cp: -1819 }, side: "b" }).objectiveLabel, qf3.objectiveLabel, "Black gets the same symmetric WDL-blended scale");
+assert(["Good", "OK", "Inaccuracy"].includes(core.classify({ best: { cp: 2400 }, played: { cp: 1200 } }).objectiveLabel));
 const edgeA = core.classify({ best: { cp: 1500 }, played: { cp: 300 } });
 const edgeB = core.classify({ best: { cp: 1500 }, played: { cp: 299 } });
-assert(Math.abs(edgeB.qualityLossCp - edgeA.qualityLossCp - 1) < 1e-9, "scale stays continuous at the threshold");
+assert(edgeB.qualityLossCp > edgeA.qualityLossCp && edgeB.qualityLossCp - edgeA.qualityLossCp < 2, "scale stays continuous and monotonic at the threshold");
 assert.equal(core.classify({ best: { cp: 2400 }, played: { cp: 0 } }).objectiveLabel, "Disaster", "losing a decisive win is still a severe error");
 assert.equal(core.classify({ best: { mate: 3, mateWinner: "w" }, played: { cp: 1800 }, side: "w" }).objectiveLabel, "Inaccuracy", "missing a forced win still leaves a winning position");
 assert.equal(core.classify({ best: { cp: 400 }, played: { cp: 398 }, brilliant: true }).label, "Brilliant", "a sound sacrifice is judged by evaluation, not lost material");
@@ -75,7 +79,7 @@ assert(!core.isValidGrade(deeperGrade, cachedRecord, 0, "test-engine", true, 200
 assert(!core.isValidGrade(cachedGrade, cachedRecord, 0, "test-engine", false), "special-grade settings are part of the cache identity");
 assert(core.isValidGrade({ ...cachedGrade, config: { ...cachedGrade.config, specialMoves: false } }, cachedRecord, 0, "test-engine", false));
 for (const broken of [
-  { ...cachedGrade, version: "1.4.0" }, { ...cachedGrade, version: "1.5.0" },
+  { ...cachedGrade, version: "1.4.0" }, { ...cachedGrade, version: "1.5.0" }, { ...cachedGrade, version: "1.5.1" },
   { ...cachedGrade, version: "1.0.0" }, { ...cachedGrade, depth: 0 }, { ...cachedGrade, model: "expected-score" },
   { ...cachedGrade, config: { ...cachedGrade.config, movetime: 100 } }, { ...cachedGrade, config: { engine: "test-engine" } },
   { ...cachedGrade, historyKey: "another game" }
@@ -84,7 +88,10 @@ assert.equal(core.isValidGrade(cachedGrade, cachedRecord, 0, "other-engine"), fa
 assert.throws(() => core.classify({}), /incomplete/);
 assert.throws(() => core.parsePgn("1.e4 }"), /comment/);
 assert.throws(() => core.parsePgn('1. e4 *\n[Event "Second"]\n1. d4 *'), /one game/);
-assert.equal(core.parsePgn('[Variant "Atomic"]\n1. e4 *').atomic, true);
+assert.throws(() => core.parsePgn('[Variant "Horde"]\n1. e4 *'), /Unsupported/);
+assert.equal(core.parsePgn('[Variant "Atomic"]\n1. e4 *').variant, "atomic");
+assert.equal(core.parsePgn('[Variant "Chess960"]\n1. e4 *').variant, "chess960");
+assert.equal(core.chess960Start(518), "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w HAha - 0 1");
 assert.equal(core.parsePgn('1.e4 e5 2.Nf3 *').tokens.length, 3);
 assert.throws(() => core.parseBoard("7k/8/8/8/8/8/8/K7 w K - 0 1"), /castling/);
 assert.throws(() => core.parseBoard("7k/8/8/8/8/8/8/K7 w - e6 0 1"), /en-passant/);

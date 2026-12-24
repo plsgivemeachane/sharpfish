@@ -60,11 +60,9 @@ ENGINE_WASM="${ENGINE_JS%.js}.wasm"
 cp "src/$ENGINE_JS" "src/$ENGINE_WASM" site/engine/
 cat > site/engine-file.js <<EOF2
 window.ENGINE_FILE = "engine/$ENGINE_JS";
-// Analysis uses an independent Worker running the same Atomic-aware engine.
-window.STOCK_ENGINE_FILE = new URL(window.ENGINE_FILE, location.href).pathname;
-window.SHARPFISH_ANALYSIS_ENGINES = {atomic:window.STOCK_ENGINE_FILE,standard:new URL("stock-engine/stockfish-stock.js",location.href).pathname};
-window.SHARPFISH_VARIANT = {slug:"atomic",title:"Atomic Chess",supported:true,analysisMode:"atomic",analysisEnginePath:window.STOCK_ENGINE_FILE,
-  analysisFeatures:{evaluation:true,grading:true,alternatives:true,greatBrilliant:false,accuracy:false,estimatedElo:false}};
+window.STOCK_ENGINE_FILE = "stock-engine/stockfish-stock.js";
+window.SHARPFISH_RULES = "atomic";
+window.SHARPFISH_VARIANT = {slug:"atomic",title:"Atomic Chess",supported:true,analysisMode:"standard-snapshot"};
 EOF2
 echo ">> Engine copied to site/engine/$ENGINE_JS (+ .wasm, $(du -h "site/engine/$ENGINE_WASM" | cut -f1))"
 
