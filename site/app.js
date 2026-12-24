@@ -1480,8 +1480,14 @@ function setupHallucinations() {
     var n = LLMRules.clampTokens(Number(input.value));
     input.value = n;
     try { localStorage.setItem(TOKENS_KEY, String(n)); } catch (_) { /* not remembered */ }
+    // In Duo the room holds the count; either player may change it until
+    // the first move, and both boards restart from the room's answer.
+    if (game.duo) {
+      if (game.duo.setTokens && !game.moves.length) game.duo.setTokens(n);
+      return;
+    }
     // Like the clock: a new count applies at once until the game has begun.
-    if (!game.duo && !game.moves.length && pos && !pos.pending) {
+    if (!game.moves.length && pos && !pos.pending) {
       game.llmStates = null;
       pos = positionOf(llmStates()[0]);
       game.boards = [snapshot(pos, null)];
@@ -1545,8 +1551,12 @@ function renderHallucinations(p) {
     $("llm-side-" + c).classList.toggle("to-move", !game.over && p.turn === c);
   });
   var input = $("num-tokens");
-  input.disabled = !!game.duo;
+  input.disabled = !!game.duo && (game.duo.color === "v" || game.moves.length > 0 || !game.duo.setTokens);
   if (game.duo && document.activeElement !== input) input.value = LLMRules.clampTokens(game.duo.tokens);
+  $("llm-start-note").textContent = !game.duo
+    ? "Tokens for you against the bot (0–1000) and for new Duo rooms. The bot never hallucinates."
+    : input.disabled ? "Both players started with " + LLMRules.clampTokens(game.duo.tokens) + " tokens. Locked once the first move is played."
+    : "Both players get this many tokens (0–1000). Either of you can change it until the first move.";
 
   var live = game.view === null && canMove();
   var mine = live ? pos.tokens[pos.turn] : 0;
