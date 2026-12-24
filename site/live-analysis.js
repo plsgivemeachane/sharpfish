@@ -88,7 +88,7 @@
     analyzer = null; running = null;
   }
   function drain() {
-    if (running || !enabled || !current || !root.SFAnalysis || !root.STOCK_ENGINE_FILE || !root.SFAnalysis.supportsRecord(current)) return;
+    if (running || !enabled || !current || !root.SFAnalysis || !root.SFAnalysis.engineForRecord(current) || !root.SFAnalysis.supportsRecord(current)) return;
     var record = current;
     var index = -1, retry = -1, unavailable = 0;
     for (var i = record.moves.length - 1; i >= 0; i--) {
@@ -101,9 +101,9 @@
     if (index < 0) index = retry;
     if (index < 0) {
       var incompatible = Object.keys(record.grades || {}).filter(function (i) { return valid(record.grades[i], record, +i) && record.grades[i].unavailable; }).length;
-      status(unavailable ? unavailable + (unavailable === 1 ? " move" : " moves") + " could not be graded after retrying. Toggle grading to retry." : incompatible ? "Moves graded; " + incompatible + " unavailable in ordinary chess." : "Moves graded"); return;
+      status(unavailable ? unavailable + (unavailable === 1 ? " move" : " moves") + " could not be graded after retrying. Toggle grading to retry." : incompatible ? "Moves graded; " + incompatible + " unavailable" + (root.SFAnalysis.variantRules(record) ? "." : " in ordinary chess.") : "Moves graded"); return;
     }
-    if (!analyzer) analyzer = new root.SFAnalysis.Analyzer(root.STOCK_ENGINE_FILE);
+    if (!analyzer) analyzer = root.SFAnalysis.createAnalyzer(record);
     var job = { epoch: epoch, id: record.id, index: index, key: root.SFAnalysis.historyKey(record, index + 1) };
     var moveMeta = record.moveMeta && record.moveMeta[index] ? record.moveMeta[index] : null;
     running = job; status((failed[job.key] ? "Retrying move " : "Grading move ") + (index + 1) + "…");

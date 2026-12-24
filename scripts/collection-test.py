@@ -174,6 +174,11 @@ class CollectionTest(unittest.TestCase):
             selector = (self.root / 'deploy/site/variants' / slug / 'engine-file.js').read_text()
             self.assertIn('"supported": true', selector)
             self.assertIn('"analysisMode": "standard-snapshot"', selector)
+            # Every page can reach the variant's own engine.
+            commit = self.git('rev-parse', 'HEAD')
+            for page in ('antichess', 'crazyhouse'):
+                other = (self.root / 'deploy/site/variants' / page / 'engine-file.js').read_text()
+                self.assertIn(f'"{slug}": "/variants/{slug}/assets/{commit}/engine/mock.js"', other)
 
     def test_failed_build_preserves_previous_output(self):
         self.build()

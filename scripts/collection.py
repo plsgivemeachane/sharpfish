@@ -14,6 +14,8 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+# Game variants analyzed by their own engine (RULES in site/analysis-core.js).
+OWN_ENGINE_ANALYSIS = ('antichess', 'crazyhouse')
 
 
 def run(*args, cwd=None, **kwargs):
@@ -173,6 +175,8 @@ def build():
                 is_atomic = entry['slug'] == 'atomic'
                 if is_atomic:
                     analysis_engines['atomic'] = '/variants/atomic/assets/' + entry['commit'] + '/engine/' + engine_name
+                if entry['slug'] in OWN_ENGINE_ANALYSIS:
+                    analysis_engines[entry['slug']] = '/variants/' + entry['slug'] + '/assets/' + entry['commit'] + '/engine/' + engine_name
                 if entry['slug'] == 'classic' and (versioned / 'stock-engine/stockfish-stock.js').is_file():
                     analysis_engines['standard'] = '/variants/classic/assets/' + entry['commit'] + '/stock-engine/stockfish-stock.js'
                 content += '\nwindow.SHARPFISH_VARIANT = ' + json.dumps(dict(

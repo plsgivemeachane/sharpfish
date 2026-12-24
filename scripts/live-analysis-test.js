@@ -20,6 +20,9 @@ const context = {
   SFAppHooks: { onGradeStatus: text => statuses.push(text), setGrade: () => {} }
 };
 context.window = context;
+context.SFAnalysis.createAnalyzer = () => new context.SFAnalysis.Analyzer();
+context.SFAnalysis.engineForRecord = () => context.STOCK_ENGINE_FILE;
+context.SFAnalysis.variantRules = () => null;
 vm.runInNewContext(fs.readFileSync(require.resolve("../site/live-analysis.js"), "utf8"), context);
 const settle = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
@@ -109,6 +112,8 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
     }
   };
   v2Context.window = v2Context;
+  v2Context.SFAnalysis.createAnalyzer = () => new v2Context.SFAnalysis.Analyzer();
+  v2Context.SFAnalysis.engineForRecord = () => v2Context.STOCK_ENGINE_FILE;
   vm.runInNewContext(fs.readFileSync(require.resolve("../site/live-analysis.js"), "utf8"), v2Context);
   const v2Live = v2Context.SFLive;
   assert.equal(v2Live.init(), true);

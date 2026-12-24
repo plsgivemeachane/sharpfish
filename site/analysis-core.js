@@ -16,6 +16,28 @@
   var PIECES = "pnbrqkPNBRQK";
   var VALUE = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000 };
 
+  // Full game variants graded by their own engine instead of stock Stockfish.
+  // `scale` turns the engine's centipawns into ordinary-chess ones: measured from
+  // self-play results with scripts/variant-calibration.js, so +1.00 always means
+  // the same winning chances and every threshold below keeps its meaning.
+  // These games only use the nine Objective grades.
+  var RULES = {
+    antichess: { slug: "antichess", title: "Antichess", engineId: /antichess/i, scale: 1.6, checks: false },
+    crazyhouse: { slug: "crazyhouse", title: "Crazyhouse", engineId: /crazyhouse/i, scale: 0.56, checks: true, pockets: true }
+  };
+  function rulesFor(slug) { return Object.prototype.hasOwnProperty.call(RULES, slug) ? RULES[slug] : null; }
+  function variantRules(record) { return rulesFor(record && record.variant && record.variant.slug); }
+  // The engine that evaluates and grades a record; null when this page has none.
+  // The collection registry comes first so every page and the Duo server agree.
+  function engineForRecord(record) {
+    var env = root || {}, rules = variantRules(record);
+    if (!rules) return env.STOCK_ENGINE_FILE || null;
+    var registry = env.SHARPFISH_ANALYSIS_ENGINES || {};
+    if (registry[rules.slug]) return registry[rules.slug];
+    var local = env.SHARPFISH_RULES || (env.SHARPFISH_VARIANT || {}).slug;
+    return local === rules.slug && env.ENGINE_FILE || null;
+  }
+
   var STYLES = ["classic", "expressive", "spicy"];
   var TARGET_ELOS = [800, 1200, 1600, 2000, "engine"];
   var STYLE_RANK = { classic: 0, expressive: 1, spicy: 2 };
@@ -350,6 +372,40 @@
   function normalizeSan(s) {
     return String(s).trim().replace(/[!?]+$/g, "").replace(/[+#]+$/g, "").replace(/0/g, "O").replace(/e\.p\.?$/i, "");
   }
+  function isDrop(uci) { return !!uci && uci[1] === "@"; }
+  // Variant positions may lack kings or carry a pocket ("[Pn]") and promoted
+  // markers ("~"). The variant engine is the judge of legality, not this parser.
+  function parseVariantBoard(fen) {
+    var p = String(fen).trim().split(/\s+/), board = {}, pocket = { w: {}, b: {} };
+    if (p.length < 4 || !/^[wb]$/.test(p[1])) fail("Invalid FEN");
+    var held = p[0].match(/\[([PNBRQpnbrq]*)\]$/), ranks = p[0].replace(/\[[^\]]*\]$/, "").replace(/~/g, "").split("/");
+    if (ranks.length !== 8) fail("Invalid FEN: expected 8 ranks");
+    ranks.forEach(function (row, ri) {
+      var file = 0;
+      Array.from(row).forEach(function (c) {
+        if (/^[1-8]$/.test(c)) file += +c;
+        else if (PIECES.indexOf(c) >= 0 && file < 8) board[FILES[file++] + (8 - ri)] = c;
+        else fail("Invalid FEN board");
+      });
+      if (file !== 8) fail("Invalid FEN rank");
+    });
+    if (held) Array.from(held[1]).forEach(function (c) {
+      var own = pocket[white(c) ? "w" : "b"], type = c.toUpperCase();
+      own[type] = (own[type] || 0) + 1;
+    });
+    p[4] = p[4] || "0"; p[5] = p[5] || "1";
+    return { fen: p.join(" "), board: board, pocket: pocket, turn: p[1], halfmove: +p[4] || 0, fullmove: +p[5] || 1, castling: p[2], ep: p[3] };
+  }
+  function pocketOf(pos) {
+    if (pos && pos.pocket) return pos.pocket;
+    try { return parseVariantBoard(pos.fen).pocket; } catch (_) { return { w: {}, b: {} }; }
+  }
+  // Starting position of a record, read with the record's own rules.
+  function startOf(record) {
+    var fen = record && record.startFen;
+    if (!fen) return parseBoard(START_FEN);
+    return variantRules(record) ? parseVariantBoard(fen) : parseBoard(fen);
+  }
   function parseBoard(fen) {
     var p = String(fen).trim().split(/\s+/);
     if (p.length < 4 || p.length > 6 || !/^[wb]$/.test(p[1])) fail("Invalid FEN");
@@ -390,6 +446,7 @@
   }
   function sanCore(pos, uci) {
     if (!pos || !pos.board || !uci || uci.length < 4) return "";
+    if (isDrop(uci)) return uci;
     var from = uci.slice(0, 2), to = uci.slice(2, 4), promo = uci[4];
     var piece = pos.board[from];
     if (!piece) return "";
@@ -412,11 +469,14 @@
     var core = sanCore(pos, uci);
     if (!core) return uci;
     if (!pos || !pos.board) return core;
-    var next = applyBoard(pos.board, uci);
+    var rules = rulesFor(pos.rules);
+    if (rules && !rules.checks) return core;
+    var next = applyBoard(pos.board, uci, pos.turn);
     if (!next) return core;
-    var moverWhite = white(pos.board[uci.slice(0, 2)]);
+    var moverWhite = isDrop(uci) ? pos.turn === "w" : white(pos.board[uci.slice(0, 2)]);
     var oppKing = findKing(next, !moverWhite);
     if (oppKing && attacked(next, oppKing, moverWhite)) {
+      if (rules) return core + "+"; // a drop may still block, so never claim mate here
       var oppLegal = generateLegalMoves(next, moverWhite ? "b" : "w", "-", "-");
       return core + (oppLegal.length ? "+" : "#");
     }
@@ -450,6 +510,11 @@
     if (String(text || "").length > (limits.maxBytes || 1024 * 1024)) fail("PGN is too large");
     var data = tokenize(text), tokens = data.tokens, main = [], depth = 0, variations = 0, result = data.tags.Result || "*";
     if (!RESULT[result]) fail("Invalid PGN result");
+    var variantName = String(data.tags.Variant || "").trim().toLowerCase(), rules = rulesFor(variantName);
+    if (variantName && !rules && variantName !== "standard") fail("Unsupported PGN variant");
+    var sanToken = rules && rules.slug === "crazyhouse" ? /^(?:O-O(?:-O)?|0-0(?:-0)?|[PNBRQ]?@[a-h][1-8]|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*$/ :
+      rules && rules.slug === "antichess" ? /^[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBNK])?[+#]?[!?]*$/ :
+      /^(?:O-O(?:-O)?|0-0(?:-0)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*$/;
     var sawResult = false;
     for (var i = 0; i < tokens.length; ++i) {
       var t = tokens[i];
@@ -462,7 +527,7 @@
       if (RESULT[t]) { if (sawResult) fail("Only one game per import is supported", i); if (result !== "*" && result !== t) fail("Conflicting PGN result", i); result = t; sawResult = true; continue; }
       if (/^[!?+#=]+$/.test(t)) continue;
       if (sawResult) fail("Moves found after PGN result", i);
-      if (!/^(?:O-O(?:-O)?|0-0(?:-0)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*$/.test(t)) fail("Invalid SAN token: " + t, i);
+      if (!sanToken.test(t)) fail("Invalid SAN token: " + t, i);
       main.push(t);
       if (main.length > (limits.maxMoves || 4000)) fail("PGN has too many moves", i);
     }
@@ -470,9 +535,8 @@
     if (data.tags.SetUp === "1" && !data.tags.FEN) fail("SetUp tag requires FEN");
     if (data.tags.SetUp && data.tags.SetUp !== "0" && data.tags.SetUp !== "1") fail("Invalid SetUp tag");
     if (data.tags.SetUp === "0" && data.tags.FEN) fail("FEN conflicts with SetUp tag");
-    if (data.tags.Variant && data.tags.Variant.toLowerCase() !== "standard") fail("Unsupported PGN variant");
-    var start = data.tags.FEN ? parseBoard(data.tags.FEN).fen : null;
-    return { headers: data.tags, tokens: main, result: result, variationCount: variations, startFen: start };
+    var start = data.tags.FEN ? (rules ? parseVariantBoard : parseBoard)(data.tags.FEN).fen : null;
+    return { headers: data.tags, tokens: main, result: result, variationCount: variations, startFen: start, variant: rules ? rules.slug : null };
   }
 
   // ------------------------------------------------------------ Board helpers & pure-JS legal moves
@@ -499,8 +563,16 @@
       return true;
     });
   }
-  function applyBoard(board, move) {
+  // `turn` is only needed for drops, which have no origin square to read a color from.
+  function applyBoard(board, move, turn) {
     if (!board || !move || move.length < 4) return null;
+    if (isDrop(move)) {
+      var target = move.slice(2, 4);
+      if (board[target] || !turn) return null;
+      var dropped = Object.assign({}, board);
+      dropped[target] = turn === "w" ? move[0].toUpperCase() : move[0].toLowerCase();
+      return dropped;
+    }
     var next = Object.assign({}, board), from = move.slice(0, 2), to = move.slice(2, 4), piece = next[from];
     if (!piece) return null;
     if (piece.toUpperCase() === "P" && from[0] !== to[0] && !next[to]) delete next[to[0] + from[1]];
@@ -780,12 +852,13 @@
     var q = isW ? "Q" : "q";
     return Object.keys(board).some(function (sq) { return board[sq] === q; });
   }
-  function ensureBoard(pos) {
+  function ensureBoard(pos, rules) {
     if (!pos) return null;
+    if (rules && pos.rules !== rules.slug) pos = Object.assign({}, pos, { rules: rules.slug });
     if (pos.board && typeof pos.board === "object") return pos;
     if (pos.fen) {
       try {
-        var parsed = parseBoard(pos.fen);
+        var parsed = (rulesFor(pos.rules) ? parseVariantBoard : parseBoard)(pos.fen);
         return Object.assign({}, pos, parsed);
       } catch (_) {}
     }
@@ -793,8 +866,10 @@
   }
   function posFromRecord(record, ply) {
     if (!record) return null;
-    var snap = record.boards && record.boards[ply];
-    var pos = ensureBoard(snap);
+    var snap = record.boards && record.boards[ply], rules = variantRules(record);
+    var pos = ensureBoard(snap, rules);
+    // Ordinary move generation below does not know variant rules.
+    if (rules) return pos;
     if (pos) {
       if (!pos.legal && pos.board) pos = Object.assign({}, pos, { legal: generateLegalMoves(pos.board, pos.turn, pos.castling, pos.ep) });
       return pos;
@@ -1232,10 +1307,33 @@
       case "disaster":
         return san + " collapses the position" + (refSan ? " after " + refSan : "") + (bestSan && bestSan !== san ? " (best was " + bestSan + ")." : ".");
       case "catastrophe":
+        if (ctx.rules === "antichess") return san + "?? lets the opponent force a win" + (refSan ? " starting with " + refSan : "") + (bestSan && bestSan !== san ? " (best was " + bestSan + ")." : ".");
         return san + "?? walks into a forced mate" + (refSan ? " starting with " + refSan : "") + (bestSan && bestSan !== san ? " (best was " + bestSan + ")." : ".");
       default:
         return san + " (" + (GRADE_META[key] ? GRADE_META[key].label : key) + ").";
     }
+  }
+
+  // Variant games: engine loss only. Book, trap, sacrifice and difficulty
+  // detectors reason about ordinary chess, so none of them apply.
+  function classifyObjective(input, r) {
+    var key = OBJECTIVE_KEYS[r.idx], pos = ensureBoard(input.pos, r.rules), afterPos = ensureBoard(input.afterPos, r.rules);
+    var move = input.move || (input.played && input.played.pv && input.played.pv[0]) || null;
+    var bestMove = input.bestMove || (input.best && input.best.pv && input.best.pv[0]) || null;
+    var line = r.objIdx >= 4 && input.played && input.played.pv ? input.played.pv.slice(1, 7) : [];
+    var refutation = line.length ? { move: line[0], san: afterPos ? formatSan(afterPos, line[0]) : line[0], pv: line } : null;
+    return {
+      label: GRADE_META[key].label, key: key, objectiveLabel: r.objective, objectiveKey: OBJECTIVE_KEYS[r.objIdx],
+      side: input.side || null, adjustment: 0, lossCp: r.loss, qualityLossCp: r.qualityLoss,
+      lossPoints: r.loss == null ? null : r.loss / 100,
+      winProbBefore: r.winProbBefore, winProbAfter: r.winProbAfter, winProbLoss: r.winProbLoss,
+      mateChange: r.mateChange, model: "centipawn", style: r.style, targetElo: r.targetElo, spiceTags: [], trap: null,
+      refutation: refutation,
+      explanation: buildExplanation({ key: key, rules: r.rules.slug, playedMove: move, bestMove: bestMove, refutation: refutation,
+        playedSan: pos && move ? formatSan(pos, move) : move || "", bestSan: pos && bestMove ? formatSan(pos, bestMove) : bestMove || "" }),
+      outcome: null, opening: null, difficulty: {}, mateEvidence: input.mateEvidence || null,
+      specialEvidence: null, specialFlags: {}, version: VERSION
+    };
   }
 
   // ------------------------------------------------------------ Core v2 Classifier
@@ -1246,6 +1344,7 @@
     var style = normalizeStyle(input.style);
     var targetElo = normalizeTargetElo(input.targetElo);
     var allowSpecial = input.specialMoves !== false;
+    var rules = rulesFor(input.rules);
 
     var loss = centipawnLoss(input.best, input.played, side);
     var qualityLoss = null, objective, mateChange = null;
@@ -1311,6 +1410,11 @@
         }
       }
     }
+
+    if (rules) return classifyObjective(input, { rules: rules, side: side, style: style, targetElo: targetElo, objective: objective,
+      objIdx: objIdx, idx: objective === "Best" ? 0 : Math.max(1, Math.min(objective === "Catastrophe" ? 8 : 7, eloIdx)),
+      loss: loss, qualityLoss: qualityLoss, mateChange: mateChange,
+      winProbBefore: winProbBefore, winProbAfter: winProbAfter, winProbLoss: winProbLoss });
 
     // Practical difficulty adjustment (same asymmetric rules as v1).
     var d = input.difficulty || {};
@@ -1750,6 +1854,7 @@
     var specialMoves = options.specialMoves !== undefined
       ? options.specialMoves
       : (grade.config && grade.config.specialMoves !== undefined ? grade.config.specialMoves : true);
+    var rules = variantRules(record) || rulesFor(grade.config && grade.config.rules);
 
     var pos = posFromRecord(record, index) || (grade.beforeFen ? ensureBoard({ fen: grade.beforeFen, legal: grade.analysisLegalMoves }) : null);
     var afterPos = posFromRecord(record, index + 1);
@@ -1782,6 +1887,7 @@
         legalMoveCount: grade.legalMoveCount,
         moveMeta: options.moveMeta !== undefined ? options.moveMeta : grade.moveMeta,
         opening: grade.opening ? Object.assign({ inBook: true }, grade.opening) : null,
+        rules: rules && rules.slug,
         style: style,
         targetElo: targetElo,
         specialMoves: specialMoves
@@ -1807,6 +1913,7 @@
         legalMoveCount: grade.legalMoveCount,
         moveMeta: options.moveMeta !== undefined ? options.moveMeta : grade.moveMeta,
         opening: grade.opening ? Object.assign({ inBook: true }, grade.opening) : null,
+        rules: rules && rules.slug,
         style: style,
         targetElo: targetElo,
         specialMoves: specialMoves
@@ -1844,6 +1951,11 @@
     var out = isArray ? new Array(grades.length) : {};
     function getG(i) { return isArray ? out[i] : out[i]; }
     function setG(i, v) { out[i] = v; }
+    // Objective grades stand alone: no multi-move sequences to resolve.
+    if (variantRules(record)) {
+      Object.keys(grades || {}).forEach(function (i) { setG(i, reclassifyMove(grades[i], record, +i, options)); });
+      return out;
+    }
 
     for (var i = 0; i < totalMoves; i++) {
       var orig = grades && grades[i];
@@ -2040,16 +2152,19 @@
   function performanceSummary(record, grades) {
     function empty() { return { total: 0, analyzed: 0, decisions: 0, accuracy: null, elo: null, averageLossCp: null }; }
     var result = { w: empty(), b: empty(), minDecisions: 5 };
-    var sums = { w: { accuracy: 0, loss: 0, rawExcess: 0, severe: 0 }, b: { accuracy: 0, loss: 0, rawExcess: 0, severe: 0 } };
-    var initial = record && record.startFen ? parseBoard(record.startFen).turn : "w";
+    var sums = { w: { accuracy: 0, rated: 0, loss: 0, rawExcess: 0, severe: 0 }, b: { accuracy: 0, rated: 0, loss: 0, rawExcess: 0, severe: 0 } };
+    var rules = variantRules(record);
+    var initial = startOf(record).turn;
     ((record && record.moves) || []).forEach(function (_, index) {
       var pos = record.boards && record.boards[index], grade = grades && grades[index];
       var side = grade && grade.side || pos && pos.turn || (index % 2 ? initial === "w" ? "b" : "w" : initial);
       var player = result[side], loss = performanceLoss(grade);
       player.total++;
       if (loss == null) return;
-      player.analyzed++; sums[side].accuracy += 100 * Math.exp(-loss / 200);
+      player.analyzed++;
       var choices = grade && Number.isInteger(grade.legalMoveCount) ? grade.legalMoveCount : pos && Array.isArray(pos.legal) ? pos.legal.length : 0;
+      // Antichess forces most captures; counting them would inflate accuracy.
+      if (choices > 1 || !rules) { sums[side].accuracy += 100 * Math.exp(-loss / 200); sums[side].rated++; }
       if (choices > 1) {
         player.decisions++;
         sums[side].loss += loss;
@@ -2061,7 +2176,7 @@
     });
     ["w", "b"].forEach(function (side) {
       var player = result[side];
-      if (player.analyzed) player.accuracy = sums[side].accuracy / player.analyzed;
+      if (sums[side].rated) player.accuracy = sums[side].accuracy / sums[side].rated;
       if (player.decisions) player.averageLossCp = sums[side].loss / player.decisions;
       if (player.analyzed === player.total && player.decisions >= result.minDecisions) {
         var eloLoss = player.averageLossCp + 0.15 * (sums[side].rawExcess / player.decisions);
@@ -2075,8 +2190,8 @@
 
   function gameInsights(record, grades) {
     var moves = (record && record.moves) || [];
-    var initial = record && record.startFen ? parseBoard(record.startFen).turn : "w";
-    var book = getOpeningBook();
+    var initial = startOf(record).turn;
+    var book = variantRules(record) ? null : getOpeningBook();
     var openingInfo = book ? book.identify(moves, record && record.startFen) : null;
 
     function emptyPhase() { return { moves: 0, accuracy: null, averageLossCp: null, bestCount: 0, errorCount: 0, _accSum: 0, _lossSum: 0 }; }
@@ -2351,6 +2466,7 @@
   }
   function snapshotAnalysis(record) {
     var variant = record && record.variant;
+    if (variantRules(record)) return false; // graded by its own engine
     return !!variant && (["alternating-colors", "scp-096"].includes(variant.slug) || variant.analysisMode === "standard-snapshot");
   }
   function unavailable(message) {
@@ -2365,17 +2481,9 @@
         return String(Array.from(run).reduce(function (sum, digit) { return sum + Number(digit); }, 0));
       });
     }
-    // Crazyhouse-style FENs carry a pocket ("[Pn]") and promoted markers ("~").
-    fields[0] = fields[0].replace(/\[[^\]]*\]$/, "").replace(/~/g, "");
     try {
       fields[2] = fields[3] = "-";
       var parsed = parseBoard(fields.join(" ")), board = parsed.board;
-      // Drops can exceed ordinary chess limits, which stock Stockfish rejects.
-      ["w", "b"].forEach(function (side) {
-        var own = Object.values(board).filter(function (p) { return (p === p.toUpperCase()) === (side === "w"); });
-        if (own.length > 16 || own.filter(function (p) { return p.toUpperCase() === "P"; }).length > 8)
-          fail((side === "w" ? "White" : "Black") + " has more pieces than ordinary chess allows");
-      });
       var rights = { K: ["e1", "K", "h1", "R"], Q: ["e1", "K", "a1", "R"], k: ["e8", "k", "h8", "r"], q: ["e8", "k", "a8", "r"] };
       fields[2] = Object.keys(rights).filter(function (right) {
         var required = rights[right];
@@ -2392,23 +2500,44 @@
     return (record.startFen ? "position fen " + record.startFen : "position startpos") + (moves.length ? " moves " + moves.join(" ") : "");
   }
   function historyKey(record, ply) {
-    var key = (record.startFen || START_FEN) + "|" + record.moves.slice(0, ply).join(" ");
+    var key = (record.startFen || START_FEN) + "|" + record.moves.slice(0, ply).join(" "), rules = variantRules(record);
+    if (rules) key += "|rules:" + rules.slug;
     if (snapshotAnalysis(record)) key += "|standard-snapshot-v1|" + ((record.boards && record.boards[ply - 1] || {}).fen || "missing");
     return key;
   }
   // Cache identity covers engine probes only; changing `style` or `targetElo`
   // NEVER invalidates cached grades and reclassifies synchronously via reclassifyMove/reclassifyGame.
+  // Variant games are checked against their own engine and Objective grades, so
+  // the caller's stock engine and special-grade setting do not matter for them.
   function isValidGrade(grade, record, index, engine, specialMoves, movetime) {
+    var rules = variantRules(record);
+    if (rules) { engine = engineForRecord(record); specialMoves = false; }
     return !!(grade && record && record.moves && index >= 0 && index < record.moves.length &&
       grade.version === VERSION && grade.model === "centipawn" && (grade.depth > 0 || grade.unavailable === true) &&
       grade.config && grade.config.model === "centipawn" && grade.config.movetime === gradeTime(movetime) &&
       grade.config.specialMoves === (specialMoves !== false) &&
+      (grade.config.rules || null) === (rules ? rules.slug : null) && (!rules || grade.config.scale === rules.scale) &&
       grade.config.engine === engine && grade.historyKey === historyKey(record, index + 1));
   }
   function abortError() { var error = new Error("Analysis cancelled"); error.name = "AbortError"; return error; }
 
   // ------------------------------------------------------------ Stockfish Worker Analyzer
-  function Analyzer(workerFile) {
+  // Express a variant engine's scores in ordinary-chess centipawns (see RULES).
+  // Its WDL assumes ordinary chess, so winning chances come from the score.
+  function calibrate(info, rules) {
+    info.alternatives.concat(info).forEach(function (line) {
+      line.wdl = null;
+      if (Number.isFinite(line.cp)) { line.engineCp = line.cp; line.cp = Math.round(line.cp * rules.scale); }
+    });
+    if (info.mate == null) info.scoreText = (info.cp >= 0 ? "+" : "") + (info.cp / 100).toFixed(2);
+    return info;
+  }
+  function createAnalyzer(record) {
+    var rules = variantRules(record);
+    return new Analyzer(engineForRecord(record), { rules: rules && rules.slug });
+  }
+  function Analyzer(workerFile, analyzerOptions) {
+    var rules = rulesFor(analyzerOptions && analyzerOptions.rules);
     var self = this, worker = null, active = null, ready = null, disposed = false, generation = 0, queue = Promise.resolve();
     function assertActive(token) { if (disposed || token !== generation) throw abortError(); }
     function stopWorker(error) {
@@ -2450,7 +2579,9 @@
       };
       created.onerror = function (event) { if (event.preventDefault) event.preventDefault(); if (worker === created) stopWorker(new Error("Engine failed to load: " + (event.message || "unknown error"))); };
       ready = (async function () {
-        await request(["uci"], function (line) { return line === "uciok"; }, token, 15000);
+        var hello = await request(["uci"], function (line) { return line === "uciok"; }, token, 15000);
+        if (rules && !hello.some(function (line) { return /^id name /.test(line) && rules.engineId.test(line); }))
+          throw new Error("The analysis engine does not play " + rules.title);
         await request(["setoption name UCI_LimitStrength value false", "setoption name Skill Level value 20", "setoption name UCI_ShowWDL value true", "isready"], function (line) { return line === "readyok"; }, token);
       }());
       return ready;
@@ -2471,24 +2602,27 @@
         else { var m = line.match(/^([a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8]): \d+$/); if (m) legal.push(m[1]); }
       });
       if (!fen) throw new Error("Engine did not return a position");
-      var parsed = parseBoard(fen);
-      return { fen: fen, board: parsed.board, turn: parsed.turn, castling: parsed.castling, ep: parsed.ep, legal: legal, inCheck: check };
+      var parsed = rules ? parseVariantBoard(fen) : parseBoard(fen);
+      var pos = { fen: fen, board: parsed.board, turn: parsed.turn, castling: parsed.castling, ep: parsed.ep, legal: legal, inCheck: check };
+      return rules ? Object.assign(pos, { rules: rules.slug, pocket: parsed.pocket }) : pos;
     }
     async function recordPosition(record, ply, token, timeout) {
       if (snapshotAnalysis(record)) return position(record, ply, token, null, timeout);
       var cached = record.boards && record.boards[ply];
-      if (cached && cached.fen && cached.legal) return ensureBoard(cached) || cached;
+      if (cached && cached.fen && cached.legal) return ensureBoard(cached, rules) || cached;
       return position(record, ply, token, null, timeout);
     }
     async function evaluate(record, ply, options, token) {
       options = options || {}; assertActive(token);
       var pos = await recordPosition(record, ply, token, options.timeout);
-      var startCheck = record.startFen ? stockfishSupportError(parseBoard(record.startFen).board) : null;
-      var posCheck = stockfishSupportError(pos.board);
+      var startCheck = rules ? null : record.startFen ? stockfishSupportError(parseBoard(record.startFen).board) : null;
+      var posCheck = rules ? null : stockfishSupportError(pos.board);
       if (startCheck || posCheck) throw unavailable(startCheck || posCheck);
       if (!pos.legal.length) {
-        var winner = pos.inCheck ? (pos.turn === "w" ? "b" : "w") : null;
-        return { cp: winner ? null : 0, mate: winner ? 0 : null, mateWinner: winner, wdl: winner === "w" ? [1000, 0, 0] : winner === "b" ? [0, 0, 1000] : [0, 1000, 0], depth: 0, pv: [], alternatives: [], scoreText: winner ? "Checkmate" : "Draw" };
+        var opponent = pos.turn === "w" ? "b" : "w";
+        // Antichess: running out of moves (or pieces) wins the game.
+        var winner = rules && rules.slug === "antichess" ? pos.turn : pos.inCheck ? opponent : null;
+        return { cp: winner ? null : 0, mate: winner ? 0 : null, mateWinner: winner, wdl: winner === "w" ? [1000, 0, 0] : winner === "b" ? [0, 0, 1000] : [0, 1000, 0], depth: 0, pv: [], alternatives: [], scoreText: winner ? (rules && !rules.checks ? "Win" : "Checkmate") : "Draw" };
       }
       var timed = Number.isFinite(options.movetime), depth = options.depth || (timed ? null : 12);
       var forced = options.searchmoves ? [].concat(options.searchmoves) : null;
@@ -2504,7 +2638,7 @@
         if (onProgress && /^info depth\b/.test(line) && generation === token) {
           var partial = null;
           try { partial = parseInfo([line], pos.turn, 1); } catch (_) {}
-          if (partial) onProgress(partial);
+          if (partial) onProgress(rules ? calibrate(partial, rules) : partial);
         }
         return /^bestmove\b/.test(line);
       }, token,
@@ -2512,26 +2646,31 @@
       assertActive(token);
       var info = parseInfo(lines, pos.turn, count);
       if (!timed && info.depth < depth) throw new Error("Search stopped before the requested depth");
-      return info;
+      return rules ? calibrate(info, rules) : info;
     }
 
     this.position = function (fen, moves) { return run(function (token) { return position({ startFen: fen, moves: moves || [] }, (moves || []).length, token); }); };
     this.recordPosition = function (record, ply) { return run(function (token) { return recordPosition(record, ply, token); }); };
     this.replay = function (text) {
       var parsed;
-      try { parsed = parsePgn(text); } catch (error) { return Promise.reject(error); }
+      try {
+        parsed = parsePgn(text);
+        if (parsed.variant !== (rules ? rules.slug : null)) fail("PGN variant does not match the analysis engine");
+      } catch (error) { return Promise.reject(error); }
       return run(async function (token) {
         var record = { startFen: parsed.startFen, moves: [], san: [], boards: [], headers: parsed.headers, result: parsed.result, variationCount: parsed.variationCount };
+        if (rules) record.variant = { slug: rules.slug, title: rules.title, path: "/variants/" + rules.slug + "/", supported: true };
+        var suffixes = !rules || rules.checks;
         record.boards.push(await position(record, 0, token));
         for (var i = 0; i < parsed.tokens.length; i++) {
           assertActive(token);
-          var pos = record.boards[i], wanted = normalizeSan(parsed.tokens[i]);
+          var pos = record.boards[i], wanted = normalizeSan(parsed.tokens[i]).replace(/^@/, "P@");
           var candidates = pos.legal.filter(function (move) { return normalizeSan(sanCore(pos, move)) === wanted; });
           if (candidates.length !== 1) fail((candidates.length ? "Ambiguous" : "Illegal") + " SAN: " + parsed.tokens[i], i + 1);
           record.moves.push(candidates[0]);
           var next = await position(record, i + 1, token);
-          if (/#/.test(parsed.tokens[i]) && !(next.inCheck && !next.legal.length)) fail("Checkmate suffix does not match position", i + 1);
-          if (/\+/.test(parsed.tokens[i]) && !next.inCheck) fail("Check suffix does not match position", i + 1);
+          if (suffixes && /#/.test(parsed.tokens[i]) && !(next.inCheck && !next.legal.length)) fail("Checkmate suffix does not match position", i + 1);
+          if (suffixes && /\+/.test(parsed.tokens[i]) && !next.inCheck) fail("Check suffix does not match position", i + 1);
           record.san.push(sanCore(pos, candidates[0]) + (next.inCheck ? next.legal.length ? "+" : "#" : ""));
           record.boards.push(next);
         }
@@ -2545,7 +2684,10 @@
       var originalRecord = record, originalIndex = index;
       var style = normalizeStyle(options.style);
       var targetElo = normalizeTargetElo(options.targetElo);
-      var specialEnabled = options.specialMoves !== false;
+      var specialEnabled = !rules && options.specialMoves !== false;
+      // One place for the settings a cached grade must match.
+      var identity = { model: "centipawn", movetime: gradeTime(options.movetime), specialMoves: specialEnabled, engine: workerFile, version: VERSION };
+      if (rules) { identity.rules = rules.slug; identity.scale = rules.scale; }
       var moveMeta = options.moveMeta || null;
 
       return run(async function (token) {
@@ -2556,6 +2698,8 @@
           if (snapshotAnalysis(record)) throw unavailable("The recorded move is unavailable in ordinary chess when custom rules are ignored.");
           throw new Error("No legal move at requested index");
         }
+        // Without special-move probes, a variant grade can spend more on the search itself.
+        var rootShare = !rules ? 800 : pos.legal.length === 1 ? 300 : 1000, playedShare = rules ? 650 : 550;
         var prevPos = originalIndex > 0 ? posFromRecord(originalRecord, originalIndex - 1) : null;
         var prevMove = originalIndex > 0 ? originalRecord.moves[originalIndex - 1] : null;
         if (snapshotAnalysis(record)) {
@@ -2568,25 +2712,25 @@
         }
 
         // 1. Main root search (preserves exact 800 * scale budget scaling).
-        var root = await search(index, 800 * scale, { multiPV: 2 });
+        var root = await search(index, rootShare * scale, { multiPV: 2 });
         if (!root) throw new Error("Analysis budget expired before the position was evaluated");
         var best = root, played = root.alternatives.find(function (line) { return line.pv[0] === move; });
         if (!played) {
-          best = await search(index, 550 * scale, { multiPV: 2, searchmoves: [root.pv[0], move], keepHash: true });
+          best = await search(index, playedShare * scale, { multiPV: 2, searchmoves: [root.pv[0], move], keepHash: true });
           if (!best) throw new Error("Analysis budget expired before the played move was evaluated");
           played = best.alternatives.find(function (line) { return line.pv[0] === move; });
         }
         if (!played) throw new Error("Engine did not evaluate the played move");
 
         var raw = { best: best, played: played, root: root };
-        var provisional = classify({ best: best, played: played, side: pos.turn, specialMoves: false });
+        var provisional = classify({ best: best, played: played, side: pos.turn, specialMoves: false, rules: rules && rules.slug });
         var afterPos = await recordPosition(record, index + 1, token, Math.max(1, deadline - now()) + 200);
         var mateEvidence = null, difficulty = {}, opponent = pos.turn === "w" ? "b" : "w";
 
         // 2. After-position probes: MultiPV >= 2 (unless short-mate confirmation needs focused MultiPV 1)
         // plus shallow/medium difficulty & trap probes.
-        if (provisional.objectiveLabel !== "Best" && afterPos.legal.length) {
-          var checkShortMate = worsensShortMate(best, played, pos.turn);
+        var checkShortMate = worsensShortMate(best, played, pos.turn);
+        if (provisional.objectiveLabel !== "Best" && afterPos.legal.length && (!rules || checkShortMate)) {
           var replyMpv = checkShortMate ? 1 : Math.min(2, afterPos.legal.length);
           var deep = await search(index + 1, 280 * scale, { multiPV: replyMpv });
           if (deep) {
@@ -2601,7 +2745,7 @@
                 depth: deep.depth, bestDepth: best.depth, confirmed: true };
             }
           }
-          if (deep && options.difficulty !== false) {
+          if (deep && !rules && options.difficulty !== false) {
             var shallow = await search(index + 1, 25, { depth: 4, multiPV: 1 });
             var medium = await search(index + 1, 45, { depth: 7, multiPV: 1 });
             if (shallow && medium && deep.depth > medium.depth && medium.depth >= shallow.depth) {
@@ -2761,7 +2905,7 @@
         }
 
         var book = getOpeningBook();
-        var opening = book && !snapshotAnalysis(originalRecord)
+        var opening = book && !rules && !snapshotAnalysis(originalRecord)
           ? book.lookup(originalRecord.moves.slice(0, originalIndex + 1), originalRecord.startFen)
           : null;
 
@@ -2784,6 +2928,7 @@
           legalMoveCount: pos.legal.length,
           moveMeta: moveMeta,
           opening: opening,
+          rules: rules && rules.slug,
           style: style,
           targetElo: targetElo,
           specialMoves: specialEnabled
@@ -2803,14 +2948,14 @@
           specialEvidence: specialEvidence,
           moveMeta: moveMeta,
           historyKey: historyKey(originalRecord, originalIndex + 1),
-          config: { model: "centipawn", movetime: budget, specialMoves: specialEnabled, engine: workerFile, version: VERSION },
-          configKey: VERSION + "|movetime=" + budget + "|specialMoves=" + specialEnabled + "|engine=" + workerFile
+          config: identity,
+          configKey: VERSION + "|movetime=" + budget + "|specialMoves=" + specialEnabled + (rules ? "|rules=" + rules.slug + "@" + rules.scale : "") + "|engine=" + workerFile
         });
       }).catch(function (error) {
         if (error.name !== "AnalysisUnavailableError") throw error;
         return { unavailable: true, reason: error.message, version: VERSION, model: "centipawn", depth: 0,
           historyKey: historyKey(originalRecord, originalIndex + 1),
-          config: { model: "centipawn", movetime: gradeTime(options.movetime), specialMoves: specialEnabled, engine: workerFile, version: VERSION } };
+          config: identity };
       });
     };
     this.cancel = function () { generation++; stopWorker(abortError()); queue = Promise.resolve(); };
@@ -2853,6 +2998,12 @@
     supportsRecord: supportsRecord,
     snapshotAnalysis: snapshotAnalysis,
     analysisFen: analysisFen,
-    Analyzer: Analyzer
+    Analyzer: Analyzer,
+    createAnalyzer: createAnalyzer,
+    engineForRecord: engineForRecord,
+    variantRules: variantRules,
+    startOf: startOf,
+    pocketOf: pocketOf,
+    isDrop: isDrop
   };
 }));
