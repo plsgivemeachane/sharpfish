@@ -22,8 +22,8 @@
   // the same winning chances and every threshold below keeps its meaning.
   // These games only use the nine Objective grades.
   var RULES = {
-    antichess: { slug: "antichess", title: "Antichess", engineId: /antichess/i, scale: 1.6, checks: false },
-    crazyhouse: { slug: "crazyhouse", title: "Crazyhouse", engineId: /crazyhouse/i, scale: 0.56, checks: true, pockets: true }
+    antichess: { slug: "antichess", title: "Antichess", engineId: /antichess/i, scale: 1.5, checks: false },
+    crazyhouse: { slug: "crazyhouse", title: "Crazyhouse", engineId: /crazyhouse/i, scale: 0.6, checks: true, pockets: true }
   };
   function rulesFor(slug) { return Object.prototype.hasOwnProperty.call(RULES, slug) ? RULES[slug] : null; }
   function variantRules(record) { return rulesFor(record && record.variant && record.variant.slug); }
@@ -1291,7 +1291,7 @@
       case "rollercoaster":
         return san + "?! Another wild evaluation swing across 0.0 in a chaotic sequence.";
       case "best":
-        return san + " matches the engine's top choice.";
+        return bestSan && bestSan !== san ? san + " is as strong as the engine's top choice, " + bestSan + "." : san + " matches the engine's top choice.";
       case "excellent":
         return san + " is nearly as strong as " + (bestSan && bestSan !== san ? bestSan : "the best move") + ".";
       case "good":

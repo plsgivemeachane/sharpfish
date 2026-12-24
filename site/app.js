@@ -1465,7 +1465,7 @@ function renderMoves() {
 }
 
 function pgn() {
-  var out = CRAZYHOUSE ? '[Variant "Crazyhouse"]\n\n' :
+  var out = analysisRules() ? '[Variant "' + analysisRules().title + '"]\n\n' :
     SFAnalysis.snapshotAnalysis({ variant: variantInfo() }) ? '[Variant "' + variantInfo().slug + '"]\n\n' : "";
   game.san.forEach(function (s, i) { out += (i % 2 === 0 ? (i / 2 + 1) + ". " : "") + s + " "; });
   if (game.over) {

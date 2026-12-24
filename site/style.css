@@ -330,6 +330,7 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; }
 
 /* ---------- Form fields ---------- */
 .field { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 36px; }
+.field[hidden] { display: none; }
 .field > input, .field > select { margin-left: auto; }
 .field-note { color: var(--faint); font-size: 12px; }
 .field.sub { padding-left: 14px; color: var(--muted); position: relative; }
