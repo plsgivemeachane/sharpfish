@@ -643,3 +643,11 @@ textarea { width: 100%; resize: vertical; background: var(--inset); border: 1px 
 @media (prefers-reduced-motion: reduce) {
   .evalbar-white, .btn, .field.switch input, .field.switch input::before, .phase-bar-fill, .chaos-fill { transition: none; }
 }
+
+/* Crazyhouse pockets beside the player names. */
+.tag-material .pocket-piece { position: relative; width: 30px; height: 30px; padding: 1px; border: 1px solid transparent; border-radius: 6px; background: transparent; cursor: grab; touch-action: none; }
+.tag-material .pocket-piece:disabled { cursor: default; opacity: 0.8; }
+.tag-material .pocket-piece:not(:disabled):hover { background: rgba(255, 255, 255, 0.1); }
+.tag-material .pocket-piece.sel { border-color: var(--accent-hi); background: rgba(52, 191, 211, 0.18); }
+.tag-material .pocket-piece img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.tag-material .pocket-count { position: absolute; right: -2px; bottom: -2px; min-width: 14px; padding: 0 3px; border-radius: 7px; font-size: 10px; line-height: 14px; text-align: center; color: #fff; background: #24506e; }

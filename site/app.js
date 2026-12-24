@@ -258,8 +258,11 @@ var boardEl = $("board");
 
 function variantInfo() {
   var v = window.SHARPFISH_VARIANT || {};
-  return { slug: v.slug || "classic", title: v.title || "Classic", path: v.path || location.pathname, supported: v.supported !== false, analysisMode: v.analysisMode };
+  return { slug: v.slug || window.SHARPFISH_RULES || "classic", title: v.title || "Classic", path: v.path || location.pathname, supported: v.supported !== false, analysisMode: v.analysisMode };
 }
+// Set on variants whose own engine drives the eval bar and grades (Antichess,
+// Crazyhouse); null where stock Stockfish does.
+function analysisRules() { return window.SFAnalysis ? SFAnalysis.variantRules({ variant: variantInfo() }) : null; }
 function historyRecord() {
   if (!game.historyId) return null;
   return {
@@ -457,14 +460,16 @@ function analyse() {
       if (!m) return;
       var depth = (l.match(/ depth (\d+)/) || [])[1];
       var n = Number(m[2]);
-      var title = "Stock Stockfish · depth " + depth;
+      var rules = analysisRules();
+      var title = (rules ? rules.title + " engine" : "Stock Stockfish") + " · depth " + depth;
       if (m[1] === "mate") {
         // "mate 0" = the side to move is already mated
         var whiteWins = n === 0 ? turn === "b" : (n > 0) === (turn === "w");
         setEvalBar(whiteWins ? 1 : 0, n === 0 ? "#" : "M" + Math.abs(n), title);
       } else {
-        var cp = turn === "w" ? n : -n;
-        setEvalBar(winShare(cp), (Math.abs(cp) / 100).toFixed(1), title + " · " + formatScore(l, turn));
+        // Variant engines score on their own scale; show ordinary-chess centipawns.
+        var cp = (turn === "w" ? n : -n) * (rules ? rules.scale : 1);
+        setEvalBar(winShare(cp), (Math.abs(cp) / 100).toFixed(1), title + " · " + (rules ? (cp >= 0 ? "+" : "") + (cp / 100).toFixed(2) : formatScore(l, turn)));
       }
     }
   ).then(function () { if (evalKey === key) evalRunning = false; });
@@ -1441,7 +1446,7 @@ function renderMoves() {
     var key = label ? gradeKeyOf(grade) : "";
     var title = label ? gradeTitleOf(grade) : "";
     var icon = label ? '<img class="move-grade-list-icon" src="' + BADGE_ROOT + escHtml(key) + '.png" alt="" aria-hidden="true">' : "";
-    var textGrade = grade && grade.unavailable ? ' <span class="move-grade" title="Unavailable in ordinary chess">Unavailable</span>' : label ? ' <span class="move-grade grade-' + escHtml(key) + '" title="' + escHtml(title) + '" aria-label="' + escHtml(label) + '">' + escHtml(label) + "</span>" : "";
+    var textGrade = grade && grade.unavailable ? ' <span class="move-grade" title="Unavailable">Unavailable</span>' : label ? ' <span class="move-grade grade-' + escHtml(key) + '" title="' + escHtml(title) + '" aria-label="' + escHtml(label) + '">' + escHtml(label) + "</span>" : "";
     var outcome = grade && grade.outcome ? ' <span class="outcome-pill ' + escHtml(outcomeClassOf(grade.outcome)) + '" title="' + escHtml(grade.outcome) + '">' + escHtml(grade.outcome) + "</span>" : "";
     return '<td data-ply="' + (j + 1) + '" class="' + (j === cur ? "current" : "") + '"><span class="move-grade-slot" title="' + escHtml(title || "Grade pending") + '">' + icon + '</span>' + escHtml(game.san[j]) + textGrade + outcome + "</td>";
   }
@@ -1538,7 +1543,7 @@ boardEl.addEventListener("pointerdown", function (e) {
 }, true);
 $("chk-eval").onchange = toggleEval;
 if (window.SFSound) SFSound.bindToggle($("chk-sound"));
-var gradingSupported = !!window.STOCK_ENGINE_FILE && !!window.SFAnalysis && SFAnalysis.supportsRecord({ variant: variantInfo() });
+var gradingSupported = !!window.SFAnalysis && !!SFAnalysis.engineForRecord({ variant: variantInfo() }) && SFAnalysis.supportsRecord({ variant: variantInfo() });
 $("chk-grade").checked = window.SFLive ? window.SFLive.init() : false;
 if (!gradingSupported) {
   $("chk-grade").checked = false; $("chk-grade").disabled = true;
@@ -1571,6 +1576,11 @@ function syncGradingControls() {
   boardEl.classList.toggle("grade-fx-on", gradeFxEnabled);
 }
 syncGradingControls();
+if (analysisRules()) {
+  // These games use the Objective grades only, so style and special probes do not apply.
+  ["live-grading-style", "chk-special-grades"].forEach(function (id) { if ($(id)) $(id).closest("label").hidden = true; });
+  $("chk-eval").closest("label").querySelector(".field-note").textContent = analysisRules().title + " engine";
+}
 if ($("live-grading-style")) {
   $("live-grading-style").onchange = function () {
     if (window.SFLive) SFLive.setOptions({ style: this.value });
@@ -1699,8 +1709,9 @@ if ($("grades-guide-modal")) {
   }
   engine = new Engine(window.ENGINE_FILE);
   $("evalbar").classList.toggle("off", !$("chk-eval").checked); // off unless ticked
-  if (window.STOCK_ENGINE_FILE) {
-    evalEngine = new Engine(window.STOCK_ENGINE_FILE);
+  var evalFile = window.SFAnalysis ? SFAnalysis.engineForRecord({ variant: variantInfo() }) : window.STOCK_ENGINE_FILE;
+  if (evalFile) {
+    evalEngine = new Engine(evalFile);
     evalEngine.worker.onerror = function () { $("evalbar").classList.add("off"); evalEngine = null; };
     evalEngine.request(["uci"], function (l) { return l === "uciok"; });
   } else {
