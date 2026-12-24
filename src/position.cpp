@@ -52,6 +52,7 @@ Key psq[PIECE_NB][SQUARE_NB];
 Key enpassant[FILE_NB];
 Key castling[CASTLING_RIGHT_NB];
 Key side, noPawns;
+Key inHand[PIECE_NB][17];  // Crazyhouse pocket counts
 
 }
 
@@ -88,7 +89,7 @@ std::ostream& operator<<(std::ostream& os, const Position& pos) {
         os << UCIEngine::square(pop_lsb(b)) << " ";
 
 #ifndef __NO_SYZYGY__
-    if (Tablebases::MaxCardinality >= popcount(pos.pieces()) && !pos.can_castle(ANY_CASTLING))
+    if (!Variant::Crazyhouse && Tablebases::MaxCardinality >= popcount(pos.pieces()) && !pos.can_castle(ANY_CASTLING))
     {
         StateInfo st;
 
@@ -139,6 +140,10 @@ void Position::init() {
 
     Zobrist::side    = rng.rand<Key>();
     Zobrist::noPawns = rng.rand<Key>();
+
+    for (Piece pc : Pieces)
+        for (int n = 1; n < 17; ++n)
+            Zobrist::inHand[pc][n] = rng.rand<Key>();
 
     // Prepare the cuckoo tables
     cuckoo.fill(0);
@@ -228,6 +233,29 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
         if (isspace(token))
             break;
 
+        if (Variant::Crazyhouse && token == '~')
+        {
+            if (file == FILE_A || empty(make_square(File(file - 1), Rank(rank))))
+                return PositionSetError("Invalid FEN. Promoted marker without a piece.");
+            promotedBB |= make_square(File(file - 1), Rank(rank));
+            continue;
+        }
+
+        if (Variant::Crazyhouse && token == '[')
+        {
+            while ((ss >> token) && token != ']')
+            {
+                const usize idx = PieceToChar.find(token);
+                if (idx == string::npos || token == ' ' || type_of(Piece(idx)) == KING)
+                    return PositionSetError("Invalid FEN. Invalid pocket piece.");
+                if (++hand[idx] > 16)
+                    return PositionSetError("Invalid FEN. Too many pocket pieces.");
+            }
+            if (token != ']')
+                return PositionSetError("Invalid FEN. Unterminated pocket.");
+            continue;
+        }
+
         if (isdigit(token))
         {
             const int diff = (token - '0');
@@ -281,6 +309,9 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
 
     for (Color c : {WHITE, BLACK})
     {
+        // Crazyhouse drops can put more pawns or pieces of a kind on the board.
+        if (Variant::Crazyhouse)
+            break;
         if (count<PAWN>(c) > 8)
             return PositionSetError(std::string("Unsupported position. ")
                                     + (c == WHITE ? "WHITE" : "BLACK") + " has more than 8 pawns.");
@@ -528,6 +559,8 @@ void Position::set_state() const {
         st->key ^= Zobrist::side;
 
     st->key ^= Zobrist::castling[st->castlingRights];
+    for (Piece pc : Pieces)
+        st->key ^= Zobrist::inHand[pc][hand[pc]];
     st->materialKey = compute_material_key();
 }
 
@@ -579,12 +612,25 @@ string Position::fen() const {
                 ss << emptyCnt;
 
             if (f <= FILE_H)
+            {
                 ss << PieceToChar[piece_on(make_square(f, r))];
+                if (promotedBB & make_square(f, r))
+                    ss << '~';
+            }
         }
 
         if (r == RANK_1)
             break;
         ss << '/';
+    }
+
+    if constexpr (Variant::Crazyhouse)
+    {
+        ss << '[';
+        for (Color c : {WHITE, BLACK})
+            for (PieceType pt : {QUEEN, ROOK, BISHOP, KNIGHT, PAWN})
+                ss << string(hand[make_piece(c, pt)], PieceToChar[make_piece(c, pt)]);
+        ss << ']';
     }
 
     ss << (sideToMove == WHITE ? " w " : " b ");
@@ -665,6 +711,11 @@ bool Position::attackers_to_exist(Square s, Bitboard occupied, Color c) const {
 bool Position::legal(Move m) const {
 
     assert(m.is_ok());
+
+    // Drops never expose the own king; evasion generation only offers drops
+    // that block the check.
+    if (is_drop(m))
+        return true;
 
     Color  us   = sideToMove;
     Square from = m.from_sq();
@@ -776,6 +827,9 @@ bool Position::gives_check(Move m) const {
     assert(m.is_ok());
     assert(color_of(moved_piece(m)) == sideToMove);
 
+    if (is_drop(m))
+        return check_squares(drop_type(m)) & m.to_sq();
+
     Square from = m.from_sq();
     Square to   = m.to_sq();
 
@@ -853,6 +907,70 @@ void Position::do_move(Move                      m,
 
     dpps.before[WHITE] = pieces(WHITE, PAWN);
     dpps.before[BLACK] = pieces(BLACK, PAWN);
+    st->capturedPromoted = false;
+
+    if (is_drop(m))
+    {
+        // Crazyhouse drop. NNUE is not used by the Crazyhouse search, so the
+        // dirty-piece record only has to be well formed.
+        Color     us = sideToMove;
+        Square    to = m.to_sq();
+        PieceType pt = drop_type(m);
+        Piece     pc = make_piece(us, pt);
+
+        dp.pc        = pc;
+        dp.from      = to;
+        dp.to        = to;
+        dp.add_sq    = SQ_NONE;
+        dp.remove_sq = SQ_NONE;
+
+        k ^= Zobrist::psq[pc][to] ^ Zobrist::inHand[pc][hand[pc]] ^ Zobrist::inHand[pc][hand[pc] - 1];
+        hand[pc]--;
+        if (st->epSquare != SQ_NONE)
+        {
+            k ^= Zobrist::enpassant[file_of(st->epSquare)];
+            st->epSquare = SQ_NONE;
+        }
+        st->materialKey ^= Zobrist::psq[pc][8 + pieceCount[pc]];
+        if (pt == PAWN)
+        {
+            st->pawnKey ^= Zobrist::psq[pc][to];
+            st->rule50 = 0;
+        }
+        else
+        {
+            st->nonPawnMaterial[us] += PieceValue[pc];
+            st->nonPawnKey[us] ^= Zobrist::psq[pc][to];
+            if (pt <= BISHOP)
+                st->minorPieceKey ^= Zobrist::psq[pc][to];
+        }
+        put_piece(pc, to, &dts);
+        if (tt)
+            prefetch(tt->first_entry(adjust_key50(k)));
+        st->key           = k;
+        st->capturedPiece = NO_PIECE;
+        st->checkersBB    = givesCheck ? attackers_to(square<KING>(~us)) & pieces(us) : 0;
+        sideToMove        = ~sideToMove;
+        set_check_info();
+        st->repetition = 0;
+        int end        = std::min(st->rule50, st->pliesFromNull);
+        if (end >= 4)
+        {
+            StateInfo* stp = st->previous->previous;
+            for (int i = 4; i <= end; i += 2)
+            {
+                stp = stp->previous->previous;
+                if (stp->key == st->key)
+                {
+                    st->repetition = stp->repetition ? -i : i;
+                    break;
+                }
+            }
+        }
+        dpps.after[WHITE] = pieces(WHITE, PAWN);
+        dpps.after[BLACK] = pieces(BLACK, PAWN);
+        return;
+    }
 
     Color  us       = sideToMove;
     Color  them     = ~us;
@@ -917,6 +1035,16 @@ void Position::do_move(Move                      m,
 
         dp.remove_pc = captured;
         dp.remove_sq = capsq;
+
+        if constexpr (Variant::Crazyhouse)
+        {
+            // The capturer pockets the piece (a promoted piece reverts to a pawn).
+            st->capturedPromoted = bool(promotedBB & capsq);
+            promotedBB &= ~square_bb(capsq);
+            Piece gained = make_piece(us, st->capturedPromoted ? PAWN : type_of(captured));
+            k ^= Zobrist::inHand[gained][hand[gained]] ^ Zobrist::inHand[gained][hand[gained] + 1];
+            hand[gained]++;
+        }
 
         k ^= Zobrist::psq[captured][capsq];
         st->materialKey ^=
@@ -1047,6 +1175,14 @@ void Position::do_move(Move                      m,
         }
     }
 
+    if constexpr (Variant::Crazyhouse)
+    {
+        if (m.type_of() == PROMOTION)
+            promotedBB |= to;
+        else if (m.type_of() != CASTLING && (promotedBB & from))
+            promotedBB ^= from | to;
+    }
+
     // Set capture piece
     st->capturedPiece = captured;
 
@@ -1101,6 +1237,30 @@ void Position::undo_move(Move m) {
     Square from = m.from_sq();
     Square to   = m.to_sq();
     Piece  pc   = piece_on(to);
+
+    if (is_drop(m))
+    {
+        remove_piece(to);
+        hand[pc]++;
+        st = st->previous;
+        --gamePly;
+        return;
+    }
+
+    if constexpr (Variant::Crazyhouse)
+    {
+        if (m.type_of() == PROMOTION)
+            promotedBB &= ~square_bb(to);
+        else if (m.type_of() != CASTLING && (promotedBB & to))
+            promotedBB ^= from | to;
+        if (st->capturedPiece)
+        {
+            Piece gained = make_piece(us, st->capturedPromoted ? PAWN : type_of(st->capturedPiece));
+            hand[gained]--;
+            if (st->capturedPromoted)
+                promotedBB |= to;
+        }
+    }
 
     assert(empty(from) || m.type_of() == CASTLING);
     assert(type_of(st->capturedPiece) != KING);
@@ -1635,7 +1795,8 @@ bool Position::pos_is_ok() const {
         assert(0 && "pos_is_ok: Kings");
 #endif
 
-    if ((pieces(PAWN) & (Rank1BB | Rank8BB)) || count<PAWN>(WHITE) > 8 || count<PAWN>(BLACK) > 8)
+    if ((pieces(PAWN) & (Rank1BB | Rank8BB))
+        || (!Variant::Crazyhouse && (count<PAWN>(WHITE) > 8 || count<PAWN>(BLACK) > 8)))
 #ifdef __EMSCRIPTEN__
         return false;
 #else
@@ -1660,7 +1821,8 @@ bool Position::pos_is_ok() const {
     }
 
     if ((pieces(WHITE) & pieces(BLACK)) || (pieces(WHITE) | pieces(BLACK)) != pieces()
-        || popcount(pieces(WHITE)) > 16 || popcount(pieces(BLACK)) > 16)
+        // Crazyhouse drops can give one side more than 16 pieces on the board.
+        || (!Variant::Crazyhouse && (popcount(pieces(WHITE)) > 16 || popcount(pieces(BLACK)) > 16)))
 #ifdef __EMSCRIPTEN__
         return false;
 #else

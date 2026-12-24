@@ -31,7 +31,13 @@ namespace Stockfish::Variant {
 
 // What your variant is, shown by "uci" as "id name Stockfish variant (<this>)".
 // Example: "Knights only". "" keeps the default Stockfish name.
-constexpr const char* EngineName = "";
+constexpr const char* EngineName = "Crazyhouse";
+// Crazyhouse: a captured piece changes colour and goes into the capturer's
+// pocket; instead of moving, a player may drop a pocket piece on any empty
+// square (pawns not on the first or last rank).  A captured promoted piece
+// returns to the pocket as a pawn.  Full game variant: the rules bind both
+// sides.  Kept off in the stock build.
+constexpr bool Crazyhouse = true;
 
 // -----------------------------------------------------------------------------
 //  1. PIECE VALUES

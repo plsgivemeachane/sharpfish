@@ -699,6 +699,9 @@ std::string UCIEngine::move(Move m, bool chess960) {
     Square from = m.from_sq();
     Square to   = m.to_sq();
 
+    if (Position::is_drop(m))
+        return std::string(1, " PNBRQK"[Position::drop_type(m)]) + "@" + square(to);
+
     if (m.type_of() == CASTLING && !chess960)
         to = make_square(to > from ? FILE_G : FILE_C, rank_of(from));
 
@@ -722,7 +725,7 @@ Move UCIEngine::to_move(const Position& pos, std::string str) {
     str = to_lower(str);
 
     for (const auto& m : MoveList<LEGAL>(pos))
-        if (str == move(m, pos.is_chess960()))
+        if (str == to_lower(move(m, pos.is_chess960())))
             return m;
 
     return Move::none();

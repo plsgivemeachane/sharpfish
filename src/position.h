@@ -32,6 +32,7 @@
 #include "attacks.h"
 #include "bitboard.h"
 #include "types.h"
+#include "variant/config.h"
 
 namespace Stockfish {
 
@@ -64,6 +65,7 @@ struct StateInfo {
     Bitboard   checkSquares[PIECE_TYPE_NB];
     Piece      capturedPiece;
     int        repetition;
+    bool       capturedPromoted;  // Crazyhouse: the captured piece had been promoted
 };
 
 
@@ -137,6 +139,20 @@ class Position {
     bool  legal(Move m) const;
     bool  pseudo_legal(const Move m) const;
     bool  capture(Move m) const;
+    // Crazyhouse drops are encoded with from == to: PROMOTION type with the
+    // promotion bits for N/B/R/Q, EN_PASSANT type for pawns. Neither can
+    // occur as a real move with from == to.
+    static constexpr bool is_drop(Move m) {
+        return Variant::Crazyhouse && m.type_of() != NORMAL && m.from_sq() == m.to_sq();
+    }
+    static constexpr PieceType drop_type(Move m) {
+        return m.type_of() == EN_PASSANT ? PAWN : m.promotion_type();
+    }
+    static constexpr Move make_drop(PieceType pt, Square s) {
+        return pt == PAWN ? Move::make<EN_PASSANT>(s, s) : Move::make<PROMOTION>(s, s, pt);
+    }
+    int      in_hand(Color c, PieceType pt) const { return hand[make_piece(c, pt)]; }
+    Bitboard promoted_pieces() const { return promotedBB; }
     bool  capture_stage(Move m) const;
     bool  gives_check(Move m) const;
     Piece moved_piece(Move m) const;
@@ -229,6 +245,8 @@ class Position {
     Color      sideToMove;
     bool       chess960;
     Dirties    scratchDirties;
+    int        hand[PIECE_NB];   // Crazyhouse pockets, indexed by owner's piece
+    Bitboard   promotedBB;       // Crazyhouse: pieces that were pawns
 };
 
 std::ostream& operator<<(std::ostream& os, const Position& pos);
@@ -244,7 +262,11 @@ inline const std::array<Piece, SQUARE_NB>& Position::piece_array() const { retur
 
 inline bool Position::empty(Square s) const { return piece_on(s) == NO_PIECE; }
 
-inline Piece Position::moved_piece(Move m) const { return piece_on(m.from_sq()); }
+inline Piece Position::moved_piece(Move m) const {
+    if (is_drop(m))
+        return make_piece(sideToMove, drop_type(m));
+    return piece_on(m.from_sq());
+}
 
 inline Bitboard Position::pieces() const { return byTypeBB[ALL_PIECES]; }
 
@@ -351,6 +373,9 @@ inline bool Position::dtz_is_dtm() const {
 inline bool Position::capture(Move m) const {
     assert(m.is_ok());
 
+    if (is_drop(m))
+        return false;
+
     const MoveType mt = m.type_of();
 
     if (mt == NORMAL || mt == PROMOTION)
@@ -364,6 +389,9 @@ inline bool Position::capture(Move m) const {
 // generation is needed to avoid the generation of duplicate moves.
 inline bool Position::capture_stage(Move m) const {
     assert(m.is_ok());
+
+    if (is_drop(m))
+        return false;
 
     const MoveType mt = m.type_of();
 

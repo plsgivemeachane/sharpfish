@@ -226,6 +226,18 @@ Move* generate_all(const Position& pos, Move* moveList) {
         moveList = generate_moves<Us, BISHOP>(pos, moveList, target);
         moveList = generate_moves<Us, ROOK>(pos, moveList, target);
         moveList = generate_moves<Us, QUEEN>(pos, moveList, target);
+
+        // Crazyhouse drops: onto empty target squares (blocking squares when
+        // in check); pawns never on the first or last rank.
+        if constexpr (Variant::Crazyhouse)
+            if (Type == QUIETS || Type == NON_EVASIONS || Type == EVASIONS)
+            {
+                Bitboard empties = target & ~pos.pieces();
+                for (PieceType pt : {PAWN, KNIGHT, BISHOP, ROOK, QUEEN})
+                    if (pos.in_hand(Us, pt))
+                        for (Bitboard b = pt == PAWN ? empties & ~(Rank1BB | Rank8BB) : empties; b;)
+                            *moveList++ = Position::make_drop(pt, pop_lsb(b));
+            }
     }
 
     Bitboard b = Attacks::attacks_bb<KING>(ksq) & (Type == EVASIONS ? ~pos.pieces(Us) : target);

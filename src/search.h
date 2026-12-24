@@ -391,6 +391,16 @@ class Worker {
 
    private:
     bool iterative_deepening();
+    // Crazyhouse search (see search.cpp)
+    Value zh_search_root();
+    Value zh_negamax(Position&, int depth, Value alpha, Value beta, int ply);
+    Value zh_qsearch(Position&, Value alpha, Value beta, int ply, int qdepth);
+    Value zh_evaluate(const Position&) const;
+    bool  zh_out_of_time();
+    std::vector<Move> zhPrevPv;
+    Move              zhKillers[MAX_PLY + 1][2];
+    Move              zhPv[MAX_PLY + 1][MAX_PLY + 1];
+    int               zhPvLen[MAX_PLY + 1];
 
     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
     void

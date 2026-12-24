@@ -197,6 +197,310 @@ void Search::Worker::ensure_network_replicated() {
     (void) (network[numaAccessToken]);
 }
 
+// ---------------------------------------------------------------------------
+// Crazyhouse search. Stockfish's NNUE, SEE, history tables and pruning are
+// tuned for orthodox chess and do not know about pockets or drops, so this
+// path uses legal move generation with a compact alpha-beta: iterative
+// deepening, previous-PV-first ordering, MVV-LVA captures, killers, check
+// extension, late-move reductions and a capture/evasion quiescence search.
+namespace {
+constexpr int ZhBoardValue[PIECE_TYPE_NB] = {0, 100, 300, 320, 470, 900, 0, 0};
+constexpr int ZhHandValue[PIECE_TYPE_NB]  = {0, 140, 340, 330, 450, 880, 0, 0};
+}
+
+Value Search::Worker::zh_evaluate(const Position& pos) const {
+    int score[COLOR_NB] = {0, 0};
+    int handTotal[COLOR_NB] = {0, 0};
+    const Bitboard occ = pos.pieces();
+    for (Color c : {WHITE, BLACK})
+    {
+        for (PieceType pt : {PAWN, KNIGHT, BISHOP, ROOK, QUEEN})
+        {
+            score[c] += ZhBoardValue[pt] * popcount(pos.pieces(c, pt));
+            score[c] += ZhHandValue[pt] * pos.in_hand(c, pt);
+            handTotal[c] += pos.in_hand(c, pt) * (pt == PAWN ? 1 : pt == QUEEN ? 4 : 2);
+        }
+        // Light mobility for pieces on the board.
+        for (Bitboard b = pos.pieces(c, KNIGHT, BISHOP, ROOK, QUEEN); b;)
+        {
+            Square s = pop_lsb(b);
+            score[c] += 2 * popcount(Attacks::attacks_bb(type_of(pos.piece_on(s)), s, occ) & ~pos.pieces(c));
+        }
+    }
+    // King safety dominates crazyhouse: count enemy attacks on the king zone,
+    // weighted by how much the enemy can still drop, and reward defenders.
+    for (Color c : {WHITE, BLACK})
+    {
+        Color    them = ~c;
+        Square   ksq  = pos.square<KING>(c);
+        Bitboard kAtt = Attacks::attacks_bb<KING>(ksq);
+        Bitboard zone = kAtt | ksq;
+        int      attacks = 0;
+        for (Bitboard z = zone; z;)
+            attacks += popcount(pos.attackers_to(pop_lsb(z), occ) & pos.pieces(them));
+        int holes    = popcount(kAtt & ~occ);
+        int defended = popcount(kAtt & pos.pieces(c));
+        int danger   = attacks * (12 + 3 * handTotal[them]) + holes * (4 + 3 * handTotal[them]);
+        score[c] -= danger * danger / 64 + danger / 2;
+        score[c] += 6 * defended;
+    }
+    Color us = pos.side_to_move();
+    return Value(score[us] - score[~us] + 15);  // small tempo bonus
+}
+
+bool Search::Worker::zh_out_of_time() {
+    if (threads.stop)
+        return true;
+    if (limits.nodes && nodes >= limits.nodes)
+        threads.stop = true;
+    else if (!limits.infinite && (nodes & 1023) == 0)
+    {
+        const auto budget = limits.movetime ? limits.movetime : main_manager()->tm.maximum();
+        if (main_manager()->tm.elapsed_time() >= budget)
+            threads.stop = true;
+    }
+    return threads.stop;
+}
+
+namespace {
+struct ZhScored {
+    Move m;
+    int  score;
+};
+int zh_capture_score(const Position& pos, Move m) {
+    Piece victim = m.type_of() == EN_PASSANT ? make_piece(~pos.side_to_move(), PAWN) : pos.piece_on(m.to_sq());
+    return 100000 + 10 * ZhBoardValue[type_of(victim)] - ZhBoardValue[type_of(pos.moved_piece(m))];
+}
+}
+
+Value Search::Worker::zh_qsearch(Position& pos, Value alpha, Value beta, int ply, int qdepth) {
+    ++nodes;
+    zhPvLen[ply] = 0;
+    if (zh_out_of_time())
+        return VALUE_DRAW;
+    const bool inCheck = bool(pos.checkers());
+    if (ply >= MAX_PLY - 1)
+        return zh_evaluate(pos);
+
+    MoveList<LEGAL> moves(pos);
+    if (!moves.size())
+        return inCheck ? mated_in(ply) : VALUE_DRAW;
+
+    Value best = -VALUE_INFINITE;
+    if (!inCheck)
+    {
+        best = zh_evaluate(pos);
+        if (best >= beta || qdepth <= -8)
+            return best;
+        alpha = std::max(alpha, best);
+    }
+    else if (qdepth <= -6)
+        return zh_evaluate(pos);
+
+    ZhScored list[MAX_MOVES];
+    int      n = 0;
+    for (const auto& m : moves)
+    {
+        bool cap = pos.capture(m) || (m.type_of() == PROMOTION && !Position::is_drop(m) && m.promotion_type() == QUEEN);
+        if (!inCheck && !cap)
+            continue;
+        list[n++] = {m, cap ? zh_capture_score(pos, m) : 0};
+    }
+    std::stable_sort(list, list + n, [](const ZhScored& a, const ZhScored& b) { return a.score > b.score; });
+
+    for (int i = 0; i < n; ++i)
+    {
+        StateInfo st;
+        pos.do_move(list[i].m, st);
+        Value score = -zh_qsearch(pos, -beta, -alpha, ply + 1, qdepth - 1);
+        pos.undo_move(list[i].m);
+        if (threads.stop)
+            return VALUE_DRAW;
+        if (score > best)
+        {
+            best = score;
+            if (score > alpha)
+            {
+                alpha = score;
+                if (alpha >= beta)
+                    break;
+            }
+        }
+    }
+    return best;
+}
+
+Value Search::Worker::zh_negamax(Position& pos, int depth, Value alpha, Value beta, int ply) {
+    zhPvLen[ply] = 0;
+    const bool inCheck = bool(pos.checkers());
+    if (inCheck && ply < 2 * rootDepth)
+        ++depth;  // check extension
+    if (depth <= 0)
+        return zh_qsearch(pos, alpha, beta, ply, 0);
+
+    ++nodes;
+    if (zh_out_of_time())
+        return VALUE_DRAW;
+    if (ply >= MAX_PLY - 2)
+        return zh_evaluate(pos);
+    if (pos.is_draw(ply))
+        return VALUE_DRAW;
+
+    MoveList<LEGAL> moves(pos);
+    if (!moves.size())
+        return inCheck ? mated_in(ply) : VALUE_DRAW;
+
+    // Mate distance pruning
+    alpha = std::max(mated_in(ply), alpha);
+    beta  = std::min(mate_in(ply + 1), beta);
+    if (alpha >= beta)
+        return alpha;
+
+    Move pvMove = ply < int(zhPrevPv.size()) ? zhPrevPv[ply] : Move::none();
+    ZhScored list[MAX_MOVES];
+    int      n = 0;
+    for (const auto& m : moves)
+    {
+        int sc = 0;
+        if (m == pvMove)
+            sc = 1 << 30;
+        else if (pos.capture(m))
+            sc = zh_capture_score(pos, m);
+        else if (m == zhKillers[ply][0])
+            sc = 90000;
+        else if (m == zhKillers[ply][1])
+            sc = 80000;
+        else if (pos.gives_check(m))
+            sc = 70000 + ZhBoardValue[type_of(pos.moved_piece(m))];
+        else if (Position::is_drop(m))
+        {
+            // Prefer drops near the enemy king, and cheap pieces.
+            Square ek = pos.square<KING>(~pos.side_to_move());
+            sc = 1000 - 40 * std::max(std::abs(file_of(m.to_sq()) - file_of(ek)), std::abs(rank_of(m.to_sq()) - rank_of(ek))) - ZhBoardValue[Position::drop_type(m)] / 20;
+        }
+        else
+            sc = 2000;
+        list[n++] = {m, sc};
+    }
+    std::stable_sort(list, list + n, [](const ZhScored& a, const ZhScored& b) { return a.score > b.score; });
+
+    Value best = -VALUE_INFINITE;
+    for (int i = 0; i < n; ++i)
+    {
+        Move m        = list[i].m;
+        bool quiet    = !pos.capture(m);
+        bool givesChk = pos.gives_check(m);
+        StateInfo st;
+        pos.do_move(m, st);
+        Value score;
+        // Late move reductions for quiet, non-checking moves.
+        int r = (depth >= 3 && i >= 4 && quiet && !givesChk && !inCheck) ? (i >= 16 ? 2 : 1) : 0;
+        if (i == 0)
+            score = -zh_negamax(pos, depth - 1, -beta, -alpha, ply + 1);
+        else
+        {
+            score = -zh_negamax(pos, depth - 1 - r, -alpha - 1, -alpha, ply + 1);
+            if (score > alpha && !threads.stop)
+                score = -zh_negamax(pos, depth - 1, -beta, -alpha, ply + 1);
+        }
+        pos.undo_move(m);
+        if (threads.stop)
+            return VALUE_DRAW;
+        if (score > best)
+        {
+            best = score;
+            if (score > alpha)
+            {
+                alpha = score;
+                zhPv[ply][0] = m;
+                for (int k = 0; k < zhPvLen[ply + 1]; ++k)
+                    zhPv[ply][k + 1] = zhPv[ply + 1][k];
+                zhPvLen[ply] = zhPvLen[ply + 1] + 1;
+                if (alpha >= beta)
+                {
+                    if (quiet && zhKillers[ply][0] != m)
+                    {
+                        zhKillers[ply][1] = zhKillers[ply][0];
+                        zhKillers[ply][0] = m;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return best;
+}
+
+Value Search::Worker::zh_search_root() {
+    Skill skill(options["Skill Level"], bool(options["UCI_LimitStrength"]), int(options["UCI_Elo"]));
+    int maxDepth = limits.depth ? limits.depth : 64;
+    if (skill.enabled())
+        maxDepth = std::min(maxDepth, skill.beginner() ? 1 : 1 + int(skill.level) / 4);
+    maxDepth = std::clamp(maxDepth, 1, 64);
+    const usize multiPV = usize(options["MultiPV"]);
+    zhPrevPv.clear();
+    for (auto& k : zhKillers)
+        k[0] = k[1] = Move::none();
+
+    for (rootDepth = 1; rootDepth <= maxDepth && !threads.stop; ++rootDepth)
+    {
+        // Each root move is searched with a full window so every move gets an
+        // exact score (needed for MultiPV and the Skill Level picker).
+        auto iteration = rootMoves;
+        if (!zhPrevPv.empty())
+            std::stable_partition(iteration.begin(), iteration.end(),
+                                  [&](const RootMove& rm) { return rm.pv[0] == zhPrevPv[0]; });
+        Value alpha = -VALUE_INFINITE;
+        bool  first = true;
+        for (auto& rm : iteration)
+        {
+            Move      rootMove = rm.pv[0];
+            StateInfo st;
+            rootPos.do_move(rootMove, st);
+            Value score;
+            if (first || skill.enabled() || multiPV > 1)
+                score = -zh_negamax(rootPos, rootDepth - 1, -VALUE_INFINITE, VALUE_INFINITE, 1);
+            else
+            {
+                score = -zh_negamax(rootPos, rootDepth - 1, -alpha - 1, -alpha, 1);
+                if (score > alpha && !threads.stop)
+                    score = -zh_negamax(rootPos, rootDepth - 1, -VALUE_INFINITE, -alpha, 1);
+            }
+            rootPos.undo_move(rootMove);
+            if (threads.stop)
+                break;
+            // Moves that failed low only have an upper bound; keep them below.
+            rm.score = rm.uciScore = (first || score > alpha || skill.enabled() || multiPV > 1)
+                                     ? score : std::min(score, alpha) - 1;
+            rm.pv.assign(1, rootMove);
+            for (int k = 0; k < zhPvLen[1]; ++k)
+                rm.pv.push_back(zhPv[1][k]);
+            if (first || score > alpha)
+                alpha = score;
+            first = false;
+        }
+        if (threads.stop)
+            break;
+        std::stable_sort(iteration.begin(), iteration.end());
+        rootMoves = std::move(iteration);
+        zhPrevPv.assign(rootMoves[0].pv.begin(), rootMoves[0].pv.end());
+        main_manager()->output_pv(*this, threads, tt, rootDepth);
+        if (std::abs(rootMoves[0].score) >= VALUE_MATE_IN_MAX_PLY && rootDepth > 4)
+            break;
+        if (!limits.infinite && main_manager()->tm.elapsed_time() >= main_manager()->tm.optimum() / 2)
+            break;
+    }
+    if (skill.enabled() && rootMoves.size() > 1)
+    {
+        Move choice   = skill.pick_best(rootPos, rootMoves, rootMoves.size());
+        auto selected = std::find_if(rootMoves.begin(), rootMoves.end(),
+                                     [choice](const auto& rm) { return rm.pv[0] == choice; });
+        if (selected != rootMoves.end())
+            std::iter_swap(rootMoves.begin(), selected);
+    }
+    return rootMoves[0].score;
+}
+
 void Search::Worker::start_searching() {
 
 #ifdef __EMSCRIPTEN_SINGLE_THREADED__
@@ -222,6 +526,14 @@ void Search::Worker::start_searching() {
         main_manager()->updates.onUpdateNoMoves(
           {0, {rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW, rootPos}});
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
+        return;
+    }
+
+    if constexpr (Variant::Crazyhouse)
+    {
+        zh_search_root();
+        threads.stop = true;
+        main_manager()->updates.onBestmove(UCIEngine::move(rootMoves[0].pv[0], rootPos.is_chess960()), "");
         return;
     }
 

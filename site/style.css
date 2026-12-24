@@ -667,3 +667,22 @@ option { background: #0c2642; color: var(--text); }
   .modal-backdrop { padding: 10px; }
   .modal-head, .modal-body { padding-left: 14px; padding-right: 14px; }
 }
+
+/* Crazyhouse pockets: captured pieces waiting to be dropped. */
+.pocket { display: flex; align-items: center; gap: 2px; flex: none; min-height: 36px; }
+.pocket:empty { display: none; }
+.pocket-piece {
+  position: relative; width: 36px; height: 36px; padding: 0;
+  border: 1px solid transparent; border-radius: 8px; background: transparent;
+  cursor: default; touch-action: none;
+}
+.pocket-piece img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.pocket-piece.mine { cursor: grab; }
+.pocket-piece.mine:hover { background: rgba(255, 255, 255, 0.08); }
+.pocket-piece.sel { border-color: var(--accent, #2589e8); background: rgba(37, 137, 232, 0.18); }
+.pocket-piece:disabled { opacity: 0.85; }
+.pocket-count {
+  position: absolute; right: -2px; bottom: -2px; min-width: 15px; padding: 0 3px;
+  border-radius: 8px; background: #222; color: #fff; font: 700 11px/15px system-ui, sans-serif;
+}
+@media (max-width: 520px) { .pocket-piece { width: 28px; height: 28px; } }

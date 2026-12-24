@@ -76,6 +76,7 @@ function setTag(el, who, engineName, selectedBot) {
 }
 
 function renderMaterial(board, flipped) {
+  if (CRAZYHOUSE) { renderPockets(); return; } // pockets replace the captured-material strip
   if (!window.SFAnalysis || !SFAnalysis.materialSummary) return;
   var startBoard = game.boards && game.boards[0] && game.boards[0].board || null;
   var mat = SFAnalysis.materialSummary(board, startBoard);
@@ -161,9 +162,24 @@ function pieceImg(p) { // p is a FEN letter, e.g. "N" or "q"
   return "pieces/" + color + p.toUpperCase() + ".svg";
 }
 
+// Crazyhouse: captured pieces go to the capturer's pocket and can be dropped
+// on an empty square instead of moving. Drops use UCI "N@f3"; its first two
+// characters ("N@") act as the "from square" of a pocket piece.
+var CRAZYHOUSE = window.SHARPFISH_RULES === "crazyhouse" || (window.SHARPFISH_VARIANT || {}).slug === "crazyhouse";
+function isDrop(uci) { return !!uci && uci[1] === "@"; }
+// Pockets from a FEN like ".../RNBQKBNR[Pn] w ..." -> { w: { P: 1 }, b: { N: 1 } }
+function parsePocket(fen) {
+  var pocket = { w: {}, b: {} }, m = String(fen || "").split(" ")[0].match(/\[([^\]]*)\]$/);
+  if (m) Array.from(m[1]).forEach(function (ch) {
+    var side = ch === ch.toUpperCase() ? "w" : "b", t = ch.toUpperCase();
+    pocket[side][t] = (pocket[side][t] || 0) + 1;
+  });
+  return pocket;
+}
+
 function parseBoard(fen) { // -> { e4: "P", ... }
   var board = {};
-  fen.split(" ")[0].split("/").forEach(function (row, i) {
+  fen.split(" ")[0].replace(/\[[^\]]*\]$/, "").replace(/~/g, "").split("/").forEach(function (row, i) {
     var file = 0;
     for (var ch of row) {
       if (/\d/.test(ch)) file += Number(ch);
@@ -179,6 +195,7 @@ function isWhite(p) { return p && p === p.toUpperCase(); }
 // moves before the move. "+"/"#" are added later, once the engine reports
 // whether the new position is check or mate.
 function toSan(pos, uci) {
+  if (isDrop(uci)) return uci; // "N@f3"; a check mark is added like any other move
   var from = uci.slice(0, 2), to = uci.slice(2, 4), promo = uci[4];
   var piece = pos.board[from];
   var type = piece.toUpperCase();
@@ -204,6 +221,7 @@ function toSan(pos, uci) {
 }
 
 function insufficientMaterial(board) {
+  if (CRAZYHOUSE) return false; // captured pieces come back as drops
   var others = Object.values(board).filter(function (p) { return p.toUpperCase() !== "K"; });
   return others.length === 0 || (others.length === 1 && /[nbNB]/.test(others[0]));
 }
@@ -326,7 +344,7 @@ function refreshPosition() {
       var m;
       if (l.indexOf("Fen: ") === 0) fen = l.slice(5).trim();
       else if (l.indexOf("Checkers:") === 0) inCheck = l.slice(9).trim().length > 0;
-      else if ((m = l.match(/^([a-h][1-8][a-h][1-8][qrbn]?): \d+$/))) legal.push(m[1]);
+      else if ((m = l.match(/^([a-h][1-8][a-h][1-8][qrbn]?|[PNBRQ]@[a-h][1-8]): \d+$/))) legal.push(m[1]);
     });
     var parts = fen.split(" ");
     return {
@@ -962,6 +980,71 @@ function shapeSvg(s) { // board is an 8x8 viewBox, one unit per square
     '<polygon points="' + str(head) + '" fill="' + color + '"/></g>';
 }
 
+// ---- Crazyhouse pockets: click a pocket piece then a square, or drag it out.
+// The selection key is "N@", so movesFrom()/tryMove() treat it like a square.
+function renderPockets() {
+  var shown = game.view === null ? pos : game.boards[game.view];
+  var pocket = parsePocket(shown && shown.fen);
+  [["tag-top", game.flipped ? "w" : "b"], ["tag-bottom", game.flipped ? "b" : "w"]].forEach(function (spec) {
+    var host = $(spec[0]);
+    if (!host) return;
+    var el = host.parentNode.querySelector(".pocket");
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "pocket";
+      el.setAttribute("role", "group");
+      host.insertAdjacentElement("afterend", el);
+    }
+    var side = spec[1], mine = side === game.playerColor && !game.botMatch;
+    el.setAttribute("aria-label", (side === "w" ? "White" : "Black") + " pocket");
+    var html = "";
+    ["Q", "R", "B", "N", "P"].forEach(function (t) {
+      var n = pocket[side][t] || 0;
+      if (!n) return;
+      var pc = side === "w" ? t : t.toLowerCase(), key = t + "@";
+      html += '<button type="button" class="pocket-piece' + (mine ? " mine" : "") + (mine && selected === key ? " sel" : "") +
+        '" data-drop="' + key + '" aria-label="' + (side === "w" ? "White " : "Black ") + PIECE_NAMES[t.toLowerCase()] +
+        (n > 1 ? " ×" + n : "") + '"' + (mine ? "" : " disabled") + '><img draggable="false" src="' + pieceImg(pc) + '" alt="">' +
+        (n > 1 ? '<span class="pocket-count">' + n + "</span>" : "") + "</button>";
+    });
+    if (el.dataset.key !== html) { el.innerHTML = html; el.dataset.key = html; }
+  });
+}
+
+var pocketDrag = null;
+document.addEventListener("pointerdown", function (e) {
+  var btn = CRAZYHOUSE && e.button === 0 && e.target.closest && e.target.closest(".pocket-piece.mine");
+  if (!btn) return;
+  e.preventDefault();
+  if (!canMove()) return; // no drop premoves
+  var key = btn.dataset.drop;
+  selected = selected === key ? null : key;
+  render();
+  if (!selected) return;
+  var size = squareEl("a1").getBoundingClientRect().width;
+  var ghost = btn.querySelector("img").cloneNode();
+  ghost.className = "ghost";
+  ghost.style.width = ghost.style.height = size + "px";
+  ghost.style.left = e.clientX + "px";
+  ghost.style.top = e.clientY + "px";
+  ghost.style.visibility = "hidden";
+  document.body.appendChild(ghost);
+  pocketDrag = { ghost: ghost, x: e.clientX, y: e.clientY };
+});
+document.addEventListener("pointermove", function (e) {
+  if (!pocketDrag) return;
+  if (Math.hypot(e.clientX - pocketDrag.x, e.clientY - pocketDrag.y) > 4) pocketDrag.ghost.style.visibility = "";
+  pocketDrag.ghost.style.left = e.clientX + "px";
+  pocketDrag.ghost.style.top = e.clientY + "px";
+});
+document.addEventListener("pointerup", function (e) {
+  if (!pocketDrag) return;
+  pocketDrag.ghost.remove();
+  pocketDrag = null;
+  var sqEl = squareAt(e.clientX, e.clientY);
+  if (sqEl && selected) tryMove(selected, sqEl.dataset.sq, sqEl); // otherwise stay selected for click-to-drop
+});
+
 // ---- Moving pieces with the left button (drag or click-click).
 boardEl.addEventListener("pointerdown", function (e) {
   var sqEl = e.target.closest(".sq");
@@ -1165,6 +1248,7 @@ function render() {
   if (!shown && pos.pending && pos.lastMove) {
     board = Object.assign({}, board);
     var m = pos.lastMove, from = m.slice(0, 2), to = m.slice(2, 4), p = board[from];
+    if (isDrop(m)) { p = pos.turn === "w" ? m[0] : m[0].toLowerCase(); from = to; m = to + to; }
     var df = FILES.indexOf(to[0]) - FILES.indexOf(from[0]);
     delete board[from];
     board[to] = m[4] ? (isWhite(p) ? m[4].toUpperCase() : m[4]) : p;
@@ -1376,7 +1460,8 @@ function renderMoves() {
 }
 
 function pgn() {
-  var out = SFAnalysis.snapshotAnalysis({ variant: variantInfo() }) ? '[Variant "' + variantInfo().slug + '"]\n\n' : "";
+  var out = CRAZYHOUSE ? '[Variant "Crazyhouse"]\n\n' :
+    SFAnalysis.snapshotAnalysis({ variant: variantInfo() }) ? '[Variant "' + variantInfo().slug + '"]\n\n' : "";
   game.san.forEach(function (s, i) { out += (i % 2 === 0 ? (i / 2 + 1) + ". " : "") + s + " "; });
   if (game.over) {
     out += /White wins/.test(game.over) ? "1-0" : /Black wins/.test(game.over) ? "0-1" : "1/2-1/2";
