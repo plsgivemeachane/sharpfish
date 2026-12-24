@@ -109,5 +109,29 @@ class VariantMoveFormatTest(unittest.TestCase):
         self.assertEqual(service.request(code, None, "crazyhouse", black, {})[1]["moves"][-1], "P@e4")
 
 
+class ProfileTest(unittest.TestCase):
+    def test_players_set_rating_and_title_that_follow_them_across_rematch(self):
+        service = duo.DuoRooms()
+        self.addCleanup(service.workers.shutdown)
+        white, black, viewer = "a"*32, "b"*32, "c"*32
+        code = service.request(None, None, "classic", white, {})[1]["room"]
+        service.request(code, "join", "classic", black, {})
+        service.request(code, "join", "classic", viewer, {})
+        status, state = service.request(code, "profile", "classic", white, {"elo": 2450, "title": "IM"})
+        self.assertEqual((status, state["profiles"]), (200, {"w": {"elo": 2450, "title": "IM"}}))
+        self.assertEqual(service.request(code, "profile", "classic", viewer, {"elo": 1500})[0], 403)
+        for bad in ({"elo": 99}, {"elo": 3501}, {"elo": "2000"}, {"elo": True}, {"title": "XX"}):
+            self.assertEqual(service.request(code, "profile", "classic", black, bad)[0], 400, bad)
+        service.request(code, "profile", "classic", black, {"elo": 1800})
+        self.assertEqual(service.request(code, None, "classic", viewer, {})[1]["profiles"],
+                         {"w": {"elo": 2450, "title": "IM"}, "b": {"elo": 1800}})
+        for seat in (white, black):
+            service.request(code, "rematch", "classic", seat, {"round": 1})
+        self.assertEqual(service.request(code, None, "classic", viewer, {})[1]["profiles"],
+                         {"w": {"elo": 1800}, "b": {"elo": 2450, "title": "IM"}})
+        service.request(code, "profile", "classic", white, {})  # the first host now plays Black
+        self.assertEqual(service.request(code, None, "classic", viewer, {})[1]["profiles"], {"w": {"elo": 1800}})
+
+
 if __name__ == "__main__":
     unittest.main()

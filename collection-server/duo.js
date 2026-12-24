@@ -51,8 +51,19 @@
       <div id="duo-active-bar" class="row duo-active-bar" hidden>
         <button id="duo-rematch" class="btn" type="button" hidden>Rematch</button>
         <button id="duo-share-link" class="btn quiet" type="button" hidden>Copy link</button>
+        <button id="duo-profile" class="btn quiet" type="button" aria-expanded="false" aria-controls="duo-profile-form" hidden>Rating &amp; title</button>
         <button id="duo-back" class="btn" type="button" hidden>Back to bots</button>
       </div>
+      <form id="duo-profile-form" class="duo-profile-form" autocomplete="off" novalidate hidden>
+        <label class="visually-hidden" for="duo-profile-title">Title</label>
+        <select id="duo-profile-title" class="duo-input">
+          <option value="">No title</option>
+          ${["GM","IM","FM","CM","NM","WGM","WIM","WFM","WCM","WNM","LM"].map(function (t) { return '<option value="' + t + '">' + t + '</option>'; }).join("")}
+        </select>
+        <label class="visually-hidden" for="duo-profile-elo">Rating</label>
+        <input id="duo-profile-elo" class="duo-input" type="number" inputmode="numeric" min="100" max="3500" step="1" placeholder="Rating">
+        <button class="btn primary" type="submit">Save</button>
+      </form>
       <div id="duo-status" class="hint" role="status"></div>
     </div>`);
 
@@ -93,6 +104,11 @@
   var rematchBtn = $("duo-rematch");
   var shareLinkBtn = $("duo-share-link");
   var back = $("duo-back");
+  var profileBtn = $("duo-profile");
+  var profileForm = $("duo-profile-form");
+  var profileTitle = $("duo-profile-title");
+  var profileElo = $("duo-profile-elo");
+  var PROFILE_KEY = "sharpfish.duo.profile";
   var variantsLink = $("duo-variants");
   var link = $("duo-link");
   var copy = $("duo-copy");
@@ -163,6 +179,8 @@
     document.body.classList.toggle("duo-active", active);
     document.body.classList.toggle("duo-viewer", isViewer);
     document.body.classList.toggle("duo-rematch-open", showRematchBanner);
+    profileBtn.hidden = !active || isViewer || waitingHost;
+    if (profileBtn.hidden) closeProfileForm();
 
     if (modePill) {
       modePill.hidden = !duoMode;
@@ -289,7 +307,8 @@
         if (canMidRematch) activeBar.prepend(rematchBtn);
       }
 
-      activeBar.append(shareLinkBtn, back);
+      activeBar.append(shareLinkBtn, profileBtn, back);
+      activeBar.after(profileForm);
       controls.append(status);
       return;
     }
@@ -340,6 +359,30 @@
     return data;
   }
 
+  // Your own self-declared rating and title, remembered across rooms.
+  function savedProfile() {
+    try {
+      var data = JSON.parse(localStorage.getItem(PROFILE_KEY) || "{}");
+      var profile = {};
+      if (Number.isInteger(data.elo) && data.elo >= 100 && data.elo <= 3500) profile.elo = data.elo;
+      if (typeof data.title === "string" && profileTitle.querySelector('option[value="' + data.title + '"]') && data.title) profile.title = data.title;
+      return profile;
+    } catch (error) { return {}; }
+  }
+
+  function closeProfileForm() {
+    profileForm.hidden = true;
+    profileBtn.setAttribute("aria-expanded", "false");
+  }
+
+  async function sendProfile(room, profile) {
+    var state = await request("/" + room.id + "/profile", room.seat, {
+      elo: profile.elo === undefined ? null : profile.elo,
+      title: profile.title === undefined ? null : profile.title
+    });
+    await sync(room, state);
+  }
+
   function seatToken() {
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (byte) {
       return byte.toString(16).padStart(2, "0");
@@ -357,6 +400,8 @@
     var prevOver = Boolean(room.over);
     var prevMoves = game.moves.length;
 
+    var prevProfiles = JSON.stringify(room.profiles || {});
+    room.profiles = state.profiles || {};
     room.joined = state.joined;
     room.viewers = state.viewers || 0;
     room.rematch = state.rematch || [];
@@ -392,7 +437,7 @@
     var changed = !prevOnline || prevJoined !== room.joined || prevRound !== room.round ||
       prevColor !== room.color || prevViewers !== room.viewers ||
       prevRematch !== room.rematch.join(",") || prevOver !== room.over ||
-      (prevMoves === 0 && game.moves.length > 0);
+      (prevMoves === 0 && game.moves.length > 0) || prevProfiles !== JSON.stringify(room.profiles);
     if (changed) {
       syncDuoUi();
       render();
@@ -499,6 +544,10 @@
       syncDuoUi();
       await room.board.start(state);
       await applyState(room, state);
+      var mine = savedProfile();
+      if (room.color !== "v" && (mine.elo || mine.title) && !(room.profiles || {})[room.color]) {
+        sendProfile(room, mine).catch(function () { /* the rating is optional */ });
+      }
       async function poll() {
         await sync(room);
         if (!room.closed) setTimeout(poll, 1000);
@@ -511,6 +560,46 @@
       codeJoin.disabled = false;
     }
   }
+
+  profileBtn.onclick = function () {
+    var room = game.duo;
+    if (!room) return;
+    if (!profileForm.hidden) return closeProfileForm();
+    var mine = (room.profiles || {})[room.color] || savedProfile();
+    profileTitle.value = mine.title || "";
+    profileElo.value = mine.elo || "";
+    profileForm.hidden = false;
+    profileBtn.setAttribute("aria-expanded", "true");
+    profileElo.focus();
+  };
+  profileForm.onsubmit = async function (event) {
+    event.preventDefault();
+    var room = game.duo;
+    if (!room || room.color === "v") return;
+    var profile = {};
+    var raw = profileElo.value.trim();
+    if (raw) {
+      var elo = Number(raw);
+      if (!Number.isInteger(elo) || elo < 100 || elo > 3500) {
+        status.textContent = "Rating must be a whole number from 100 to 3500.";
+        profileElo.focus();
+        return;
+      }
+      profile.elo = elo;
+    }
+    if (profileTitle.value) profile.title = profileTitle.value;
+    try {
+      await sendProfile(room, profile);
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+      closeProfileForm();
+      profileBtn.focus();
+    } catch (error) {
+      status.textContent = error.message || "Couldn't save your rating.";
+    }
+  };
+  profileForm.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") { closeProfileForm(); profileBtn.focus(); }
+  });
 
   start.onclick = function () { connect(); };
   rematchBtn.onclick = requestRematch;

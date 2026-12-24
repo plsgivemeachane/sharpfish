@@ -206,6 +206,26 @@ async function main() {
     assert.equal(await viewer.locator("#duo-rematch").isVisible(), false);
     await host.waitForFunction(() => document.getElementById("duo-mode-pill").textContent.includes("1 watching"));
 
+    // Rating & title: the host declares theirs; the friend and the viewer see it beside the name.
+    assert.equal(await viewer.locator("#duo-profile").isVisible(), false, "viewers cannot set a rating");
+    await host.locator("#duo-profile").click();
+    await host.locator("#duo-profile-form").waitFor({ state: "visible" });
+    await host.selectOption("#duo-profile-title", "GM");
+    await host.locator("#duo-profile-elo").fill("2450");
+    await host.locator("#duo-profile-form button[type=submit]").click();
+    await host.locator("#duo-profile-form").waitFor({ state: "hidden" });
+    assert.equal(await host.locator("#tag-bottom .tag-rating").textContent(), "(2450)");
+    assert.equal(await host.locator("#tag-bottom .tag-title").textContent(), "GM");
+    await guest.waitForFunction(() => document.querySelector("#tag-top .tag-rating").textContent === "(2450)");
+    assert.equal(await guest.locator("#tag-top .tag-title").textContent(), "GM");
+    assert.equal(await guest.locator("#tag-bottom .tag-title").count(), 0);
+    await viewer.waitForFunction(() => document.querySelector("#tag-bottom .tag-rating").textContent === "(2450)");
+    assert.equal(await viewer.locator("#tag-bottom .tag-title").textContent(), "GM");
+    const headers = await guest.evaluate(() => historyRecord().headers);
+    assert.equal(headers.WhiteElo, "2450");
+    assert.equal(headers.WhiteTitle, "GM");
+    assert.equal(headers.BlackElo, undefined);
+
     // Offline reconnect while host plays a move, then continue to Scholar's mate so Rematch banner appears!
     await guest.context().setOffline(true);
     await guest.getByText("Connection interrupted. Retrying…", { exact: true }).waitFor();
@@ -292,7 +312,7 @@ async function main() {
     await moveCount(host, 2);
     assert.equal(await host.evaluate(() => game.moves[0]), "d2d4");
     assert.deepEqual(errors, []);
-    console.log("PASS Duo short IDs/links, QR, Viewer mode, Rematch with color swap, dedicated multiplayer UI, premoves, reconnect, refresh, and return to bots");
+    console.log("PASS Duo short IDs/links, QR, Viewer mode, Rating & title, Rematch with color swap, dedicated multiplayer UI, premoves, reconnect, refresh, and return to bots");
   } finally {
     await browser.close();
   }

@@ -78,13 +78,31 @@ window.installDuoVariant = function (variant) {
     boardResetClock();
     if (game.duo) clock.base = clock.inc = clock.left = 0;
   };
+  // Show a player's self-declared title before the name and rating after it.
+  function decorateTag(element, color) {
+    var profile = (game.duo.profiles || {})[color] || {};
+    var nameEl = element.querySelector(".tag-name");
+    var badge = element.querySelector(".tag-title");
+    if (profile.title) {
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "tag-title";
+        nameEl.before(badge);
+      }
+      badge.textContent = profile.title;
+    } else if (badge) badge.remove();
+    element.querySelector(".tag-rating").textContent = profile.elo ? "(" + profile.elo + ")" : "";
+  }
   setTag = function (element, who, name, selectedBot) {
     if (game.duo && game.duo.color === "v") {
       boardTag(element, "you", name, selectedBot);
       element.querySelector(".tag-name").textContent = who === "you" ? "White" : "Black";
-    } else if (game.duo && who === "engine") {
+      decorateTag(element, who === "you" ? "w" : "b");
+    } else if (game.duo) {
       boardTag(element, "you", name, selectedBot);
-      element.querySelector(".tag-name").textContent = "Friend";
+      if (who === "engine") element.querySelector(".tag-name").textContent = "Friend";
+      var mine = game.duo.color;
+      decorateTag(element, who === "you" ? mine : (mine === "w" ? "b" : "w"));
     } else boardTag(element, who, name, selectedBot);
   };
   historyRecord = function () {
@@ -96,6 +114,12 @@ window.installDuoVariant = function (variant) {
     } else {
       record.headers[game.playerColor === "w" ? "Black" : "White"] = "Friend";
     }
+    ["w", "b"].forEach(function (color) {
+      var profile = (game.duo.profiles || {})[color] || {};
+      var side = color === "w" ? "White" : "Black";
+      if (profile.elo) record.headers[side + "Elo"] = String(profile.elo);
+      if (profile.title) record.headers[side + "Title"] = profile.title;
+    });
     record.headers.Event += " Duo";
     record.meta.bot = null;
     return record;

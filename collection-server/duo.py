@@ -17,11 +17,13 @@ from urllib.parse import urlsplit
 DUO_PATH = "/api/duo"
 ROOM_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 ROOM_CODE_LEN = 6
-ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch))?")
+ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch|profile))?")
 SHORT_DUO = re.compile(r"/d/([A-Za-z0-9]{6})/?")
 # UCI moves, plus Antichess king promotions (e7e8k) and Crazyhouse drops (N@f3).
 MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8]")
 SEAT = re.compile(r"[a-f0-9]{32}")
+# Chess titles a player may show beside their name (FIDE plus common national/online ones).
+TITLES = ("GM", "IM", "FM", "CM", "NM", "WGM", "WIM", "WFM", "WCM", "WNM", "LM")
 ROOM_TTL = 6 * 60 * 60
 VIEWER_ACTIVE_TTL = 20
 MAX_VIEWERS_PER_ROOM = 128
@@ -136,6 +138,7 @@ class DuoRooms:
                     "round": 1,
                     "rematch": set(),
                     "viewers": {},
+                    "profiles": {},
                 }
                 return 201, self.state(room_id, self.rooms[room_id], "w", now)
 
@@ -198,6 +201,22 @@ class DuoRooms:
                 moves.append(move)
                 room["rematch"].clear()
 
+            elif action == "profile":
+                # A player's self-declared rating and title. Kept per seat, so it
+                # follows the player when a rematch swaps colors.
+                if color not in ("w", "b"):
+                    return 403, {"error": "Only players can set a rating or title."}
+                elo, title = body.get("elo"), body.get("title")
+                if elo is not None and (type(elo) is not int or not 100 <= elo <= 3500):
+                    return 400, {"error": "Rating must be a whole number from 100 to 3500."}
+                if title is not None and title not in TITLES:
+                    return 400, {"error": "Unknown title."}
+                profile = {key: value for key, value in (("elo", elo), ("title", title)) if value is not None}
+                if profile:
+                    room["profiles"][seat] = profile
+                else:
+                    room["profiles"].pop(seat, None)
+
             elif action == "rematch":
                 if color not in ("w", "b"):
                     return 403, {"error": "Only players can request a rematch."}
@@ -240,6 +259,8 @@ class DuoRooms:
             "rematch": sorted(room["rematch"]),
             "viewers": cls._active_viewers(room, now),
             "moves": room["moves"][:],
+            "profiles": {c: dict(room["profiles"][room[c]]) for c in ("w", "b")
+                         if room[c] and room[c] in room["profiles"]},
         }
 
 
@@ -287,7 +308,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_json(404, {"error": "Unknown Duo endpoint."})
             return True
         room_id, action = match.groups() if match else (None, None)
-        if match and (self.command == "POST") != (action in ("join", "move", "rematch")):
+        if match and (self.command == "POST") != (action in ("join", "move", "rematch", "profile")):
             self.send_json(405, {"error": "Method not allowed."})
             return True
         body = {}
