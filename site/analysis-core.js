@@ -23,9 +23,24 @@
   // These games only use the nine Objective grades.
   var RULES = {
     antichess: { slug: "antichess", title: "Antichess", engineId: /antichess/i, scale: 1.5, checks: false },
-    crazyhouse: { slug: "crazyhouse", title: "Crazyhouse", engineId: /crazyhouse/i, scale: 0.6, checks: true, pockets: true }
+    crazyhouse: { slug: "crazyhouse", title: "Crazyhouse", engineId: /crazyhouse/i, scale: 0.6, checks: true, pockets: true },
+    atomic: { slug: "atomic", title: "Atomic Chess", pgn: "Atomic", engineId: /atomic/i, scale: 0.22, checks: true, explosions: true }
   };
   function rulesFor(slug) { return Object.prototype.hasOwnProperty.call(RULES, slug) ? RULES[slug] : null; }
+  // PGN files name a variant by its title ("Atomic") or its slug.
+  function rulesForPgn(name) {
+    return rulesFor(name) || Object.keys(RULES).map(rulesFor).find(function (rules) {
+      return [rules.pgn, rules.title].some(function (known) { return known && known.toLowerCase() === name; });
+    }) || null;
+  }
+  // Chess960 is ordinary chess to the engine, with its own castling notation:
+  // rights name the rook's file ("HAha") and the king moves onto its own rook.
+  var CHESS960_PGN = /^(?:chess\s*960|fischer\s*r+andom(?:\s*chess)?)$/;
+  function rookRights(castling) { return /^[A-Ha-h]+$/.test(castling || ""); }
+  function isChess960(record) {
+    var variant = record && record.variant;
+    return !!(variant && (variant.slug === "chess960" || variant.chess960) || record && record.startFen && rookRights(String(record.startFen).split(/\s+/)[2]));
+  }
   function variantRules(record) { return rulesFor(record && record.variant && record.variant.slug); }
   // The engine that evaluates and grades a record; null when this page has none.
   // The collection registry comes first so every page and the Duo server agree.
@@ -404,9 +419,33 @@
   function startOf(record) {
     var fen = record && record.startFen;
     if (!fen) return parseBoard(START_FEN);
-    return variantRules(record) ? parseVariantBoard(fen) : parseBoard(fen);
+    return variantRules(record) ? parseVariantBoard(fen) : parseBoard(fen, isChess960(record));
   }
-  function parseBoard(fen) {
+  // Start position 0-959 in the usual Chess960 numbering (518 is ordinary chess).
+  function chess960Start(id) {
+    if (!Number.isInteger(id) || id < 0 || id > 959) fail("Chess960 positions run from 0 to 959");
+    var row = [], n = id, knights = [[0,1],[0,2],[0,3],[0,4],[1,2],[1,3],[1,4],[2,3],[2,4],[3,4]];
+    function free() { return [0,1,2,3,4,5,6,7].filter(function (file) { return !row[file]; }); }
+    row[n % 4 * 2 + 1] = "B"; n = Math.floor(n / 4);
+    row[n % 4 * 2] = "B"; n = Math.floor(n / 4);
+    row[free()[n % 6]] = "Q"; n = Math.floor(n / 6);
+    var open = free(); knights[n].forEach(function (i) { row[open[i]] = "N"; });
+    var rest = free(); row[rest[0]] = row[rest[2]] = "R"; row[rest[1]] = "K";
+    var rank = row.join(""), rights = FILES[rest[2]].toUpperCase() + FILES[rest[0]].toUpperCase();
+    return rank.toLowerCase() + "/pppppppp/8/8/8/8/PPPPPPPP/" + rank + " w " + rights + rights.toLowerCase() + " - 0 1";
+  }
+  // "KQkq" on a Chess960 board means the outermost rook on that side of the king.
+  function toRookRights(board, castling) {
+    return castling.replace(/[KQkq]/g, function (right) {
+      var isW = right === right.toUpperCase(), rank = isW ? "1" : "8", files = FILES.split("");
+      var king = files.findIndex(function (file) { return board[file + rank] === (isW ? "K" : "k"); });
+      if (right.toUpperCase() === "K") files.reverse();
+      var rook = files.find(function (file) { return board[file + rank] === (isW ? "R" : "r"); });
+      if (king < 0 || !rook || (FILES.indexOf(rook) > king) !== (right.toUpperCase() === "K")) fail("FEN castling rights require the king and rook");
+      return isW ? rook.toUpperCase() : rook;
+    });
+  }
+  function parseBoard(fen, chess960) {
     var p = String(fen).trim().split(/\s+/);
     if (p.length < 4 || p.length > 6 || !/^[wb]$/.test(p[1])) fail("Invalid FEN");
     var board = {};
@@ -426,7 +465,8 @@
     if (squares.filter(function (sq) { return board[sq] === "K"; }).length !== 1 || squares.filter(function (sq) { return board[sq] === "k"; }).length !== 1) fail("FEN must contain exactly one king per side");
     var wk = squares.filter(function (sq) { return board[sq] === "K"; })[0], bk = squares.filter(function (sq) { return board[sq] === "k"; })[0];
     if (Math.abs(FILES.indexOf(wk[0]) - FILES.indexOf(bk[0])) <= 1 && Math.abs(+wk[1] - +bk[1]) <= 1) fail("FEN kings may not be adjacent");
-    if (p[2] !== "-" && (!/^[KQkq]+$/.test(p[2]) || /(.).*\1/.test(p[2]))) fail("Invalid FEN castling rights");
+    if (p[2] !== "-" && (!/^(?:[KQkq]+|[A-Ha-h]+)$/.test(p[2]) || /(.).*\1/.test(p[2]))) fail("Invalid FEN castling rights");
+    if (chess960 && /^[KQkq]+$/.test(p[2])) p[2] = toRookRights(board, p[2]);
     if (p[3] !== "-" && !/^[a-h][36]$/.test(p[3])) fail("Invalid FEN en-passant square");
     if (p.length >= 5 && (!/^\d+$/.test(p[4]) || +p[4] < 0)) fail("Invalid FEN halfmove clock");
     if (p.length >= 6 && (!/^\d+$/.test(p[5]) || +p[5] < 1)) fail("Invalid FEN fullmove number");
@@ -434,6 +474,11 @@
     if (+p[4] > 100000 || +p[5] > 100000) fail("FEN move clock is too large");
     var rights = { K: ["e1", "K", "h1", "R"], Q: ["e1", "K", "a1", "R"], k: ["e8", "k", "h8", "r"], q: ["e8", "k", "a8", "r"] };
     if (p[2] !== "-") p[2].split("").forEach(function (right) {
+      if (rookRights(right)) {
+        var home = white(right) ? "1" : "8";
+        if ((white(right) ? wk : bk)[1] !== home || board[right.toLowerCase() + home] !== (white(right) ? "R" : "r")) fail("FEN castling rights require the king and rook");
+        return;
+      }
       var required = rights[right];
       if (board[required[0]] !== required[1] || board[required[2]] !== required[3]) fail("FEN castling rights require the king and rook");
     });
@@ -444,6 +489,13 @@
     p[4] = p[4] || "0"; p[5] = p[5] || "1";
     return { fen: p.join(" "), board: board, turn: p[1], halfmove: +(p[4] || 0), fullmove: +(p[5] || 1), castling: p[2], ep: p[3] };
   }
+  // Chess960 castling is written as the king capturing its own rook.
+  function rookCastle(board, uci) {
+    var from = uci.slice(0, 2), to = uci.slice(2, 4), king = board[from];
+    if (!king || king.toUpperCase() !== "K" || from[1] !== to[1] || board[to] !== (white(king) ? "R" : "r")) return null;
+    var short = to[0] > from[0];
+    return { king: (short ? "g" : "c") + from[1], rook: (short ? "f" : "d") + from[1], san: short ? "O-O" : "O-O-O" };
+  }
   function sanCore(pos, uci) {
     if (!pos || !pos.board || !uci || uci.length < 4) return "";
     if (isDrop(uci)) return uci;
@@ -452,6 +504,8 @@
     if (!piece) return "";
     var type = piece.toUpperCase();
     var dx = FILES.indexOf(to[0]) - FILES.indexOf(from[0]);
+    var castle = rookCastle(pos.board, uci);
+    if (castle) return castle.san;
     if (type === "K" && Math.abs(dx) === 2) return dx > 0 ? "O-O" : "O-O-O";
     var capture = !!pos.board[to] || (type === "P" && dx !== 0);
     if (type === "P") return (capture ? from[0] + "x" : "") + to + (promo ? "=" + promo.toUpperCase() : "");
@@ -471,10 +525,14 @@
     if (!pos || !pos.board) return core;
     var rules = rulesFor(pos.rules);
     if (rules && !rules.checks) return core;
-    var next = applyBoard(pos.board, uci, pos.turn);
+    var next = applyBoard(pos.board, uci, pos.turn, rules);
     if (!next) return core;
     var moverWhite = isDrop(uci) ? pos.turn === "w" : white(pos.board[uci.slice(0, 2)]);
     var oppKing = findKing(next, !moverWhite);
+    if (rules && rules.explosions) {
+      if (!oppKing) return core + "#";
+      if (kingsTouch(next)) return core; // touching kings can never be captured
+    }
     if (oppKing && attacked(next, oppKing, moverWhite)) {
       if (rules) return core + "+"; // a drop may still block, so never claim mate here
       var oppLegal = generateLegalMoves(next, moverWhite ? "b" : "w", "-", "-");
@@ -510,8 +568,8 @@
     if (String(text || "").length > (limits.maxBytes || 1024 * 1024)) fail("PGN is too large");
     var data = tokenize(text), tokens = data.tokens, main = [], depth = 0, variations = 0, result = data.tags.Result || "*";
     if (!RESULT[result]) fail("Invalid PGN result");
-    var variantName = String(data.tags.Variant || "").trim().toLowerCase(), rules = rulesFor(variantName);
-    if (variantName && !rules && variantName !== "standard") fail("Unsupported PGN variant");
+    var variantName = String(data.tags.Variant || "").trim().toLowerCase(), rules = rulesForPgn(variantName), chess960 = CHESS960_PGN.test(variantName);
+    if (variantName && !rules && !chess960 && variantName !== "standard") fail("Unsupported PGN variant");
     var sanToken = rules && rules.slug === "crazyhouse" ? /^(?:O-O(?:-O)?|0-0(?:-0)?|[PNBRQ]?@[a-h][1-8]|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*$/ :
       rules && rules.slug === "antichess" ? /^[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBNK])?[+#]?[!?]*$/ :
       /^(?:O-O(?:-O)?|0-0(?:-0)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?[!?]*$/;
@@ -535,8 +593,8 @@
     if (data.tags.SetUp === "1" && !data.tags.FEN) fail("SetUp tag requires FEN");
     if (data.tags.SetUp && data.tags.SetUp !== "0" && data.tags.SetUp !== "1") fail("Invalid SetUp tag");
     if (data.tags.SetUp === "0" && data.tags.FEN) fail("FEN conflicts with SetUp tag");
-    var start = data.tags.FEN ? (rules ? parseVariantBoard : parseBoard)(data.tags.FEN).fen : null;
-    return { headers: data.tags, tokens: main, result: result, variationCount: variations, startFen: start, variant: rules ? rules.slug : null };
+    var start = data.tags.FEN ? (rules ? parseVariantBoard(data.tags.FEN) : parseBoard(data.tags.FEN, chess960)).fen : null;
+    return { headers: data.tags, tokens: main, result: result, variationCount: variations, startFen: start, variant: rules ? rules.slug : chess960 ? "chess960" : null };
   }
 
   // ------------------------------------------------------------ Board helpers & pure-JS legal moves
@@ -563,8 +621,22 @@
       return true;
     });
   }
-  // `turn` is only needed for drops, which have no origin square to read a color from.
-  function applyBoard(board, move, turn) {
+  function kingsTouch(board) {
+    var w = findKing(board, true), b = findKing(board, false);
+    return !!w && !!b && Math.abs(FILES.indexOf(w[0]) - FILES.indexOf(b[0])) <= 1 && Math.abs(+w[1] - +b[1]) <= 1;
+  }
+  // An Atomic capture removes both pieces and every non-pawn next to the square.
+  function explode(board, square) {
+    var file = FILES.indexOf(square[0]), rank = +square[1];
+    delete board[square];
+    Object.keys(board).forEach(function (sq) {
+      if (board[sq].toUpperCase() !== "P" && Math.abs(FILES.indexOf(sq[0]) - file) <= 1 && Math.abs(+sq[1] - rank) <= 1) delete board[sq];
+    });
+    return board;
+  }
+  // `turn` is only needed for drops, which have no origin square to read a color
+  // from; `rules` only for variants whose captures change more than two squares.
+  function applyBoard(board, move, turn, rules) {
     if (!board || !move || move.length < 4) return null;
     if (isDrop(move)) {
       var target = move.slice(2, 4);
@@ -575,12 +647,20 @@
     }
     var next = Object.assign({}, board), from = move.slice(0, 2), to = move.slice(2, 4), piece = next[from];
     if (!piece) return null;
+    var castle = rookCastle(board, move);
+    if (castle) {
+      delete next[from]; delete next[to];
+      next[castle.king] = piece; next[castle.rook] = board[to];
+      return next;
+    }
+    var captures = !!next[to] || piece.toUpperCase() === "P" && from[0] !== to[0];
     if (piece.toUpperCase() === "P" && from[0] !== to[0] && !next[to]) delete next[to[0] + from[1]];
     delete next[from]; next[to] = move[4] ? (white(piece) ? move[4].toUpperCase() : move[4].toLowerCase()) : piece;
     if (piece.toUpperCase() === "K" && Math.abs(FILES.indexOf(from[0]) - FILES.indexOf(to[0])) === 2) {
       var rookFrom = (to[0] === "g" ? "h" : "a") + from[1], rookTo = (to[0] === "g" ? "f" : "d") + from[1];
       next[rookTo] = next[rookFrom]; delete next[rookFrom];
     }
+    if (captures && rules && rules.explosions) return explode(next, to);
     return next;
   }
   function generateLegalMoves(board, turn, castling, ep) {
@@ -642,7 +722,20 @@
           if (!board[ksq] || white(board[ksq]) !== isW) pushIfLegal(from, ksq);
         }
         var rank = isW ? "1" : "8";
-        if (from === "e" + rank && !attacked(board, from, !isW)) {
+        if (rookRights(castling)) {
+          if (from[1] === rank && !attacked(board, from, !isW)) castling.split("").forEach(function (right) {
+            if (white(right) !== isW) return;
+            var rookSq = right.toLowerCase() + rank, castle = rookCastle(board, from + rookSq);
+            if (!castle) return;
+            var kingTo = FILES.indexOf(castle.king[0]), rookTo = FILES.indexOf(castle.rook[0]), rookFile = FILES.indexOf(right.toLowerCase());
+            for (var cf = Math.min(x, kingTo, rookTo, rookFile); cf <= Math.max(x, kingTo, rookTo, rookFile); cf++) {
+              var between = FILES[cf] + rank;
+              if (between !== from && between !== rookSq && board[between]) return;
+              if (cf >= Math.min(x, kingTo) && cf <= Math.max(x, kingTo) && attacked(board, between, !isW)) return;
+            }
+            pushIfLegal(from, rookSq);
+          });
+        } else if (from === "e" + rank && !attacked(board, from, !isW)) {
           if (castling.indexOf(isW ? "K" : "k") >= 0 && !board["f" + rank] && !board["g" + rank] &&
               !attacked(board, "f" + rank, !isW) && !attacked(board, "g" + rank, !isW)) {
             pushIfLegal(from, "g" + rank);
@@ -682,7 +775,9 @@
       rows.push(row);
     }
     var c = "";
-    if (castling && castling !== "-") {
+    if (rookRights(castling)) {
+      c = castling.split("").filter(function (right) { return board[right.toLowerCase() + (white(right) ? "1" : "8")] === (white(right) ? "R" : "r"); }).join("");
+    } else if (castling && castling !== "-") {
       if (castling.indexOf("K") >= 0 && board.e1 === "K" && board.h1 === "R") c += "K";
       if (castling.indexOf("Q") >= 0 && board.e1 === "K" && board.a1 === "R") c += "Q";
       if (castling.indexOf("k") >= 0 && board.e8 === "k" && board.h8 === "r") c += "k";
@@ -752,15 +847,24 @@
   }
   function stepPosition(pos, uci) {
     if (!pos || !pos.board || !uci || uci.length < 4) fail("Illegal move");
+    if (pos.castling == null && pos.fen) { // saved games keep only the FEN
+      var fields = String(pos.fen).split(/\s+/);
+      pos = Object.assign({}, pos, { castling: fields[2], ep: fields[3], halfmove: +fields[4] || 0, fullmove: +fields[5] || 1 });
+    }
     var legal = Array.isArray(pos.legal) ? pos.legal : generateLegalMoves(pos.board, pos.turn, pos.castling, pos.ep);
     if (legal.indexOf(uci) < 0) fail("Illegal move: " + uci);
     var from = uci.slice(0, 2), to = uci.slice(2, 4);
     var piece = pos.board[from], isW = white(piece), type = piece.toUpperCase();
-    var capture = !!pos.board[to] || (type === "P" && from[0] !== to[0]);
+    var capture = !!pos.board[to] && white(pos.board[to]) !== isW || (type === "P" && from[0] !== to[0]);
     var nextBoard = applyBoard(pos.board, uci);
     var nextTurn = isW ? "b" : "w";
     var nextCastling = pos.castling || "-";
-    if (nextCastling !== "-") {
+    if (rookRights(nextCastling)) {
+      nextCastling = nextCastling.split("").filter(function (right) {
+        var home = right.toLowerCase() + (white(right) ? "1" : "8");
+        return !(type === "K" && white(right) === isW) && from !== home && to !== home;
+      }).join("") || "-";
+    } else if (nextCastling !== "-") {
       if (from === "e1" || to === "e1") nextCastling = nextCastling.replace(/[KQ]/g, "");
       if (from === "h1" || to === "h1") nextCastling = nextCastling.replace("K", "");
       if (from === "a1" || to === "a1") nextCastling = nextCastling.replace("Q", "");
@@ -876,7 +980,7 @@
     }
     if (ply >= 0 && record.moves && ply <= record.moves.length) {
       try {
-        var cur = parseBoard(record.startFen || START_FEN);
+        var cur = parseBoard(record.startFen || START_FEN, isChess960(record));
         for (var i = 0; i < ply; i++) {
           var nb = applyBoard(cur.board, record.moves[i]);
           if (!nb) return null;
@@ -893,6 +997,7 @@
   function naturalness(pos, move) {
     if (!pos || !pos.board || !move || move.length < 4) return { category: "unknown", check: false, obvious: false, capture: false, sacrifice: false, quiet: false };
     var piece = pos.board[move.slice(0, 2)], target = pos.board[move.slice(2, 4)], next = applyBoard(pos.board, move);
+    if (target && white(target) === white(piece)) target = null; // Chess960 castling
     if (!piece || !next) return { category: "unknown", check: false, obvious: false, capture: false, sacrifice: false, quiet: false };
     var sideWhite = white(piece), king = findKing(next, !sideWhite);
     var check = !!king && attacked(next, king, sideWhite), capture = !!target || piece.toUpperCase() === "P" && move[0] !== move[2];
@@ -1083,7 +1188,7 @@
     var movedTo = move.slice(2, 4);
     var stalematingCaptures = oppLegal.filter(function (reply) {
       var capSq = reply.slice(2, 4);
-      if (!nextBoard[capSq]) return false;
+      if (!nextBoard[capSq] || white(nextBoard[capSq]) !== (side === "w")) return false;
       var afterCap = applyBoard(nextBoard, reply);
       if (!afterCap) return false;
       var moverKing = findKing(afterCap, side === "w");
@@ -1132,6 +1237,12 @@
     if (!piece) return false;
     var type = piece.toUpperCase();
     var legal = pos.legal && pos.legal.length ? pos.legal : generateLegalMoves(pos.board, side, pos.castling, pos.ep);
+    // Case 0: a Chess960 king steps toward a rook it could have castled with.
+    var missed = type === "K" && !rookCastle(pos.board, move) && to[1] === from[1] && legal.find(function (m) {
+      var castle = m.slice(0, 2) === from && rookCastle(pos.board, m);
+      return castle && castle.king !== to && m[2] > from[0] === to[0] > from[0];
+    });
+    if (missed) return { reason: "castling", intended: missed };
     // Case 1: King moves 1 sq toward rook when castling in that direction was legal.
     if (type === "K" && (from === "e1" || from === "e8")) {
       var rank = from[1];
@@ -1205,7 +1316,7 @@
     var bestOffer = null;
     for (var i = 0; i < oppLegal.length; i++) {
       var reply = oppLegal[i], sq = reply.slice(2, 4), offered = nextBoard[sq];
-      if (!offered || VALUE[offered.toUpperCase()] < 300) continue;
+      if (!offered || white(offered) !== (side === "w") || VALUE[offered.toUpperCase()] < 300) continue;
       if (sq !== movedTo && attacked(pos.board, sq, side === "b")) continue;
       var afterCap = applyBoard(nextBoard, reply);
       if (!afterCap) continue;
@@ -2462,12 +2573,12 @@
   function supportsRecord(record) {
     if (!record || record.engineUnsupportedReason) return false;
     var variant = record.variant;
-    return !variant || ["classic", "elo-ladder", "alternating-colors", "scp-096", "sufferfish", "stylefish"].includes(variant.slug) || variant.supported !== false;
+    return !variant || ["classic", "elo-ladder", "alternating-colors", "scp-096", "sufferfish", "stylefish", "courier", "chess960", "remorse"].includes(variant.slug) || variant.supported !== false;
   }
   function snapshotAnalysis(record) {
     var variant = record && record.variant;
     if (variantRules(record)) return false; // graded by its own engine
-    return !!variant && (["alternating-colors", "scp-096"].includes(variant.slug) || variant.analysisMode === "standard-snapshot");
+    return !!variant && (["alternating-colors", "scp-096", "courier", "remorse"].includes(variant.slug) || variant.analysisMode === "standard-snapshot");
   }
   function unavailable(message) {
     var error = new Error(message); error.name = "AnalysisUnavailableError"; return error;
@@ -2475,7 +2586,15 @@
   function analysisFen(record, ply) {
     var snapshot = record.boards && record.boards[ply], fen = snapshot && snapshot.fen;
     if (!fen) throw unavailable("This position has no saved board for ordinary chess analysis.");
-    var fields = String(fen).trim().split(/\s+/), originalRights = fields[2], ep = fields[3];
+    // Variant engines may append their own fields after the six ordinary ones.
+    var fields = String(fen).trim().split(/\s+/).slice(0, 6), originalRights = fields[2], ep = fields[3];
+    // Remorse omits en passant captures its own rule forbids; ordinary chess allows them.
+    var last = record.variant && record.variant.slug === "remorse" && ep === "-" && (snapshot.lastMove || (record.moves || [])[ply - 1]);
+    if (last && last[0] === last[2] && /^.(?:2.4|7.5)$/.test(last)) {
+      try {
+        if (/p/i.test(parseVariantBoard(fen).board[last.slice(2, 4)] || "")) ep = last[0] + (last[1] === "2" ? "3" : "6");
+      } catch (_) {}
+    }
     if (record.variant && record.variant.slug === "scp-096") {
       fields[0] = fields[0].replace(/\*/g, "1").replace(/[1-8]+/g, function (run) {
         return String(Array.from(run).reduce(function (sum, digit) { return sum + Number(digit); }, 0));
@@ -2502,7 +2621,11 @@
   function historyKey(record, ply) {
     var key = (record.startFen || START_FEN) + "|" + record.moves.slice(0, ply).join(" "), rules = variantRules(record);
     if (rules) key += "|rules:" + rules.slug;
-    if (snapshotAnalysis(record)) key += "|standard-snapshot-v1|" + ((record.boards && record.boards[ply - 1] || {}).fen || "missing");
+    if (snapshotAnalysis(record)) {
+      var snapshot = record.boards && record.boards[ply - 1] || {};
+      key += "|standard-snapshot-v1|" + (snapshot.fen || "missing");
+      if (record.variant && record.variant.slug === "remorse") key += "|guilty:" + (snapshot.guilty || []).slice().sort().join(",") + "|ready:" + (snapshot.ready || []).slice().sort().join(",");
+    }
     return key;
   }
   // Cache identity covers engine probes only; changing `style` or `targetElo`
@@ -2536,14 +2659,35 @@
     var rules = variantRules(record);
     return new Analyzer(engineForRecord(record), { rules: rules && rules.slug });
   }
+  // "+", "#" or nothing, for the position a move led to.
+  function moveSuffix(pos, rules) {
+    rules = rules || rulesFor(pos.rules);
+    if (rules && !rules.checks) return "";
+    return gameOver(pos) && terminalWinner(pos, rules) ? "#" : pos.inCheck ? "+" : "";
+  }
+  function gameOver(pos) { return !pos.legal.length || pos.atomicResult === "draw"; }
+  // Who has won a position with no moves left; null for a draw.
+  function terminalWinner(pos, rules) {
+    var opponent = pos.turn === "w" ? "b" : "w";
+    if (rules && rules.slug === "antichess") return pos.turn; // running out of moves (or pieces) wins
+    if (rules && rules.explosions && (!findKing(pos.board, true) || !findKing(pos.board, false))) return findKing(pos.board, true) ? "w" : "b";
+    return pos.inCheck && !pos.legal.length ? opponent : null;
+  }
   function Analyzer(workerFile, analyzerOptions) {
     var rules = rulesFor(analyzerOptions && analyzerOptions.rules);
-    var self = this, worker = null, active = null, ready = null, disposed = false, generation = 0, queue = Promise.resolve();
+    var self = this, worker = null, active = null, ready = null, castling960 = false, disposed = false, generation = 0, queue = Promise.resolve();
     function assertActive(token) { if (disposed || token !== generation) throw abortError(); }
     function stopWorker(error) {
       if (active) active.reject(error || abortError());
       if (worker) worker.terminate();
-      worker = null; ready = null;
+      worker = null; ready = null; castling960 = false;
+    }
+    // Switches the engine between ordinary and Chess960 castling when needed.
+    function positionCommands(record, ply, extra) {
+      var wanted = !rules && !snapshotAnalysis(record) && isChess960(record), command = positionCommand(record, ply, extra);
+      if (wanted === castling960) return [command];
+      castling960 = wanted;
+      return ["setoption name UCI_Chess960 value " + wanted, command];
     }
     function request(commands, done, token, timeout) {
       assertActive(token);
@@ -2594,17 +2738,20 @@
     }
     async function position(record, ply, token, extra, timeout) {
       assertActive(token);
-      var lines = await request([positionCommand(record, ply, extra), "d", "go perft 1", "isready"], function (line) { return line === "readyok"; }, token, timeout);
-      var fen = "", check = false, legal = [];
+      var lines = await request(positionCommands(record, ply, extra).concat("d", "go perft 1", "isready"), function (line) { return line === "readyok"; }, token, timeout);
+      var fen = "", check = false, legal = [], declared = null;
       lines.forEach(function (line) {
         if (line.indexOf("Fen: ") === 0) fen = line.slice(5).trim();
         else if (line.indexOf("Checkers:") === 0) check = !!line.slice(9).trim();
+        else if (/^Atomic result: /.test(line)) declared = line.slice(15).trim();
         else { var m = line.match(/^([a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8]): \d+$/); if (m) legal.push(m[1]); }
       });
       if (!fen) throw new Error("Engine did not return a position");
       var parsed = rules ? parseVariantBoard(fen) : parseBoard(fen);
       var pos = { fen: fen, board: parsed.board, turn: parsed.turn, castling: parsed.castling, ep: parsed.ep, legal: legal, inCheck: check };
-      return rules ? Object.assign(pos, { rules: rules.slug, pocket: parsed.pocket }) : pos;
+      if (rules) Object.assign(pos, { rules: rules.slug, pocket: parsed.pocket });
+      if (declared) pos.atomicResult = declared;
+      return pos;
     }
     async function recordPosition(record, ply, token, timeout) {
       if (snapshotAnalysis(record)) return position(record, ply, token, null, timeout);
@@ -2615,14 +2762,12 @@
     async function evaluate(record, ply, options, token) {
       options = options || {}; assertActive(token);
       var pos = await recordPosition(record, ply, token, options.timeout);
-      var startCheck = rules ? null : record.startFen ? stockfishSupportError(parseBoard(record.startFen).board) : null;
+      var startCheck = rules ? null : record.startFen ? stockfishSupportError(parseBoard(record.startFen, isChess960(record)).board) : null;
       var posCheck = rules ? null : stockfishSupportError(pos.board);
       if (startCheck || posCheck) throw unavailable(startCheck || posCheck);
-      if (!pos.legal.length) {
-        var opponent = pos.turn === "w" ? "b" : "w";
-        // Antichess: running out of moves (or pieces) wins the game.
-        var winner = rules && rules.slug === "antichess" ? pos.turn : pos.inCheck ? opponent : null;
-        return { cp: winner ? null : 0, mate: winner ? 0 : null, mateWinner: winner, wdl: winner === "w" ? [1000, 0, 0] : winner === "b" ? [0, 0, 1000] : [0, 1000, 0], depth: 0, pv: [], alternatives: [], scoreText: winner ? (rules && !rules.checks ? "Win" : "Checkmate") : "Draw" };
+      if (gameOver(pos)) {
+        var winner = terminalWinner(pos, rules);
+        return { cp: winner ? null : 0, mate: winner ? 0 : null, mateWinner: winner, wdl: winner === "w" ? [1000, 0, 0] : winner === "b" ? [0, 0, 1000] : [0, 1000, 0], depth: 0, pv: [], alternatives: [], scoreText: winner ? (pos.inCheck ? "Checkmate" : "Win") : "Draw" };
       }
       var timed = Number.isFinite(options.movetime), depth = options.depth || (timed ? null : 12);
       var forced = options.searchmoves ? [].concat(options.searchmoves) : null;
@@ -2631,7 +2776,7 @@
       var limit = (timed ? "movetime " + Math.max(1, Math.floor(options.movetime)) : "") +
         (depth ? (timed ? " " : "") + "depth " + depth : "");
       var commands = options.keepHash ? [] : ["setoption name Clear Hash"];
-      commands.push("setoption name MultiPV value " + count, positionCommand(record, ply),
+      commands = commands.concat("setoption name MultiPV value " + count, positionCommands(record, ply),
         "go " + limit + (forced ? " searchmoves " + forced.join(" ") : ""));
       var onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
       var depthLines = [];
@@ -2663,11 +2808,12 @@
       var parsed;
       try {
         parsed = parsePgn(text);
-        if (parsed.variant !== (rules ? rules.slug : null)) fail("PGN variant does not match the analysis engine");
+        if (!(parsed.variant === "chess960" && !rules) && parsed.variant !== (rules ? rules.slug : null)) fail("PGN variant does not match the analysis engine");
       } catch (error) { return Promise.reject(error); }
       return run(async function (token) {
         var record = { startFen: parsed.startFen, moves: [], san: [], boards: [], headers: parsed.headers, result: parsed.result, variationCount: parsed.variationCount };
         if (rules) record.variant = { slug: rules.slug, title: rules.title, path: "/variants/" + rules.slug + "/", supported: true };
+        else if (parsed.variant === "chess960") record.variant = { slug: "chess960", title: "Chess960", path: "/variants/chess960/", supported: true, chess960: true };
         var suffixes = !rules || rules.checks;
         record.boards.push(await position(record, 0, token));
         for (var i = 0; i < parsed.tokens.length; i++) {
@@ -2677,9 +2823,10 @@
           if (candidates.length !== 1) fail((candidates.length ? "Ambiguous" : "Illegal") + " SAN: " + parsed.tokens[i], i + 1);
           record.moves.push(candidates[0]);
           var next = await position(record, i + 1, token);
-          if (suffixes && /#/.test(parsed.tokens[i]) && !(next.inCheck && !next.legal.length)) fail("Checkmate suffix does not match position", i + 1);
+          var suffix = moveSuffix(next, rules);
+          if (suffixes && /#/.test(parsed.tokens[i]) && suffix !== "#") fail("Checkmate suffix does not match position", i + 1);
           if (suffixes && /\+/.test(parsed.tokens[i]) && !next.inCheck) fail("Check suffix does not match position", i + 1);
-          record.san.push(sanCore(pos, candidates[0]) + (next.inCheck ? next.legal.length ? "+" : "#" : ""));
+          record.san.push(sanCore(pos, candidates[0]) + suffix);
           record.boards.push(next);
         }
         return record;
@@ -2861,7 +3008,7 @@
             var checkSac = !pos.inCheck && vb >= -50 && (matBal <= 500 || vb >= 200);
             var accepts = checkSac ? afterPos.legal.filter(function (reply) {
               var square = reply.slice(2, 4), offered = afterPos.board[square];
-              return offered && VALUE[offered.toUpperCase()] >= 300 &&
+              return offered && white(offered) === (pos.turn === "w") && VALUE[offered.toUpperCase()] >= 300 &&
                 (square === move.slice(2, 4) || !attacked(pos.board, square, pos.turn === "b"));
             }) : [];
             if (accepts.length) {
@@ -3021,6 +3168,10 @@
     createAnalyzer: createAnalyzer,
     engineForRecord: engineForRecord,
     variantRules: variantRules,
+    rulesFor: rulesFor,
+    isChess960: isChess960,
+    moveSuffix: moveSuffix,
+    chess960Start: chess960Start,
     startOf: startOf,
     pocketOf: pocketOf,
     isDrop: isDrop
