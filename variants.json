@@ -54,6 +54,18 @@
       "slug": "stylefish",
       "title": "StyleFish",
       "description": "Stockfish that hunts non-Objective style moves (Blorn, Tricky, Brilliant, and more) with variety while staying within a 1600 comeback budget."
+    },
+    {
+      "branch": "antichess",
+      "slug": "antichess",
+      "title": "Antichess",
+      "description": "Captures are forced and the king is an ordinary piece. Lose all your pieces, or run out of moves, to win."
+    },
+    {
+      "branch": "crazyhouse",
+      "slug": "crazyhouse",
+      "title": "Crazyhouse",
+      "description": "Captured pieces join your pocket. On any turn, drop one back onto an empty square instead of moving."
     }
   ]
 }
