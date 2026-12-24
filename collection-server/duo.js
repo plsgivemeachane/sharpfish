@@ -51,10 +51,12 @@
       <div id="duo-active-bar" class="row duo-active-bar" hidden>
         <button id="duo-rematch" class="btn" type="button" hidden>Rematch</button>
         <button id="duo-share-link" class="btn quiet" type="button" hidden>Copy link</button>
-        <button id="duo-profile" class="btn quiet" type="button" aria-expanded="false" aria-controls="duo-profile-form" hidden>Rating &amp; title</button>
+        <button id="duo-profile" class="btn quiet" type="button" aria-expanded="false" aria-controls="duo-profile-form" hidden>Edit profile</button>
         <button id="duo-back" class="btn" type="button" hidden>Back to bots</button>
       </div>
       <form id="duo-profile-form" class="duo-profile-form" autocomplete="off" novalidate hidden>
+        <label class="visually-hidden" for="duo-profile-name">Name</label>
+        <input id="duo-profile-name" class="duo-input" type="text" maxlength="24" placeholder="Name" spellcheck="false">
         <label class="visually-hidden" for="duo-profile-title">Title</label>
         <select id="duo-profile-title" class="duo-input">
           <option value="">No title</option>
@@ -62,6 +64,12 @@
         </select>
         <label class="visually-hidden" for="duo-profile-elo">Rating</label>
         <input id="duo-profile-elo" class="duo-input" type="number" inputmode="numeric" min="100" max="3500" step="1" placeholder="Rating">
+        <div class="duo-profile-picture">
+          <img id="duo-profile-preview" alt="" hidden>
+          <input id="duo-profile-file" type="file" accept="image/*" aria-label="Picture file" hidden>
+          <button id="duo-profile-upload" class="btn quiet" type="button">Upload picture</button>
+          <button id="duo-profile-remove" class="btn quiet" type="button" hidden>Remove picture</button>
+        </div>
         <button class="btn primary" type="submit">Save</button>
       </form>
       <div id="duo-status" class="hint" role="status"></div>
@@ -108,6 +116,11 @@
   var profileForm = $("duo-profile-form");
   var profileTitle = $("duo-profile-title");
   var profileElo = $("duo-profile-elo");
+  var profileName = $("duo-profile-name");
+  var profileFile = $("duo-profile-file");
+  var profilePreview = $("duo-profile-preview");
+  var profileRemove = $("duo-profile-remove");
+  var profileImage = null; // picture chosen in the open form
   var PROFILE_KEY = "sharpfish.duo.profile";
   var variantsLink = $("duo-variants");
   var link = $("duo-link");
@@ -359,13 +372,15 @@
     return data;
   }
 
-  // Your own self-declared rating and title, remembered across rooms.
+  // Your own self-declared name, picture, rating and title, remembered across rooms.
   function savedProfile() {
     try {
       var data = JSON.parse(localStorage.getItem(PROFILE_KEY) || "{}");
       var profile = {};
       if (Number.isInteger(data.elo) && data.elo >= 100 && data.elo <= 3500) profile.elo = data.elo;
       if (typeof data.title === "string" && profileTitle.querySelector('option[value="' + data.title + '"]') && data.title) profile.title = data.title;
+      if (typeof data.name === "string" && data.name) profile.name = data.name;
+      if (typeof data.image === "string" && data.image.startsWith("data:image/jpeg;base64,")) profile.image = data.image;
       return profile;
     } catch (error) { return {}; }
   }
@@ -378,9 +393,56 @@
   async function sendProfile(room, profile) {
     var state = await request("/" + room.id + "/profile", room.seat, {
       elo: profile.elo === undefined ? null : profile.elo,
-      title: profile.title === undefined ? null : profile.title
+      title: profile.title === undefined ? null : profile.title,
+      name: profile.name === undefined ? null : profile.name,
+      image: profile.image === undefined ? null : profile.image
     });
     await sync(room, state);
+  }
+
+  // The room state only names each picture; fetch the ones not seen yet.
+  function loadProfileImages(room) {
+    ["w", "b"].forEach(function (color) {
+      var id = (room.profiles[color] || {}).image;
+      if (!id || room.images[id] || room.imageRequests[id]) return;
+      room.imageRequests[id] = true;
+      request("/" + room.id + "/image/" + id, room.seat).then(function (data) {
+        room.images[id] = data.image;
+        if (game.duo === room) render();
+      }).catch(function (error) {
+        // Gone for good, or try again on the next poll.
+        if (error.status !== 404) delete room.imageRequests[id];
+      });
+    });
+  }
+
+  // Center-crop to a small square JPEG that the server accepts.
+  async function shrinkPicture(file) {
+    var url = URL.createObjectURL(file);
+    try {
+      var img = new Image();
+      await new Promise(function (resolve, reject) { img.onload = resolve; img.onerror = reject; img.src = url; });
+      var side = Math.min(img.naturalWidth, img.naturalHeight);
+      var canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 96;
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, 96, 96);
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 96, 96);
+      for (var quality = 0.85; quality > 0.1; quality -= 0.15) {
+        var data = canvas.toDataURL("image/jpeg", quality);
+        if (data.length <= 12 * 1024) return data;
+      }
+      throw new Error("Picture too detailed");
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  function showProfilePicture(image) {
+    profileImage = image || null;
+    profilePreview.hidden = profileRemove.hidden = !image;
+    if (image) profilePreview.src = image;
+    else profilePreview.removeAttribute("src");
   }
 
   function seatToken() {
@@ -402,6 +464,7 @@
 
     var prevProfiles = JSON.stringify(room.profiles || {});
     room.profiles = state.profiles || {};
+    loadProfileImages(room);
     room.joined = state.joined;
     room.viewers = state.viewers || 0;
     room.rematch = state.rematch || [];
@@ -524,6 +587,8 @@
         rematch: state.rematch || [],
         over: false,
         rematching: false,
+        images: {},
+        imageRequests: {},
         online: false,
         board: window.installDuoVariant(variant),
         grading: window.installDuoGrading(variant),
@@ -545,8 +610,8 @@
       await room.board.start(state);
       await applyState(room, state);
       var mine = savedProfile();
-      if (room.color !== "v" && (mine.elo || mine.title) && !(room.profiles || {})[room.color]) {
-        sendProfile(room, mine).catch(function () { /* the rating is optional */ });
+      if (room.color !== "v" && Object.keys(mine).length && !(room.profiles || {})[room.color]) {
+        sendProfile(room, mine).catch(function () { /* the profile is optional */ });
       }
       async function poll() {
         await sync(room);
@@ -565,12 +630,15 @@
     var room = game.duo;
     if (!room) return;
     if (!profileForm.hidden) return closeProfileForm();
-    var mine = (room.profiles || {})[room.color] || savedProfile();
+    var saved = savedProfile();
+    var mine = (room.profiles || {})[room.color] || saved;
+    profileName.value = mine.name || "";
+    showProfilePicture(mine === saved ? saved.image : mine.image && (room.images[mine.image] || saved.image));
     profileTitle.value = mine.title || "";
     profileElo.value = mine.elo || "";
     profileForm.hidden = false;
     profileBtn.setAttribute("aria-expanded", "true");
-    profileElo.focus();
+    profileName.focus();
   };
   profileForm.onsubmit = async function (event) {
     event.preventDefault();
@@ -588,14 +656,26 @@
       profile.elo = elo;
     }
     if (profileTitle.value) profile.title = profileTitle.value;
+    if (profileName.value.trim()) profile.name = profileName.value.trim();
+    if (profileImage) profile.image = profileImage;
     try {
       await sendProfile(room, profile);
-      localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+      try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); }
+      catch (error) { /* still set for this room */ }
       closeProfileForm();
       profileBtn.focus();
     } catch (error) {
-      status.textContent = error.message || "Couldn't save your rating.";
+      status.textContent = error.message || "Couldn't save your profile.";
     }
+  };
+  $("duo-profile-upload").onclick = function () { profileFile.click(); };
+  profileRemove.onclick = function () { showProfilePicture(null); $("duo-profile-upload").focus(); };
+  profileFile.onchange = async function () {
+    var file = profileFile.files[0];
+    profileFile.value = "";
+    if (!file) return;
+    try { showProfilePicture(await shrinkPicture(file)); }
+    catch (error) { status.textContent = "That file isn't a picture this browser can read."; }
   };
   profileForm.addEventListener("keydown", function (event) {
     if (event.key === "Escape") { closeProfileForm(); profileBtn.focus(); }

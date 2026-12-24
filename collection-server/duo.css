@@ -167,10 +167,18 @@ body.duo-rematch-open .duo-card::before {
 .duo-stack { display: flex; flex-direction: column; gap: 8px; }
 .duo-active-bar { flex-wrap: wrap; }
 .duo-active-bar .btn { flex: 1 1 auto; }
-.duo-profile-form { display: flex; gap: 8px; align-items: stretch; }
+.duo-profile-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
 .duo-profile-form[hidden] { display: none; }
 .duo-profile-form select.duo-input { flex: 0 0 auto; width: auto; }
 .duo-profile-form .btn { flex: none; min-height: 38px; padding: 7px 12px; }
+.duo-profile-form #duo-profile-name { flex: 1 1 100%; }
+.duo-profile-form #duo-profile-elo { flex: 1 1 80px; }
+.duo-profile-picture { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 8px; }
+.duo-profile-picture [hidden] { display: none; }
+.duo-profile-picture img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; }
+.duo-profile-form .btn[type="submit"] { flex: 1 1 100%; }
+.avatar .duo-photo { border-radius: 50%; object-fit: cover; }
+.avatar:has(.duo-photo) > :not(.duo-photo) { display: none; }
 /* Chess title (GM, IM...) before a player's name, as on major chess sites. */
 .tag-title {
   flex: none;

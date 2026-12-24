@@ -1,4 +1,5 @@
 """Room-level grading tests with a controlled engine."""
+import base64
 import json
 from pathlib import Path
 import sys
@@ -131,6 +132,35 @@ class ProfileTest(unittest.TestCase):
                          {"w": {"elo": 1800}, "b": {"elo": 2450, "title": "IM"}})
         service.request(code, "profile", "classic", white, {})  # the first host now plays Black
         self.assertEqual(service.request(code, None, "classic", viewer, {})[1]["profiles"], {"w": {"elo": 1800}})
+
+    def test_names_and_pictures_are_checked_and_pictures_fetched_once(self):
+        service = duo.DuoRooms()
+        self.addCleanup(service.workers.shutdown)
+        white, viewer = "a"*32, "c"*32
+        code = service.request(None, None, "classic", white, {})[1]["room"]
+        service.request(code, "join", "classic", "b"*32, {})
+        service.request(code, "join", "classic", viewer, {})
+
+        def jpeg(width, height, padding=0):
+            frame = b"\xff\xc0\x00\x0b\x08" + height.to_bytes(2, "big") + width.to_bytes(2, "big") + b"\x01\x01\x11\x00"
+            data = b"\xff\xd8\xff\xe0\x00\x04ab" + frame + b"\0"*padding + b"\xff\xd9"
+            return "data:image/jpeg;base64," + base64.b64encode(data).decode()
+
+        image = jpeg(96, 96)
+        status, state = service.request(code, "profile", "classic", white, {"name": "  Nguyễn   An ", "image": image})
+        self.assertEqual((status, state["profiles"]["w"]["name"]), (200, "Nguyễn An"))
+        picture = state["profiles"]["w"]["image"]
+        self.assertRegex(picture, "^[0-9a-f]{16}$")
+        self.assertTrue(duo.ROOM_PATH.fullmatch(f"/api/duo/{code}/image/{picture}"))
+        self.assertEqual(service.request(code, "image/" + picture, "classic", viewer, {}), (200, {"image": image}))
+        self.assertEqual(service.request(code, "image/" + "0"*16, "classic", viewer, {})[0], 404)
+        self.assertEqual(service.request(code, "image/" + picture, "classic", "d"*32, {})[0], 403)
+        for bad in ({"name": ""}, {"name": "x"*25}, {"name": "a\u202eb"}, {"name": 5}, {"image": 5},
+                    {"image": "https://example.com/a.jpg"}, {"image": "data:image/svg+xml;base64,PHN2Zz4="},
+                    {"image": "data:image/jpeg;base64,PHN2Zz4="}, {"image": "data:image/jpeg;base64,abc"},
+                    {"image": jpeg(60000, 60000)}, {"image": jpeg(96, 0)}, {"image": jpeg(96, 96, 12000)}):
+            self.assertEqual(service.request(code, "profile", "classic", white, bad)[0], 400, bad)
+        self.assertEqual(service.request(code, None, "classic", viewer, {})[1]["profiles"]["w"]["image"], picture)
 
 
 if __name__ == "__main__":

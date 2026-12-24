@@ -78,10 +78,22 @@ window.installDuoVariant = function (variant) {
     boardResetClock();
     if (game.duo) clock.base = clock.inc = clock.left = 0;
   };
-  // Show a player's self-declared title before the name and rating after it.
-  function decorateTag(element, color) {
+  // Show what a player declared about themselves: picture, title, name, rating.
+  function decorateTag(element, color, fallback) {
     var profile = (game.duo.profiles || {})[color] || {};
     var nameEl = element.querySelector(".tag-name");
+    nameEl.textContent = profile.name || fallback;
+    var avatar = element.querySelector(".avatar"), src = game.duo.images[profile.image];
+    var photo = avatar.querySelector(".duo-photo");
+    if (src) {
+      if (!photo) {
+        photo = document.createElement("img");
+        photo.className = "duo-photo";
+        photo.alt = "";
+        avatar.appendChild(photo);
+      }
+      if (photo.src !== src) photo.src = src;
+    } else if (photo) photo.remove();
     var badge = element.querySelector(".tag-title");
     if (profile.title) {
       if (!badge) {
@@ -96,13 +108,13 @@ window.installDuoVariant = function (variant) {
   setTag = function (element, who, name, selectedBot) {
     if (game.duo && game.duo.color === "v") {
       boardTag(element, "you", name, selectedBot);
-      element.querySelector(".tag-name").textContent = who === "you" ? "White" : "Black";
-      decorateTag(element, who === "you" ? "w" : "b");
+      if (who === "you") decorateTag(element, "w", "White");
+      else decorateTag(element, "b", "Black");
     } else if (game.duo) {
       boardTag(element, "you", name, selectedBot);
-      if (who === "engine") element.querySelector(".tag-name").textContent = "Friend";
       var mine = game.duo.color;
-      decorateTag(element, who === "you" ? mine : (mine === "w" ? "b" : "w"));
+      if (who === "you") decorateTag(element, mine, "You");
+      else decorateTag(element, mine === "w" ? "b" : "w", "Friend");
     } else boardTag(element, who, name, selectedBot);
   };
   historyRecord = function () {
@@ -117,6 +129,8 @@ window.installDuoVariant = function (variant) {
     ["w", "b"].forEach(function (color) {
       var profile = (game.duo.profiles || {})[color] || {};
       var side = color === "w" ? "White" : "Black";
+      if (profile.name) record.headers[side] = profile.name;
+      if (game.duo.images[profile.image]) record.headers[side + "Avatar"] = game.duo.images[profile.image];
       if (profile.elo) record.headers[side + "Elo"] = String(profile.elo);
       if (profile.title) record.headers[side + "Title"] = profile.title;
     });

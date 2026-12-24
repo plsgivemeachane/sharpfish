@@ -206,7 +206,7 @@ async function main() {
     assert.equal(await viewer.locator("#duo-rematch").isVisible(), false);
     await host.waitForFunction(() => document.getElementById("duo-mode-pill").textContent.includes("1 watching"));
 
-    // Rating & title: the host declares theirs; the friend and the viewer see it beside the name.
+    // Edit profile: the host declares theirs; the friend and the viewer see it beside the name.
     assert.equal(await viewer.locator("#duo-profile").isVisible(), false, "viewers cannot set a rating");
     await host.locator("#duo-profile").click();
     await host.locator("#duo-profile-form").waitFor({ state: "visible" });
@@ -225,6 +225,29 @@ async function main() {
     assert.equal(headers.WhiteElo, "2450");
     assert.equal(headers.WhiteTitle, "GM");
     assert.equal(headers.BlackElo, undefined);
+
+    // Name and picture: a large file is shrunk, shown to everyone, and saved with the game.
+    const photo = await host.evaluate(() => {
+      const c = document.createElement("canvas"); c.width = 900; c.height = 600;
+      const x = c.getContext("2d"); x.fillStyle = "#c33"; x.fillRect(0, 0, 900, 600);
+      return c.toDataURL("image/png").split(",")[1];
+    });
+    await host.locator("#duo-profile").click();
+    assert.equal(await host.locator("#duo-profile-elo").inputValue(), "2450", "form keeps the current profile");
+    await host.locator("#duo-profile-name").fill("Ngọc <b>Ánh</b>");
+    await host.locator("#duo-profile-file").setInputFiles({ name: "me.png", mimeType: "image/png", buffer: Buffer.from(photo, "base64") });
+    await host.locator("#duo-profile-preview").waitFor({ state: "visible" });
+    await host.locator("#duo-profile-form button[type=submit]").click();
+    await host.locator("#duo-profile-form").waitFor({ state: "hidden" });
+    for (const [page, tag] of [[host, "#tag-bottom"], [guest, "#tag-top"], [viewer, "#tag-bottom"]]) {
+      await page.locator(tag + " .duo-photo").waitFor({ state: "visible" });
+      assert.equal(await page.locator(tag + " .tag-name").textContent(), "Ngọc <b>Ánh</b>");
+      assert.equal(await page.locator(tag + " .duo-photo").evaluate(i => i.decode().then(() => i.naturalWidth)), 96);
+    }
+    const named = await guest.evaluate(() => historyRecord().headers);
+    assert.equal(named.White, "Ngọc <b>Ánh</b>");
+    assert.equal(named.Black, "You");
+    assert.match(named.WhiteAvatar, /^data:image\/jpeg;base64,/);
 
     // Offline reconnect while host plays a move, then continue to Scholar's mate so Rematch banner appears!
     await guest.context().setOffline(true);
@@ -312,7 +335,7 @@ async function main() {
     await moveCount(host, 2);
     assert.equal(await host.evaluate(() => game.moves[0]), "d2d4");
     assert.deepEqual(errors, []);
-    console.log("PASS Duo short IDs/links, QR, Viewer mode, Rating & title, Rematch with color swap, dedicated multiplayer UI, premoves, reconnect, refresh, and return to bots");
+    console.log("PASS Duo short IDs/links, QR, Viewer mode, profiles, Rematch with color swap, dedicated multiplayer UI, premoves, reconnect, refresh, and return to bots");
   } finally {
     await browser.close();
   }

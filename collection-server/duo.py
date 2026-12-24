@@ -1,5 +1,7 @@
 """Single-process room relay for the Sharpfish collection behind nginx."""
+import base64
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import hmac
 import http.server
 import json
@@ -11,22 +13,58 @@ import signal
 import subprocess
 import threading
 import time
+import unicodedata
 import zlib
 from urllib.parse import urlsplit
 
 DUO_PATH = "/api/duo"
 ROOM_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 ROOM_CODE_LEN = 6
-ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch|profile))?")
+ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch|profile|image/[0-9a-f]{16}))?")
 SHORT_DUO = re.compile(r"/d/([A-Za-z0-9]{6})/?")
 # UCI moves, plus Antichess king promotions (e7e8k) and Crazyhouse drops (N@f3).
 MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbnk]?|[PNBRQ]@[a-h][1-8]")
 SEAT = re.compile(r"[a-f0-9]{32}")
 # Chess titles a player may show beside their name (FIDE plus common national/online ones).
 TITLES = ("GM", "IM", "FM", "CM", "NM", "WGM", "WIM", "WFM", "WCM", "WNM", "LM")
+MAX_NAME = 24
+IMAGE = re.compile(r"data:image/jpeg;base64,([A-Za-z0-9+/]+={0,2})")
+MAX_IMAGE = 12 * 1024  # characters of data URL; duo.js shrinks pictures to fit
+MAX_IMAGE_SIDE = 256
+MAX_BODY = 1024
+MAX_PROFILE_BODY = 16 * 1024  # keep in step with client_max_body_size in nginx.conf
 ROOM_TTL = 6 * 60 * 60
 VIEWER_ACTIVE_TTL = 20
 MAX_VIEWERS_PER_ROOM = 128
+
+
+def clean_name(value):
+    """A name safe to show to others, or None if it is not acceptable."""
+    if not isinstance(value, str) or len(value) > 200:
+        return None
+    name = " ".join(unicodedata.normalize("NFC", value).split())
+    # isprintable() also rejects invisible and text-direction characters.
+    return name if 0 < len(name) <= MAX_NAME and name.isprintable() else None
+
+
+def valid_image(value):
+    """Only a small JPEG with small dimensions: it is decoded in other people's browsers."""
+    if not isinstance(value, str) or len(value) > MAX_IMAGE or not (match := IMAGE.fullmatch(value)):
+        return False
+    try:
+        data = base64.b64decode(match[1], validate=True)
+    except ValueError:
+        return False
+    if data[:2] != b"\xff\xd8":
+        return False
+    at = 2
+    while at + 9 <= len(data) and data[at] == 0xFF:
+        marker = data[at + 1]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            height, width = (int.from_bytes(data[at + i:at + i + 2], "big") for i in (5, 7))
+            return 0 < height <= MAX_IMAGE_SIDE and 0 < width <= MAX_IMAGE_SIDE
+        at += 2 + int.from_bytes(data[at + 2:at + 4], "big")
+    return False
 
 
 def calculate_grade(job):
@@ -183,6 +221,13 @@ class DuoRooms:
             if color is None:
                 return 403, {"error": "This seat was not recognized."}
 
+            if action and action.startswith("image/"):
+                wanted = action.removeprefix("image/")
+                for profile in room["profiles"].values():
+                    if "image" in profile and self._image_id(profile["image"]) == wanted:
+                        return 200, {"image": profile["image"]}
+                return 404, {"error": "This picture is no longer used."}
+
             if action == "move":
                 if color not in ("w", "b"):
                     return 403, {"error": "Viewers cannot make moves."}
@@ -202,16 +247,22 @@ class DuoRooms:
                 room["rematch"].clear()
 
             elif action == "profile":
-                # A player's self-declared rating and title. Kept per seat, so it
-                # follows the player when a rematch swaps colors.
+                # A player's self-declared name, picture, rating and title. Kept per
+                # seat, so it follows the player when a rematch swaps colors.
                 if color not in ("w", "b"):
-                    return 403, {"error": "Only players can set a rating or title."}
+                    return 403, {"error": "Only players can edit a profile."}
                 elo, title = body.get("elo"), body.get("title")
                 if elo is not None and (type(elo) is not int or not 100 <= elo <= 3500):
                     return 400, {"error": "Rating must be a whole number from 100 to 3500."}
                 if title is not None and title not in TITLES:
                     return 400, {"error": "Unknown title."}
-                profile = {key: value for key, value in (("elo", elo), ("title", title)) if value is not None}
+                name, image = body.get("name"), body.get("image")
+                if name is not None and (name := clean_name(name)) is None:
+                    return 400, {"error": f"Use a name of up to {MAX_NAME} ordinary characters."}
+                if image is not None and not valid_image(image):
+                    return 400, {"error": "That picture can't be used."}
+                fields = (("elo", elo), ("title", title), ("name", name), ("image", image))
+                profile = {key: value for key, value in fields if value is not None}
                 if profile:
                     room["profiles"][seat] = profile
                 else:
@@ -246,6 +297,18 @@ class DuoRooms:
                     state["analysis"] = self._analysis(room_id, room, cursor)
             return 200, state
 
+    @staticmethod
+    def _image_id(image):
+        return hashlib.sha256(image.encode()).hexdigest()[:16]
+
+    @classmethod
+    def _public_profile(cls, profile):
+        # The state is polled every second, so it names the picture instead of
+        # carrying it; clients fetch each one once from /image/<id>.
+        if "image" not in profile:
+            return dict(profile)
+        return {**profile, "image": cls._image_id(profile["image"])}
+
     @classmethod
     def state(cls, room_id, room, color, now):
         return {
@@ -259,7 +322,7 @@ class DuoRooms:
             "rematch": sorted(room["rematch"]),
             "viewers": cls._active_viewers(room, now),
             "moves": room["moves"][:],
-            "profiles": {c: dict(room["profiles"][room[c]]) for c in ("w", "b")
+            "profiles": {c: cls._public_profile(room["profiles"][room[c]]) for c in ("w", "b")
                          if room[c] and room[c] in room["profiles"]},
         }
 
@@ -315,7 +378,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command == "POST":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 1024 or self.headers.get_content_type() != "application/json":
+                limit = MAX_PROFILE_BODY if action == "profile" else MAX_BODY
+                if not 0 < length <= limit or self.headers.get_content_type() != "application/json":
                     raise ValueError
                 body = json.loads(self.rfile.read(length))
                 if not isinstance(body, dict):
