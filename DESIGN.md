@@ -17,7 +17,7 @@ Players learning from their own games need accessible replay, independent gradin
 
 ## Information architecture
 Root: introduction, Game analysis and variant cards, credits. Analysis is the first full-size card in the same grid as the variants, with equal prominence. /variants/<slug>/: independent playable sites with a return link.
-Each integrated branch has analysis.html for PGN import and saved-game review; ?game=<id> opens one saved record. Classic combines standard chess and the former Elo ladder, including its full bot selector. The homepage links to Classic's analysis page; legacy Elo ladder URLs redirect to Classic. Other variants retain their own rules and saved replay state.
+Each integrated branch has analysis.html for PGN import and saved-game review; ?game=<id> opens one saved record. Classic is standard chess with the full bot selector. The homepage links to Classic's analysis page. Other variants retain their own rules and saved replay state.
 
 ## Design principles
 Clear choices, short descriptions, no account or setup before play. Each card is one generous link.

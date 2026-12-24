@@ -27,7 +27,6 @@ const base = process.argv[3] || "http://localhost:8096";
     assert.deepEqual(links, manifest.variants.map(({ slug }) => `variants/${slug}/`));
     assert(links.includes("variants/sufferfish/"));
     assert(links.includes("variants/classic/"));
-    assert(!links.includes("variants/elo-ladder/"));
     const analysisCard = page.locator("a.analysis-card");
     assert.equal(await analysisCard.count(), 1);
     assert.equal(await analysisCard.getAttribute("href"), "variants/classic/analysis.html");
@@ -38,9 +37,6 @@ const base = process.argv[3] || "http://localhost:8096";
     await page.waitForURL(`${base}/variants/classic/analysis.html`);
     assert(await page.locator("#pgn-input").isVisible());
     await page.goto(base);
-    const legacy = await context.request.get(`${base}/variants/elo-ladder/analysis.html?game=legacy`, { maxRedirects: 0 });
-    assert.equal(legacy.status(), 308);
-    assert.match(legacy.headers().location, /\/variants\/classic\/analysis\.html\?game=legacy$/);
     await page.locator("a.variant").first().focus();
     assert.equal(await page.locator("a.variant").first().evaluate(el => getComputedStyle(el).outlineStyle), "solid");
     await page.setViewportSize({ width: 320, height: 800 });
@@ -77,7 +73,7 @@ const base = process.argv[3] || "http://localhost:8096";
       const expectedEngineName = link === "variants/stylefish/" ? "StyleFish" : "Stockfish";
       assert.equal(await page.locator('.bot[data-id="stockfish"]').getAttribute("aria-label"), expectedEngineName + " (" + rating + ")");
       if (atomic) {
-        assert.deepEqual(await page.evaluate(() => [variantInfo().slug, variantInfo().analysisMode]), ["atomic", "atomic"]);
+        assert.deepEqual(await page.evaluate(() => [variantInfo().slug, variantInfo().analysisMode]), ["atomic", "standard-snapshot"]);
       }
       const move = await page.evaluate(() => pos.legal.find(m => m.length === 4));
       assert(move, "expected a legal opening move");

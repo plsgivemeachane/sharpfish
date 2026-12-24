@@ -64,7 +64,7 @@ A failed live grade is retried once on a fresh worker after new moves are handle
 
 ## Variant boundary
 
-Classic includes the former Elo ladder; legacy URLs redirect to Classic. Classic, Sufferfish, Alternating Colors and SCP-096 all support ordinary-chess grading and evaluation. Analysis always uses the full-strength stock Stockfish worker, independently of the playing variant's engine or bot strength.
+Classic, Sufferfish, Alternating Colors and SCP-096 all support ordinary-chess grading and evaluation. Analysis always uses the full-strength stock Stockfish worker, independently of the playing variant's engine or bot strength.
 
 For Alternating Colors and SCP-096, each decision starts from its own saved before-position. The analysis adapter removes SCP's `*` marker, preserves already-eaten pieces as absent, repairs castling/en-passant metadata and asks Stockfish for fresh ordinary legal moves. The recorded move is graded from that position; its hypothetical reply line ignores subsequent automatic SCP eating and custom move restrictions. Evaluation of a replay position uses that actual snapshot minus SCP. The original snapshots, SCP events and game result remain unchanged in replay. Alternatives use ordinary legality and the projected before-position, so a recommendation may differ from a move the variant permits.
 

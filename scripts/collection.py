@@ -182,7 +182,7 @@ def build():
                     path='/variants/' + entry['slug'] + '/',
                     badgePath='assets/' + entry['commit'] + '/badges/',
                     soundPath='assets/' + entry['commit'] + '/sounds/',
-                    supported=entry['slug'] in ('classic', 'elo-ladder', 'alternating-colors', 'scp-096', 'sufferfish', 'stylefish', 'courier', 'chess960', 'atomic', 'remorse', 'antichess', 'crazyhouse'),
+                    supported=entry['slug'] in ('classic', 'alternating-colors', 'scp-096', 'sufferfish', 'stylefish', 'courier', 'chess960', 'atomic', 'remorse', 'antichess', 'crazyhouse'),
                     analysisMode='standard-snapshot' if entry['slug'] in ('alternating-colors', 'scp-096', 'courier', 'remorse', 'antichess', 'atomic', 'crazyhouse') else 'standard-line',
                     revision=entry['commit'])) + ';\n'
                 selector.write_text(content)

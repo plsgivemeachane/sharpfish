@@ -24,7 +24,7 @@ ignored by Git. It can be recreated at any time from committed branch refs.
 
 The tracked manifest is `variants.json`. It names the branch/ref, URL slug,
 title, and description for every published variant. The initial collection uses
-`main`, `elo-ladder`, `alternating-colors`, and `scp-096`.
+`main`, `alternating-colors`, and `scp-096`.
 
 Use the collection script to add or update a future branch, then rebuild all
 entries:
@@ -89,7 +89,7 @@ also holds the collection tooling:
 git remote rename origin upstream
 gh repo create plsgivemeachane/sharpfish --public
 git remote add origin https://github.com/plsgivemeachane/sharpfish.git
-git push -u origin main elo-ladder alternating-colors scp-096
+git push -u origin main alternating-colors scp-096
 gh repo edit plsgivemeachane/sharpfish --default-branch main
 ```
 

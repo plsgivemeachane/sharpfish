@@ -4,7 +4,7 @@
 
 - Public repository: https://github.com/plsgivemeachane/sharpfish (`origin`).
 - Original Stockfish.js repository is `upstream`; do not push project changes there.
-- `main` is the default branch: the Classic variant plus the collection tooling and deployment configuration. `elo-ladder` is kept in sync with `main` for older links.
+- `main` is the default branch: the Classic variant plus the collection tooling and deployment configuration.
 - Each variant keeps its own engine and play UI on its branch. Do not merge all variants together.
 - `variants.json` on `main` registers deployed branches and stable URL slugs.
 - Production: SSH alias `kietvnmhomeserver`, directory `/opt/sharpfish`, Docker Compose service `sharpfish`, HTTP port **8096**.
@@ -23,7 +23,7 @@
 | Export process, injected return/source links | `scripts/collection.py` on `main` |
 | Container, port, HTTP behavior | `collection-server/Dockerfile`, `compose.yaml`, `nginx.conf` on `main` |
 
-Initial branches: `main` → `/variants/classic/`, `elo-ladder` (now merged into Classic),
+Initial branches: `main` → `/variants/classic/`,
 `alternating-colors` → `/variants/alternating-colors/`, `scp-096` → `/variants/scp-096/`.
 
 Every Engine-category preset must run at full strength in every variant and
