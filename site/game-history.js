@@ -26,6 +26,7 @@
     r.moves = Array.isArray(r.moves) ? r.moves.slice() : [];
     r.san = Array.isArray(r.san) ? r.san.slice() : [];
     r.boards = Array.isArray(r.boards) ? clone(r.boards) : [];
+    r.moveMeta = Array.isArray(r.moveMeta) ? clone(r.moveMeta) : [];
     r.grades = r.grades && typeof r.grades === "object" ? clone(r.grades) : {};
     r.headers = r.headers && typeof r.headers === "object" ? clone(r.headers) : {};
     r.result = r.result || "*";
@@ -39,7 +40,13 @@
     next.createdAt = existing.createdAt;
     if (next.revision === existing.revision) {
       if ((next.startFen || "") !== (existing.startFen || "") || next.moves.join(" ") !== existing.moves.join(" ")) return clone(existing);
-      next = Object.assign({}, clone(existing), { grades: Object.assign({}, existing.grades || {}, incoming.grades || {}) });
+      var existingMeta = Array.isArray(existing.moveMeta) ? existing.moveMeta : [];
+      var incomingMeta = Array.isArray(incoming.moveMeta) ? incoming.moveMeta : [];
+      var mergedMeta = existingMeta.length >= incomingMeta.length ? clone(existingMeta) : clone(incomingMeta);
+      next = Object.assign({}, clone(existing), {
+        moveMeta: mergedMeta,
+        grades: Object.assign({}, existing.grades || {}, incoming.grades || {})
+      });
       next.updatedAt = Math.max(existing.updatedAt || 0, incoming.updatedAt || 0);
     }
     return next;
