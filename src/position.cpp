@@ -1675,16 +1675,20 @@ bool Position::material_key_is_ok() const { return compute_material_key() == st-
 // This is meant to be helpful when debugging.
 bool Position::pos_is_ok() const {
 
-    if ((sideToMove != WHITE && sideToMove != BLACK) || piece_on(square<KING>(WHITE)) != W_KING
-        || piece_on(square<KING>(BLACK)) != B_KING
+    // Antichess kings are ordinary pieces: they can be captured, promoted to and
+    // attacked, so the king checks below do not apply.
+    if ((sideToMove != WHITE && sideToMove != BLACK)
+        || (!Variant::Antichess
+            && (piece_on(square<KING>(WHITE)) != W_KING || piece_on(square<KING>(BLACK)) != B_KING))
         || (ep_square() != SQ_NONE && relative_rank(sideToMove, ep_square()) != RANK_6))
 #ifdef __EMSCRIPTEN__
         return false;
 #else
         assert(0 && "pos_is_ok: Default");
 #endif
-    if (count<KING>(WHITE) != 1 || count<KING>(BLACK) != 1
-        || attackers_to_exist(square<KING>(~sideToMove), pieces(), sideToMove))
+    if (!Variant::Antichess
+        && (count<KING>(WHITE) != 1 || count<KING>(BLACK) != 1
+            || attackers_to_exist(square<KING>(~sideToMove), pieces(), sideToMove)))
 #ifdef __EMSCRIPTEN__
         return false;
 #else
@@ -1699,7 +1703,7 @@ bool Position::pos_is_ok() const {
 #endif
 
 
-    if (ep_square() != SQ_NONE)
+    if (!Variant::Antichess && ep_square() != SQ_NONE)
     {
         Square ksq = square<KING>(sideToMove);
 
