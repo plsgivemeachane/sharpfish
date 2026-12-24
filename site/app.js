@@ -1552,7 +1552,11 @@ function renderHallucinations(p) {
   });
   var input = $("num-tokens");
   input.disabled = !!game.duo && (game.duo.color === "v" || game.moves.length > 0 || !game.duo.setTokens);
-  if (game.duo && document.activeElement !== input) input.value = LLMRules.clampTokens(game.duo.tokens);
+  // Mirror the room's count, even into a focused input once the room changes it.
+  if (game.duo && (document.activeElement !== input || input.dataset.room !== String(game.duo.tokens))) {
+    input.value = LLMRules.clampTokens(game.duo.tokens);
+    input.dataset.room = String(game.duo.tokens);
+  }
   $("llm-start-note").textContent = !game.duo
     ? "Tokens for you against the bot (0–1000) and for new Duo rooms. The bot never hallucinates."
     : input.disabled ? "Both players started with " + LLMRules.clampTokens(game.duo.tokens) + " tokens. Locked once the first move is played."
