@@ -459,6 +459,27 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; }
   background: transparent; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer;
 }
 .var-clear:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.moves li.move-cell, .var-move { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.moves-undo {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 7px 8px 7px 14px; border-top: 1px solid var(--border);
+  background: var(--inset); color: var(--muted); font-size: 12.5px;
+}
+.moves-undo[hidden], .move-menu[hidden] { display: none; }
+.moves-undo .link-btn { flex: none; }
+.move-menu {
+  position: fixed; z-index: 60; min-width: 190px; max-width: calc(100vw - 16px); padding: 4px;
+  border: 1px solid var(--border-strong); border-radius: 8px;
+  background: #143658; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+.move-menu-head { padding: 5px 10px 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.move-menu-item {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 18px; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+}
+.move-menu-item:hover, .move-menu-item:focus { outline: none; background: var(--surface-3); }
+.move-menu-note { color: var(--faint); font-size: 12px; white-space: nowrap; }
 .var-back-link { margin-left: 6px; font-weight: 600; color: var(--accent-hi); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; font: inherit; }
 .moves-empty { padding: 12px 14px; margin: 0; color: var(--muted); font-size: 13px; }
 .counts { padding: 8px 14px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; border-top: 1px solid var(--border); }
