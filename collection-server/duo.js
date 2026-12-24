@@ -3,6 +3,7 @@
 (function () {
   var variant = document.currentScript.dataset.variant;
   if (!engine) return;
+  var ELO_MIN = -1e9, ELO_MAX = 1e9;
 
   var brand = document.querySelector(".top .brand");
   if (brand) {
@@ -63,7 +64,7 @@
           ${["GM","IM","FM","CM","NM","WGM","WIM","WFM","WCM","WNM","LM"].map(function (t) { return '<option value="' + t + '">' + t + '</option>'; }).join("")}
         </select>
         <label class="visually-hidden" for="duo-profile-elo">Rating</label>
-        <input id="duo-profile-elo" class="duo-input" type="number" inputmode="numeric" min="100" max="3500" step="1" placeholder="Rating">
+        <input id="duo-profile-elo" class="duo-input" type="number" min="${ELO_MIN}" max="${ELO_MAX}" step="1" placeholder="Rating">
         <div class="duo-profile-picture">
           <img id="duo-profile-preview" alt="" hidden>
           <input id="duo-profile-file" type="file" accept="image/*" aria-label="Picture file" hidden>
@@ -378,7 +379,7 @@
     try {
       var data = JSON.parse(localStorage.getItem(PROFILE_KEY) || "{}");
       var profile = {};
-      if (Number.isInteger(data.elo) && data.elo >= 100 && data.elo <= 3500) profile.elo = data.elo;
+      if (Number.isInteger(data.elo) && data.elo >= ELO_MIN && data.elo <= ELO_MAX) profile.elo = data.elo;
       if (typeof data.title === "string" && profileTitle.querySelector('option[value="' + data.title + '"]') && data.title) profile.title = data.title;
       if (typeof data.name === "string" && data.name) profile.name = data.name;
       if (typeof data.image === "string" && data.image.startsWith("data:image/jpeg;base64,")) profile.image = data.image;
@@ -645,7 +646,7 @@
     profileName.value = mine.name || "";
     showProfilePicture(mine === saved ? saved.image : mine.image && (room.images[mine.image] || saved.image));
     profileTitle.value = mine.title || "";
-    profileElo.value = mine.elo || "";
+    profileElo.value = mine.elo != null ? String(mine.elo) : "";
     profileForm.hidden = false;
     profileBtn.setAttribute("aria-expanded", "true");
     profileName.focus();
@@ -658,8 +659,8 @@
     var raw = profileElo.value.trim();
     if (raw) {
       var elo = Number(raw);
-      if (!Number.isInteger(elo) || elo < 100 || elo > 3500) {
-        status.textContent = "Rating must be a whole number from 100 to 3500.";
+      if (!Number.isInteger(elo) || elo < ELO_MIN || elo > ELO_MAX) {
+        status.textContent = "Rating must be a whole number from " + ELO_MIN + " to " + ELO_MAX + ".";
         profileElo.focus();
         return;
       }

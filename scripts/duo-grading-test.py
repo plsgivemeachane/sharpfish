@@ -121,8 +121,11 @@ class ProfileTest(unittest.TestCase):
         status, state = service.request(code, "profile", "classic", white, {"elo": 2450, "title": "IM"})
         self.assertEqual((status, state["profiles"]), (200, {"w": {"elo": 2450, "title": "IM"}}))
         self.assertEqual(service.request(code, "profile", "classic", viewer, {"elo": 1500})[0], 403)
-        for bad in ({"elo": 99}, {"elo": 3501}, {"elo": "2000"}, {"elo": True}, {"title": "XX"}):
+        for bad in ({"elo": -1_000_000_001}, {"elo": 1_000_000_001}, {"elo": 12.5}, {"elo": "2000"}, {"elo": True}, {"title": "XX"}):
             self.assertEqual(service.request(code, "profile", "classic", black, bad)[0], 400, bad)
+        for edge in (-1_000_000_000, 0, 1_000_000_000):
+            edge_status, edge_state = service.request(code, "profile", "classic", black, {"elo": edge})
+            self.assertEqual((edge_status, edge_state["profiles"]["b"]), (200, {"elo": edge}))
         service.request(code, "profile", "classic", black, {"elo": 1800})
         self.assertEqual(service.request(code, None, "classic", viewer, {})[1]["profiles"],
                          {"w": {"elo": 2450, "title": "IM"}, "b": {"elo": 1800}})

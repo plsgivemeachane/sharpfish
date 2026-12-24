@@ -119,7 +119,7 @@ window.installDuoVariant = function (variant) {
       }
       badge.textContent = profile.title;
     } else if (badge) badge.remove();
-    element.querySelector(".tag-rating").textContent = profile.elo ? "(" + profile.elo + ")" : "";
+    element.querySelector(".tag-rating").textContent = profile.elo != null ? "(" + profile.elo + ")" : "";
   }
   setTag = function (element, who, name, selectedBot) {
     if (game.duo && game.duo.color === "v") {
@@ -147,7 +147,7 @@ window.installDuoVariant = function (variant) {
       var side = color === "w" ? "White" : "Black";
       if (profile.name) record.headers[side] = profile.name;
       if (game.duo.images[profile.image]) record.headers[side + "Avatar"] = game.duo.images[profile.image];
-      if (profile.elo) record.headers[side + "Elo"] = String(profile.elo);
+      if (profile.elo != null) record.headers[side + "Elo"] = String(profile.elo);
       if (profile.title) record.headers[side + "Title"] = profile.title;
     });
     record.headers.Event += " Duo";

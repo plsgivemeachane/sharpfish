@@ -28,6 +28,8 @@ SEAT = re.compile(r"[a-f0-9]{32}")
 # Chess titles a player may show beside their name (FIDE plus common national/online ones).
 TITLES = ("GM", "IM", "FM", "CM", "NM", "WGM", "WIM", "WFM", "WCM", "WNM", "LM")
 MAX_NAME = 24
+ELO_MIN = -1_000_000_000
+ELO_MAX = 1_000_000_000
 IMAGE = re.compile(r"data:image/jpeg;base64,([A-Za-z0-9+/]+={0,2})")
 MAX_IMAGE = 12 * 1024  # characters of data URL; duo.js shrinks pictures to fit
 MAX_IMAGE_SIDE = 256
@@ -252,8 +254,8 @@ class DuoRooms:
                 if color not in ("w", "b"):
                     return 403, {"error": "Only players can edit a profile."}
                 elo, title = body.get("elo"), body.get("title")
-                if elo is not None and (type(elo) is not int or not 100 <= elo <= 3500):
-                    return 400, {"error": "Rating must be a whole number from 100 to 3500."}
+                if elo is not None and (type(elo) is not int or not ELO_MIN <= elo <= ELO_MAX):
+                    return 400, {"error": f"Rating must be a whole number from {ELO_MIN} to {ELO_MAX}."}
                 if title is not None and title not in TITLES:
                     return 400, {"error": "Unknown title."}
                 name, image = body.get("name"), body.get("image")
