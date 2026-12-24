@@ -1,0 +1,29 @@
+/* Ratings, titles and avatars beside player names (player-meta.js). */
+.player-tag .tag-title {
+  flex: none; padding: 1px 4px; border-radius: 3px;
+  font-size: 0.78em; font-weight: 700; letter-spacing: 0.02em; line-height: 1.35;
+  color: #fff; background: #b5413a;
+}
+.player-tag .tag-title[hidden], .player-tag .tag-avatar[hidden], .player-tag .tag-side[hidden] { display: none; }
+.player-tag .tag-rating { flex: none; color: var(--muted); font-size: 0.9em; font-weight: 500; }
+.player-tag .tag-rating:empty { display: none; }
+.player-tag .tag-avatar { width: 22px; height: 22px; flex: none; border-radius: 5px; object-fit: cover; box-shadow: 0 0 0 1px var(--border); }
+.player-tag .tag-edit {
+  flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px;
+  font: inherit; font-size: 13px; line-height: 24px; color: var(--muted); background: transparent; cursor: pointer;
+  opacity: 0.55;
+}
+.player-tag:hover .tag-edit, .player-tag .tag-edit:focus-visible, .player-tag .tag-edit[aria-expanded="true"] { opacity: 1; }
+.player-tag .tag-edit:hover { color: var(--text); background: var(--inset, rgba(127, 127, 127, 0.15)); }
+.player-tag .tag-edit:focus-visible { outline: 2px solid var(--accent, #34bfd3); outline-offset: 1px; }
+@media (hover: none) { .player-tag .tag-edit { opacity: 1; } }
+.player-meta-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 2px 8px; }
+.player-meta-form select, .player-meta-form input {
+  min-height: 32px; padding: 4px 8px; font: inherit; font-size: 13px;
+  color: var(--text); background: var(--inset, transparent);
+  border: 1px solid var(--border-strong, var(--border)); border-radius: var(--radius-sm, 6px);
+}
+.player-meta-form input { width: 120px; }
+.player-meta-form .btn { min-height: 32px; padding: 4px 12px; }
+.player-meta-error { flex-basis: 100%; color: #e0706a; font-size: 12px; }
+.player-meta-error:empty { display: none; }
