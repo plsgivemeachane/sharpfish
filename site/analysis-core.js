@@ -2573,7 +2573,7 @@
   function supportsRecord(record) {
     if (!record || record.engineUnsupportedReason) return false;
     var variant = record.variant;
-    return !variant || ["classic", "elo-ladder", "alternating-colors", "scp-096", "sufferfish", "stylefish", "courier", "chess960", "remorse"].includes(variant.slug) || variant.supported !== false;
+    return !variant || ["classic", "alternating-colors", "scp-096", "sufferfish", "stylefish", "courier", "chess960", "remorse"].includes(variant.slug) || variant.supported !== false;
   }
   function snapshotAnalysis(record) {
     var variant = record && record.variant;
