@@ -32,6 +32,7 @@
 #include "attacks.h"
 #include "bitboard.h"
 #include "types.h"
+#include "variant/config.h"
 
 namespace Stockfish {
 
@@ -137,6 +138,12 @@ class Position {
     bool  legal(Move m) const;
     bool  pseudo_legal(const Move m) const;
     bool  capture(Move m) const;
+    // Antichess has no castling, so CASTLING-typed moves encode a pawn
+    // promoting to a king (the two promotion bits only fit N/B/R/Q).
+    static constexpr bool is_king_promotion(Move m) {
+        return Variant::Antichess && m.type_of() == CASTLING;
+    }
+    Color antichess_winner() const;
     bool  capture_stage(Move m) const;
     bool  gives_check(Move m) const;
     Piece moved_piece(Move m) const;
@@ -272,7 +279,13 @@ inline int Position::count() const {
 
 template<PieceType Pt>
 inline Square Position::square(Color c) const {
-    assert(count<Pt>(c) == 1);
+    if constexpr (Variant::Antichess)
+    {
+        if (count<Pt>(c) == 0)
+            return SQ_NONE;
+    }
+    else
+        assert(count<Pt>(c) == 1);
     return lsb(pieces(c, Pt));
 }
 
@@ -353,7 +366,7 @@ inline bool Position::capture(Move m) const {
 
     const MoveType mt = m.type_of();
 
-    if (mt == NORMAL || mt == PROMOTION)
+    if (mt == NORMAL || mt == PROMOTION || (Variant::Antichess && mt == CASTLING))
         return !empty(m.to_sq());
 
     return mt == EN_PASSANT;

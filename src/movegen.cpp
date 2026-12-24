@@ -98,6 +98,9 @@ Move* make_promotions(Move* moveList, [[maybe_unused]] Square to) {
         *moveList++ = Move::make<PROMOTION>(from, to, ROOK);
         *moveList++ = Move::make<PROMOTION>(from, to, BISHOP);
         *moveList++ = Move::make<PROMOTION>(from, to, KNIGHT);
+        // Antichess also allows promotion to a king (CASTLING encoding).
+        if constexpr (Variant::Antichess)
+            *moveList++ = Move::make<CASTLING>(from, to);
     }
 
     return moveList;
@@ -210,6 +213,25 @@ Move* generate_all(const Position& pos, Move* moveList) {
 
     static_assert(Type != LEGAL, "Unsupported type in generate_all()");
 
+    if constexpr (Variant::Antichess)
+    {
+        // Any number of kings, no check, no castling.
+        const Bitboard target = Type == CAPTURES ? pos.pieces(~Us)
+                              : Type == QUIETS   ? ~pos.pieces()
+                                                 : ~pos.pieces(Us);
+        moveList = generate_pawn_moves<Us, Type>(pos, moveList, target);
+        moveList = generate_moves<Us, KNIGHT>(pos, moveList, target);
+        moveList = generate_moves<Us, BISHOP>(pos, moveList, target);
+        moveList = generate_moves<Us, ROOK>(pos, moveList, target);
+        moveList = generate_moves<Us, QUEEN>(pos, moveList, target);
+        for (Bitboard kings = pos.pieces(Us, KING); kings;)
+        {
+            Square s = pop_lsb(kings);
+            moveList = splat_moves(moveList, s, Attacks::attacks_bb<KING>(s) & target);
+        }
+        return moveList;
+    }
+
     const Square ksq = pos.square<KING>(Us);
     Bitboard     target;
 
@@ -271,6 +293,27 @@ template Move* generate<NON_EVASIONS>(const Position&, Move*);
 
 template<>
 Move* generate<LEGAL>(const Position& pos, Move* moveList) {
+
+    if constexpr (Variant::Antichess)
+    {
+        // Captures are compulsory: when any capture exists, only captures
+        // are legal.
+        Move* begin = moveList;
+        moveList    = generate<NON_EVASIONS>(pos, moveList);
+        bool anyCapture = false;
+        for (Move* m = begin; m != moveList; ++m)
+            anyCapture |= pos.capture(*m);
+        if (anyCapture)
+        {
+            Move* cur = begin;
+            while (cur != moveList)
+                if (!pos.capture(*cur))
+                    *cur = *(--moveList);
+                else
+                    ++cur;
+        }
+        return moveList;
+    }
 
     Color    us     = pos.side_to_move();
     Bitboard pinned = pos.blockers_for_king(us) & pos.pieces(us);

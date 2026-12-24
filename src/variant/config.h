@@ -31,7 +31,12 @@ namespace Stockfish::Variant {
 
 // What your variant is, shown by "uci" as "id name Stockfish variant (<this>)".
 // Example: "Knights only". "" keeps the default Stockfish name.
-constexpr const char* EngineName = "";
+constexpr const char* EngineName = "Antichess";
+// Antichess (losing chess): captures are compulsory, the king is an ordinary
+// piece with no check, pawns may promote to a king, there is no castling, and
+// a side that has lost every piece or has no legal move wins.  This is a full
+// game variant: the rules bind both sides.  Kept off in the stock build.
+constexpr bool Antichess = true;
 
 // -----------------------------------------------------------------------------
 //  1. PIECE VALUES

@@ -87,7 +87,14 @@ std::ostream& operator<<(std::ostream& os, const Position& pos) {
     for (Bitboard b = pos.checkers(); b;)
         os << UCIEngine::square(pop_lsb(b)) << " ";
 
+    if constexpr (Variant::Antichess)
+    {
+        Color w = pos.antichess_winner();
+        os << "\nAntichess result: " << (w == WHITE ? "white" : w == BLACK ? "black" : "none");
+    }
+
 #ifndef __NO_SYZYGY__
+    if constexpr (!Variant::Antichess)
     if (Tablebases::MaxCardinality >= popcount(pos.pieces()) && !pos.can_castle(ANY_CASTLING))
     {
         StateInfo st;
@@ -276,7 +283,7 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
     if (pieces(PAWN) & (Rank1BB | Rank8BB))
         return PositionSetError("Unsupported position. Pawns on the first or eighth rank.");
 
-    if (count<KING>(WHITE) != 1 || count<KING>(BLACK) != 1)
+    if (!Variant::Antichess && (count<KING>(WHITE) != 1 || count<KING>(BLACK) != 1))
         return PositionSetError("Unsupported position. Incorrect number of kings.");
 
     for (Color c : {WHITE, BLACK})
@@ -286,7 +293,8 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
                                     + (c == WHITE ? "WHITE" : "BLACK") + " has more than 8 pawns.");
 
         int additional = std::max(count<KNIGHT>(c) - 2, 0) + std::max(count<BISHOP>(c) - 2, 0)
-                       + std::max(count<ROOK>(c) - 2, 0) + std::max(count<QUEEN>(c) - 1, 0);
+                       + std::max(count<ROOK>(c) - 2, 0) + std::max(count<QUEEN>(c) - 1, 0)
+                       + (Variant::Antichess ? std::max(count<KING>(c) - 1, 0) : 0);
         if (additional > 8 - count<PAWN>(c))
             return PositionSetError(std::string("Unsupported position. Too many pieces for ")
                                     + (c == WHITE ? "WHITE." : "BLACK."));
@@ -378,8 +386,8 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
                                     + std::string(1, token));
         }
 
-        // Only apply castling rights if they can be valid.
-        if (ksq != SQ_NONE && rsq != SQ_NONE)
+        // Only apply castling rights if they can be valid. Antichess has none.
+        if (!Variant::Antichess && ksq != SQ_NONE && rsq != SQ_NONE)
             set_castling_right(c, rsq);
     }
 
@@ -409,9 +417,12 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
                      && !(pieces() & (st->epSquare | (st->epSquare + pawn_push(sideToMove))));
 
             // If no pawn can execute the en passant capture without leaving the king in check, don't record the epSquare
-            while (pawns)
-                legalEP |= !(attackers_to(square<KING>(sideToMove), occ ^ pop_lsb(pawns))
-                             & pieces(~sideToMove) & ~target);
+            if constexpr (Variant::Antichess)
+                legalEP = enpassant, (void) occ;
+            else
+                while (pawns)
+                    legalEP |= !(attackers_to(square<KING>(sideToMove), occ ^ pop_lsb(pawns))
+                                 & pieces(~sideToMove) & ~target);
         }
         else
             return PositionSetError("Invalid FEN. Invalid en-passant square.");
@@ -438,8 +449,9 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
     chess960 = isChess960;
     set_state();
 
-    if (attackers_to_exist(square<KING>(~sideToMove), pieces(), sideToMove))
-        return PositionSetError("Unsupported position. King can be captured.");
+    if constexpr (!Variant::Antichess)
+        if (attackers_to_exist(square<KING>(~sideToMove), pieces(), sideToMove))
+            return PositionSetError("Unsupported position. King can be captured.");
 
     assert(pos_is_ok());
 
@@ -469,6 +481,15 @@ void Position::set_castling_right(Color c, Square rfrom) {
 // Sets king attacks to detect if a move gives check
 void Position::set_check_info() const {
 
+    if constexpr (Variant::Antichess)
+    {
+        // No check in Antichess: kings are ordinary pieces.
+        for (Color c : {WHITE, BLACK})
+            st->blockersForKing[c] = st->pinners[c] = 0;
+        std::fill(std::begin(st->checkSquares), std::end(st->checkSquares), Bitboard(0));
+        return;
+    }
+
     update_slider_blockers(WHITE);
     update_slider_blockers(BLACK);
 
@@ -494,7 +515,8 @@ void Position::set_state() const {
     st->nonPawnKey[WHITE] = st->nonPawnKey[BLACK] = 0;
     st->pawnKey                                   = Zobrist::noPawns;
     st->nonPawnMaterial[WHITE] = st->nonPawnMaterial[BLACK] = VALUE_ZERO;
-    st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~sideToMove);
+    st->checkersBB =
+      Variant::Antichess ? 0 : attackers_to(square<KING>(sideToMove)) & pieces(~sideToMove);
 
     set_check_info();
 
@@ -671,6 +693,12 @@ bool Position::legal(Move m) const {
     Square to   = m.to_sq();
 
     assert(color_of(moved_piece(m)) == us);
+
+    // Antichess: every pseudo-legal move is playable; compulsory captures are
+    // enforced by generate<LEGAL>.
+    if constexpr (Variant::Antichess)
+        return (void) from, (void) to, true;
+
     assert(piece_on(square<KING>(us)) == make_piece(us, KING));
 
     // Fork rules (src/variant/config.h)
@@ -773,6 +801,9 @@ bool Position::pseudo_legal(const Move m) const {
 // Tests whether a pseudo-legal move gives a check
 bool Position::gives_check(Move m) const {
 
+    if constexpr (Variant::Antichess)
+        return (void) m, false;
+
     assert(m.is_ok());
     assert(color_of(moved_piece(m)) == sideToMove);
 
@@ -860,6 +891,10 @@ void Position::do_move(Move                      m,
     Square to       = m.to_sq();
     Piece  pc       = piece_on(from);
     Piece  captured = m.type_of() == EN_PASSANT ? make_piece(them, PAWN) : piece_on(to);
+    // Antichess king promotions use the (otherwise unused) CASTLING encoding.
+    const bool     kingPromo = is_king_promotion(m);
+    const MoveType mt        = kingPromo ? PROMOTION : m.type_of();
+    const PieceType promoPt  = kingPromo ? KING : m.promotion_type();
 
     dp.pc     = pc;
     dp.from   = from;
@@ -867,10 +902,10 @@ void Position::do_move(Move                      m,
     dp.add_sq = SQ_NONE;
 
     assert(color_of(pc) == us);
-    assert(captured == NO_PIECE || color_of(captured) == (m.type_of() != CASTLING ? them : us));
-    assert(type_of(captured) != KING);
+    assert(captured == NO_PIECE || color_of(captured) == (mt != CASTLING ? them : us));
+    assert(Variant::Antichess || type_of(captured) != KING);
 
-    if (m.type_of() == CASTLING)
+    if (mt == CASTLING)
     {
         assert(pc == make_piece(us, KING));
         assert(captured == make_piece(us, ROOK));
@@ -890,7 +925,7 @@ void Position::do_move(Move                      m,
         // update non-pawn material.
         if (type_of(captured) == PAWN)
         {
-            if (m.type_of() == EN_PASSANT)
+            if (mt == EN_PASSANT)
             {
                 capsq -= pawn_push(us);
 
@@ -920,7 +955,7 @@ void Position::do_move(Move                      m,
 
         k ^= Zobrist::psq[captured][capsq];
         st->materialKey ^=
-          Zobrist::psq[captured][8 + pieceCount[captured] - (m.type_of() != EN_PASSANT)];
+          Zobrist::psq[captured][8 + pieceCount[captured] - (mt != EN_PASSANT)];
 
         // Reset rule 50 counter
         st->rule50 = 0;
@@ -956,6 +991,13 @@ void Position::do_move(Move                      m,
             // If there are no pawns attacking the ep square, ep is not possible.
             if (pawns)
             {
+                if constexpr (Variant::Antichess)
+                {
+                    st->epSquare = epSquare;
+                    k ^= Zobrist::enpassant[file_of(epSquare)];
+                }
+                else
+                {
                 Square   ksq         = square<KING>(them);
                 Bitboard notBlockers = ~st->previous->blockersForKing[them];
                 bool     noDiscovery = (from & notBlockers) || file_of(from) == file_of(ksq);
@@ -968,16 +1010,17 @@ void Position::do_move(Move                      m,
                     st->epSquare = epSquare;
                     k ^= Zobrist::enpassant[file_of(epSquare)];
                 }
+                }
             }
         }
 
-        else if (m.type_of() == PROMOTION)
+        else if (mt == PROMOTION)
         {
-            PieceType pt        = m.promotion_type();
+            PieceType pt        = promoPt;
             Piece     promotion = make_piece(us, pt);
 
             assert(relative_rank(us, to) == RANK_8);
-            assert(pt >= KNIGHT && pt <= QUEEN);
+            assert(pt >= KNIGHT && (pt <= QUEEN || Variant::Antichess));
 
             dp.add_pc = promotion;
             dp.add_sq = to;
@@ -1027,13 +1070,13 @@ void Position::do_move(Move                      m,
     }
 
     // Move the piece. The tricky Chess960 castling is handled earlier
-    if (m.type_of() != CASTLING)
+    if (mt != CASTLING)
     {
         Piece toPc = pc;
-        if (m.type_of() == PROMOTION)
-            toPc = make_piece(us, m.promotion_type());
+        if (mt == PROMOTION)
+            toPc = make_piece(us, promoPt);
 
-        if (captured && m.type_of() != EN_PASSANT)
+        if (captured && mt != EN_PASSANT)
         {
             remove_piece(from, &dts);
             swap_piece(to, toPc, &dts);
@@ -1051,7 +1094,7 @@ void Position::do_move(Move                      m,
     st->capturedPiece = captured;
 
     // Calculate checkers bitboard (if move gives check)
-    st->checkersBB = givesCheck ? attackers_to(square<KING>(them)) & pieces(us) : 0;
+    st->checkersBB = !Variant::Antichess && givesCheck ? attackers_to(square<KING>(them)) & pieces(us) : 0;
 
     sideToMove = ~sideToMove;
 
@@ -1077,15 +1120,15 @@ void Position::do_move(Move                      m,
         }
     }
 
-    assert(pos_is_ok());
+    assert(Variant::Antichess || pos_is_ok());
 
     dpps.after[WHITE] = pieces(WHITE, PAWN);
     dpps.after[BLACK] = pieces(BLACK, PAWN);
 
     assert(dp.pc != NO_PIECE);
-    assert(!(bool(captured) || m.type_of() == CASTLING) ^ (dp.remove_sq != SQ_NONE));
+    assert(!(bool(captured) || mt == CASTLING) ^ (dp.remove_sq != SQ_NONE));
     assert(dp.from != SQ_NONE);
-    assert(!(dp.add_sq != SQ_NONE) ^ (m.type_of() == PROMOTION || m.type_of() == CASTLING));
+    assert(!(dp.add_sq != SQ_NONE) ^ (mt == PROMOTION || mt == CASTLING));
 }
 
 
@@ -1101,21 +1144,25 @@ void Position::undo_move(Move m) {
     Square from = m.from_sq();
     Square to   = m.to_sq();
     Piece  pc   = piece_on(to);
+    const bool      kingPromo = is_king_promotion(m);
+    const MoveType  mt        = kingPromo ? PROMOTION : m.type_of();
+    const PieceType promoPt   = kingPromo ? KING : m.promotion_type();
+    (void) promoPt;
 
-    assert(empty(from) || m.type_of() == CASTLING);
-    assert(type_of(st->capturedPiece) != KING);
+    assert(empty(from) || mt == CASTLING);
+    assert(Variant::Antichess || type_of(st->capturedPiece) != KING);
 
-    if (m.type_of() == PROMOTION)
+    if (mt == PROMOTION)
     {
         assert(relative_rank(us, to) == RANK_8);
-        assert(type_of(pc) == m.promotion_type());
-        assert(type_of(pc) >= KNIGHT && type_of(pc) <= QUEEN);
+        assert(type_of(pc) == promoPt);
+        assert(type_of(pc) >= KNIGHT && (type_of(pc) <= QUEEN || Variant::Antichess));
 
         pc = make_piece(us, PAWN);
         swap_piece(to, pc);
     }
 
-    if (m.type_of() == CASTLING)
+    if (mt == CASTLING)
     {
         Square rfrom, rto;
         do_castling<false>(us, from, to, rfrom, rto);
@@ -1128,7 +1175,7 @@ void Position::undo_move(Move m) {
         {
             Square capsq = to;
 
-            if (m.type_of() == EN_PASSANT)
+            if (mt == EN_PASSANT)
             {
                 capsq -= pawn_push(us);
 
@@ -1147,7 +1194,7 @@ void Position::undo_move(Move m) {
     st = st->previous;
     --gamePly;
 
-    assert(pos_is_ok());
+    assert(Variant::Antichess || pos_is_ok());
 }
 
 inline void add_dirty_threat(DirtyThreats* const dts,
@@ -1497,6 +1544,15 @@ bool Position::see_ge(Move m, int threshold) const {
     }
 
     return bool(res);
+}
+
+// Antichess: the side to move wins when it has no legal move (including when
+// it has no pieces left). Returns COLOR_NB while the game goes on.
+Color Position::antichess_winner() const {
+    if constexpr (Variant::Antichess)
+        if (!MoveList<LEGAL>(*this).size())
+            return sideToMove;
+    return COLOR_NB;
 }
 
 // Tests whether the position is drawn by 50-move rule

@@ -197,6 +197,117 @@ void Search::Worker::ensure_network_replicated() {
     (void) (network[numaAccessToken]);
 }
 
+// Antichess search. Stockfish's NNUE, SEE, check logic and pruning assume
+// orthodox chess, so this path uses legal move generation (which already
+// enforces compulsory captures) with a small alpha-beta and a hand-written
+// evaluation. Capture sequences are forced, so they are always resolved at
+// the horizon (no stand pat while a capture is compulsory).
+Value Search::Worker::variant_evaluate(const Position& pos, int legalMoves) const {
+    Color us = pos.side_to_move(), them = ~us;
+    // Fewer pieces is better; pawns close to promotion and many options help.
+    int score = 100 * (pos.count<ALL_PIECES>(them) - pos.count<ALL_PIECES>(us));
+    score += 4 * std::min(legalMoves, 30);
+    for (Color c : {us, them})
+    {
+        int sign = c == us ? 1 : -1;
+        // Heavy pieces are liabilities that get forced into captures less
+        // easily than they force others; kings and knights are good defenders.
+        score -= sign * 10 * popcount(pos.pieces(c, QUEEN));
+        score -= sign * 5 * popcount(pos.pieces(c, ROOK));
+        score += sign * 10 * popcount(pos.pieces(c, KING));
+    }
+    return Value(score);
+}
+
+Value Search::Worker::variant_negamax(Position& pos,
+                                      int depth, Value alpha, Value beta,
+                                      std::vector<Move>& pv, int ply) {
+    ++nodes;
+    const auto budget = limits.movetime ? limits.movetime : main_manager()->tm.maximum();
+    if (threads.stop || (limits.nodes && nodes >= limits.nodes)
+        || (!limits.infinite && (nodes & 255) == 0 && main_manager()->tm.elapsed_time() >= budget))
+    {
+        threads.stop = true;
+        return VALUE_DRAW;
+    }
+    MoveList<LEGAL> moves(pos);
+    // No legal move (including no pieces left): the side to move wins.
+    if (!moves.size())
+        return VALUE_MATE - ply;
+    if (pos.is_draw(ply))
+        return VALUE_DRAW;
+
+    const bool forced = pos.capture(*moves.begin());  // all moves are captures
+    if (ply >= MAX_PLY - 1 || depth <= -10)
+        return variant_evaluate(pos, int(moves.size()));
+    Value best = -VALUE_INFINITE;
+    if (depth <= 0 && !forced)
+        return variant_evaluate(pos, int(moves.size()));
+
+    for (const auto& m : moves)
+    {
+        StateInfo st;
+        pos.do_move(m, st);
+        std::vector<Move> child;
+        // A single forced reply does not consume depth.
+        int next = moves.size() == 1 ? depth : depth - 1;
+        Value score = -variant_negamax(pos, next, -beta, -alpha, child, ply + 1);
+        pos.undo_move(m);
+        if (threads.stop) return VALUE_DRAW;
+        if (score > best)
+        {
+            best = score;
+            pv = {m};
+            pv.insert(pv.end(), child.begin(), child.end());
+        }
+        alpha = std::max(alpha, score);
+        if (alpha >= beta) break;
+    }
+    return best;
+}
+
+Value Search::Worker::variant_search_root() {
+    Skill skill(options["Skill Level"], bool(options["UCI_LimitStrength"]), int(options["UCI_Elo"]));
+    int maxDepth = limits.depth ? limits.depth : 30;
+    if (skill.enabled())
+        maxDepth = std::min(maxDepth, skill.beginner() ? 1 : 1 + int(skill.level) / 3);
+    maxDepth = std::clamp(maxDepth, 1, 30);
+    for (int depth = 1; depth <= maxDepth && !threads.stop; ++depth)
+    {
+        // Publish only complete iterations; interruption keeps the last
+        // complete ranking, including all MultiPV scores.
+        auto iteration = rootMoves;
+        for (auto& rm : iteration)
+        {
+            Move rootMove = rm.pv[0];
+            StateInfo st;
+            rootPos.do_move(rootMove, st);
+            std::vector<Move> child;
+            Value score = -variant_negamax(rootPos, depth - 1, -VALUE_INFINITE, VALUE_INFINITE, child, 1);
+            rootPos.undo_move(rootMove);
+            if (threads.stop) break;
+            rm.score = rm.uciScore = score;
+            rm.pv.clear();
+            rm.pv.push_back(rootMove);
+            rm.pv.insert(rm.pv.end(), child.begin(), child.end());
+        }
+        if (threads.stop) break;
+        std::stable_sort(iteration.begin(), iteration.end());
+        rootMoves = std::move(iteration);
+        main_manager()->output_pv(*this, threads, tt, depth);
+        if (std::abs(rootMoves[0].score) >= VALUE_MATE_IN_MAX_PLY) break;
+        if (!limits.infinite && main_manager()->tm.elapsed_time() >= main_manager()->tm.optimum()) break;
+    }
+    if (skill.enabled() && rootMoves.size() > 1)
+    {
+        Move choice = skill.pick_best(rootPos, rootMoves, rootMoves.size());
+        auto selected = std::find_if(rootMoves.begin(), rootMoves.end(),
+                                    [choice](const auto& rm) { return rm.pv[0] == choice; });
+        if (selected != rootMoves.end()) std::iter_swap(rootMoves.begin(), selected);
+    }
+    return rootMoves[0].score;
+}
+
 void Search::Worker::start_searching() {
 
 #ifdef __EMSCRIPTEN_SINGLE_THREADED__
@@ -219,9 +330,18 @@ void Search::Worker::start_searching() {
 
     if (rootMoves.empty())
     {
+        // Antichess: a side without legal moves has won.
         main_manager()->updates.onUpdateNoMoves(
-          {0, {rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW, rootPos}});
+          {0, {Variant::Antichess ? VALUE_MATE : rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW, rootPos}});
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
+        return;
+    }
+
+    if constexpr (Variant::Antichess)
+    {
+        variant_search_root();
+        threads.stop = true;
+        main_manager()->updates.onBestmove(UCIEngine::move(rootMoves[0].pv[0], rootPos.is_chess960()), "");
         return;
     }
 

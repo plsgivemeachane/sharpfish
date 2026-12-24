@@ -6,6 +6,10 @@
 // with no JavaScript changes.
 "use strict";
 
+// Antichess: captures are forced, the king is an ordinary piece and a side
+// with no legal moves (or no pieces) wins. The engine reports the rules; the
+// page only needs to word the result and offer king promotion.
+var ANTICHESS = window.SHARPFISH_RULES === "antichess" || (window.SHARPFISH_VARIANT || {}).slug === "antichess";
 var BADGE_ROOT = (window.SHARPFISH_VARIANT || {}).badgePath || "badges/";
 var GRADE_FX_KEY = "sharpfish.gradeFx";
 
@@ -204,6 +208,7 @@ function toSan(pos, uci) {
 }
 
 function insufficientMaterial(board) {
+  if (ANTICHESS) return false;
   var others = Object.values(board).filter(function (p) { return p.toUpperCase() !== "K"; });
   return others.length === 0 || (others.length === 1 && /[nbNB]/.test(others[0]));
 }
@@ -326,7 +331,7 @@ function refreshPosition() {
       var m;
       if (l.indexOf("Fen: ") === 0) fen = l.slice(5).trim();
       else if (l.indexOf("Checkers:") === 0) inCheck = l.slice(9).trim().length > 0;
-      else if ((m = l.match(/^([a-h][1-8][a-h][1-8][qrbn]?): \d+$/))) legal.push(m[1]);
+      else if ((m = l.match(/^([a-h][1-8][a-h][1-8][qrbnk]?): \d+$/))) legal.push(m[1]);
     });
     var parts = fen.split(" ");
     return {
@@ -527,7 +532,10 @@ function playMove(uci, opts) {
 
 function checkGameOver() {
   var winner = pos.turn === "w" ? "Black" : "White";
-  if (!pos.legal.length) {
+  if (!pos.legal.length && ANTICHESS) {
+    game.over = (Object.values(pos.board).some(function (p) { return isWhite(p) === (pos.turn === "w"); }) ?
+      "No moves left — " : "All pieces lost — ") + (pos.turn === "w" ? "White" : "Black") + " wins";
+  } else if (!pos.legal.length) {
     game.over = pos.inCheck ? "Checkmate — " + winner + " wins" : "Stalemate — draw";
   } else if (pos.halfmove >= 100) {
     game.over = "Draw by the 50-move rule";
@@ -806,7 +814,7 @@ function premoveMoves(from) {
         (dx === 0 && dy === direction * 2 && Number(from[1]) === (isWhite(piece) ? 2 : 7)));
     if (!allowed) continue;
     if (type === "P" && (rank === 1 || rank === 8)) {
-      ["q", "r", "b", "n"].forEach(function (p) { moves.push(from + to + p); });
+      (ANTICHESS ? ["q", "r", "b", "n", "k"] : ["q", "r", "b", "n"]).forEach(function (p) { moves.push(from + to + p); });
     } else moves.push(from + to);
   }
   return moves;
@@ -848,7 +856,7 @@ function showPromotion(options, anchorEl, commit) {
   var box = $("promo");
   var white = game.playerColor === "w";
   box.innerHTML = "";
-  ["q", "n", "r", "b"].forEach(function (p) {
+  ["q", "n", "r", "b", "k"].forEach(function (p) {
     var uci = options.find(function (m) { return m[4] === p; });
     if (!uci) return; // the variant may forbid underpromotion
     var btn = document.createElement("button");
@@ -1376,7 +1384,8 @@ function renderMoves() {
 }
 
 function pgn() {
-  var out = SFAnalysis.snapshotAnalysis({ variant: variantInfo() }) ? '[Variant "' + variantInfo().slug + '"]\n\n' : "";
+  var out = ANTICHESS ? '[Variant "Antichess"]\n\n' :
+    SFAnalysis.snapshotAnalysis({ variant: variantInfo() }) ? '[Variant "' + variantInfo().slug + '"]\n\n' : "";
   game.san.forEach(function (s, i) { out += (i % 2 === 0 ? (i / 2 + 1) + ". " : "") + s + " "; });
   if (game.over) {
     out += /White wins/.test(game.over) ? "1-0" : /Black wins/.test(game.over) ? "0-1" : "1/2-1/2";

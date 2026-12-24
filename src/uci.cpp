@@ -699,6 +699,9 @@ std::string UCIEngine::move(Move m, bool chess960) {
     Square from = m.from_sq();
     Square to   = m.to_sq();
 
+    if (Position::is_king_promotion(m))
+        return square(from) + square(to) + "k";
+
     if (m.type_of() == CASTLING && !chess960)
         to = make_square(to > from ? FILE_G : FILE_C, rank_of(from));
 

@@ -391,6 +391,9 @@ class Worker {
 
    private:
     bool iterative_deepening();
+    Value variant_search_root();
+    Value variant_negamax(Position&, int, Value, Value, std::vector<Move>&, int);
+    Value variant_evaluate(const Position&, int legalMoves) const;
 
     void do_move(Position& pos, const Move move, StateInfo& st, Stack* const ss);
     void
