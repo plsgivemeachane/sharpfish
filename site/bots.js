@@ -60,3 +60,20 @@ function findBot(id) {
 }
 
 function botRating(bot) { return bot.elo === FULL ? "Full" : String(bot.elo); }
+
+// What the shared play page asks of an opponent. This variant keeps its own
+// roster and limits strength with UCI_Elo alone, without a node budget.
+function botSearchConfig(selectedBot, movetime) {
+  var full = selectedBot.elo === FULL, time = Number(movetime);
+  time = Number.isFinite(time) && time >= 1 ? Math.floor(time) : 2000;
+  return {
+    profile: { target: selectedBot.elo, engineElo: selectedBot.elo, nodes: null },
+    commands: ["setoption name Skill Level value 20", "setoption name UCI_LimitStrength value " + !full]
+      .concat(full ? [] : ["setoption name UCI_Elo value " + selectedBot.elo]),
+    limits: { nodes: null, movetime: time },
+    go: "go movetime " + time
+  };
+}
+function botMetadata(selectedBot) {
+  return selectedBot ? { id: selectedBot.id, name: selectedBot.name, elo: selectedBot.elo, engineElo: selectedBot.elo, searchNodes: null } : null;
+}

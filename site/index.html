@@ -24,6 +24,7 @@
   <section class="board-wrap" aria-label="Chess board">
     <div class="player-row">
       <div class="player-tag" id="tag-top"></div>
+      <span id="streak-top" class="streak-pill" hidden></span>
       <div id="clock-top" class="clock" role="timer" aria-label="Your clock" hidden></div>
     </div>
     <div class="board-row">
@@ -35,6 +36,7 @@
     </div>
     <div class="player-row">
       <div class="player-tag" id="tag-bottom"></div>
+      <span id="streak-bottom" class="streak-pill" hidden></span>
       <div id="clock-bottom" class="clock" role="timer" aria-label="Your clock" hidden></div>
     </div>
   </section>
@@ -58,10 +60,10 @@
         <div id="moves-empty" class="moves-empty">No moves yet. You play White — make the first move.</div>
       </div>
       <div class="row nav" aria-label="Review moves">
-        <button id="btn-first" class="btn icon" title="First position (Home)" aria-label="First position"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM13 3v10L6 8z" fill="currentColor"/></svg></button>
+        <button id="btn-first" class="btn icon" title="First position (Home / &uarr;)" aria-label="First position"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM13 3v10L6 8z" fill="currentColor"/></svg></button>
         <button id="btn-prev" class="btn icon" title="Previous move (&larr;)" aria-label="Previous move"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3v10L4 8z" fill="currentColor"/></svg></button>
         <button id="btn-next" class="btn icon" title="Next move (&rarr;)" aria-label="Next move"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10l7-5z" fill="currentColor"/></svg></button>
-        <button id="btn-last" class="btn icon" title="Back to the game (End)" aria-label="Back to the game"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2zM3 3v10l7-5z" fill="currentColor"/></svg></button>
+        <button id="btn-last" class="btn icon" title="Back to the game (End / &darr;)" aria-label="Back to the game"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2zM3 3v10l7-5z" fill="currentColor"/></svg></button>
       </div>
     </section>
 
@@ -102,12 +104,13 @@
         <span id="bot-current" class="bot-current"></span>
       </div>
       <div id="bot-groups" class="bot-groups"></div>
+      <div class="hint">Approximate engine ratings; these do not measure your Chess.com rating.</div>
       <details class="advanced">
         <summary>Custom strength</summary>
         <label class="field" for="rng-elo">Elo <output id="elo-out"></output></label>
         <input type="range" id="rng-elo" min="0" max="3200" step="50">
-        <div class="hint">Steps of 50 from 0 to 3150; far right is full strength.
-          Applies from the engine's next move.</div>
+        <div class="hint">Approximate targets, applied from the next move. Outside the tested range,
+          the closest tested strength is shown. Far right is full strength.</div>
       </details>
     </section>
 
@@ -123,7 +126,7 @@
             <option value="5000">5 s</option>
           </select>
         </label>
-        <div class="hint">How long the bot searches for its move.</div>
+        <div class="hint">Maximum search time. Short limits can reduce the bot's strength.</div>
       </div>
       <div class="setting">
         <label class="field">Move delay
@@ -163,7 +166,32 @@
       <label class="field switch sub" title="Look for Great and Brilliant moves. Off keeps ordinary grades and skips that extra check.">Great / Brilliant moves
         <input type="checkbox" id="chk-special-grades" checked>
       </label>
-      <div id="grade-status" class="hint" role="status"></div>
+      <label class="field sub" for="live-grading-style">Grading style
+        <select id="live-grading-style">
+          <option value="classic">Classic</option>
+          <option value="expressive">Expressive</option>
+          <option value="spicy" selected>Spicy</option>
+        </select>
+      </label>
+      <label class="field sub" for="live-target-elo">Grade as
+        <select id="live-target-elo">
+          <option value="800">800 Elo</option>
+          <option value="1200">1200 Elo</option>
+          <option value="1600">1600 Elo</option>
+          <option value="2000">2000 Elo</option>
+          <option value="engine" selected>Engine</option>
+        </select>
+      </label>
+      <label class="field switch sub" title="Animate grade badges when they land on the board.">Board micro-FX
+        <input type="checkbox" id="live-grade-fx" checked>
+      </label>
+      <div class="grading-footer">
+        <div id="grade-status" class="hint" role="status"></div>
+        <div class="grading-footer-actions">
+          <a class="btn btn-sm quiet" href="guide.html" title="Open the full Move Guide Book page with verified examples for all 36 moves">Guide book</a>
+          <button id="btn-grades-guide" class="btn btn-sm quiet grades-guide-btn" type="button" title="Move Grades Guide" aria-haspopup="dialog" aria-controls="grades-guide-modal"><span class="guide-badge" aria-hidden="true">?</span>Grades guide</button>
+        </div>
+      </div>
     </section>
 
     <details class="card tips">
@@ -184,8 +212,22 @@
   Pieces: <a href="https://github.com/lichess-org/lila/issues/5647">Staunty by sadsnake1</a> (<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>). Avatars: <a href="https://www.dicebear.com/styles/avataaars/">DiceBear Avataaars by Pablo Stanley</a> (free for personal and commercial use). Martin portrait: <a href="https://www.chess.com/member/martin-bot">Chess.com</a>. <a id="source-link" href="https://github.com/nmrugg/stockfish.js">Source code</a></p>
 </footer>
 
+<div id="grades-guide-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="grades-guide-title" hidden>
+  <div class="modal-dialog card">
+    <div class="modal-head">
+      <div>
+        <h2 id="grades-guide-title" class="modal-title">Move Grades Guide</h2>
+        <p class="hint modal-sub">All 36 Sharpfish move grades, grouped by category and style tier. <a href="guide.html">Open full Guide Book with interactive examples →</a></p>
+      </div>
+      <button id="btn-grades-guide-close" class="btn btn-sm modal-close" type="button" aria-label="Close grades guide">&times;</button>
+    </div>
+    <div id="grades-guide-body" class="modal-body"></div>
+  </div>
+</div>
+
 <div id="promo" class="promo" hidden></div>
 <script src="bots.js"></script>
+<script src="opening-book.js"></script>
 <script src="analysis-core.js"></script>
 <script src="game-history.js"></script>
 <script src="live-analysis.js"></script>

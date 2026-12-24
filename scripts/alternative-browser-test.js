@@ -8,6 +8,7 @@ const origin = (process.argv[3] || 'http://localhost:8096/variants/classic').rep
   const browser = await chromium.launch(), page = await browser.newPage({viewport:{width:1366,height:900}}), errors=[];
   page.on('pageerror', e=>errors.push(e.message));
   const alternative = page.locator('#alternative-move');
+  const trapBtn = page.locator('#trap-move');
   async function load(pgn, count) {
     await page.locator('#pgn-input').fill(pgn);
     await page.locator('#analyze').click();
@@ -17,11 +18,11 @@ const origin = (process.argv[3] || 'http://localhost:8096/variants/classic').rep
     await page.locator('#last').click();
     return page.evaluate(async()=>{const r=(await SFHistory.list())[0];return {id:r.id,moves:r.moves,san:r.san,boards:r.boards,result:r.result,createdAt:r.createdAt};});
   }
-  async function seed(label,bestMove,index) {
-    await page.evaluate(async ({label,bestMove,index})=>{
+  async function seed(label,bestMove,index,extra) {
+    await page.evaluate(async ({label,bestMove,index,extra})=>{
       const r=(await SFHistory.list())[0];
-      SFReviewHooks.setGrade(index,{label,objectiveLabel:label,bestMove,version:SFAnalysis.VERSION,model:'centipawn',depth:12,historyKey:SFAnalysis.historyKey(r,index+1),config:{model:'centipawn',movetime:2000,specialMoves:true,engine:STOCK_ENGINE_FILE}});
-    },{label,bestMove,index});
+      SFReviewHooks.setGrade(index,Object.assign({label,objectiveLabel:label,bestMove,version:SFAnalysis.VERSION,model:'centipawn',depth:12,historyKey:SFAnalysis.historyKey(r,index+1),config:{model:'centipawn',movetime:2000,specialMoves:true,engine:STOCK_ENGINE_FILE}},extra||{}));
+    },{label,bestMove,index,extra:extra||null});
   }
   const piece = (square, name) => page.locator(`.sq[data-sq="${square}"] .piece:not(.captured)${name?'[alt="'+name+'"]':''}`);
   async function preview() { await alternative.click();await page.waitForFunction(()=>document.getElementById('alternative-move').getAttribute('aria-pressed')==='true'); }
@@ -30,6 +31,7 @@ const origin = (process.argv[3] || 'http://localhost:8096/variants/classic').rep
     await page.goto(origin+'/analysis.html');
     assert.equal(await page.locator('#draw-mode, #clear-shapes').count(),0,'drawing buttons are removed');
     assert(await alternative.isDisabled());
+    assert(await trapBtn.isHidden(),'See trap button hidden when no trap exists');
     const original=await load('1. f3 *',1);
     assert(await alternative.isDisabled(),'an ungraded move has no recommendation');
     for(const label of ['Best','Excellent']) { await seed(label,'e2e4',0);assert(await alternative.isDisabled(),label+' does not show an alternative'); }
@@ -58,6 +60,26 @@ const origin = (process.argv[3] || 'http://localhost:8096/variants/classic').rep
     assert.equal(await piece('f3','White pawn').count(),1);
     assert.equal(await page.locator('#shapes g[data-shape="e2e4"]').count(),0);
     assert.equal(await page.locator('.move-grade-overlay').evaluate(e=>e.closest('.sq').dataset.sq),'f3');
+
+    // "See trap" preview for Tricky / Blorn moves
+    await page.locator('#eval-toggle').uncheck();
+    await seed('Tricky','e2e4',0,{
+      key:'tricky', objectiveLabel:'OK', objectiveKey:'ok',
+      trap:{ baitMove:'e7e5', baitSan:'e5', punishMove:'g2g4', punishSan:'g4', baitLossCp:280 },
+      spiceTags:['Trap'], outcome:'Sprung!'
+    });
+    assert(await trapBtn.isVisible() && await trapBtn.isEnabled(),'See trap button appears for Tricky moves');
+    await trapBtn.click();
+    await page.waitForFunction(()=>document.getElementById('trap-move').getAttribute('aria-pressed')==='true');
+    assert.equal(await piece('e5','Black pawn').count(),1,'See trap previews opponent bait move');
+    assert.equal(await page.locator('#tactical-shapes g[data-kind="trap-bait"][data-shape="e7e5"]').count(),1,'trap preview draws bait arrow');
+    assert.equal(await page.locator('#tactical-shapes g[data-kind="trap-punish"][data-shape="g2g4"]').count(),1,'trap preview draws punishment arrow');
+    assert.match(await page.locator('#alternative-status').innerText(),/Trap preview:.*e5.*g4/);
+    await trapBtn.click();
+    await page.waitForFunction(()=>document.getElementById('trap-move').getAttribute('aria-pressed')==='false');
+    assert.equal(await piece('e5').count(),0,'closing trap preview restores played position');
+    await seed('Mistake','e2e4',0);
+
     await preview();await page.locator('#first').click();
     assert.equal(await alternative.getAttribute('aria-pressed'),'false','navigation closes preview');
     assert(await alternative.isDisabled(),'starting position has no alternative');
@@ -97,6 +119,6 @@ const origin = (process.argv[3] || 'http://localhost:8096/variants/classic').rep
       if (process.argv[4]) await page.screenshot({path:path.join(process.argv[4], 'corner-badge-'+width+'.png')});
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS alternative eligibility, engine preview/return, before-move position, evaluation context, flips, grade refresh, navigation, history immutability, Black/castling/en-passant/promotion and unclipped corner badges');
+    console.log('PASS alternative eligibility, engine preview/return, See trap preview, evaluation context, flips, grade refresh, navigation, history immutability, Black/castling/en-passant/promotion and unclipped corner badges');
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
