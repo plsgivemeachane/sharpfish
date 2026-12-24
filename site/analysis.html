@@ -147,6 +147,10 @@
         <span>Black</span>
       </div>
       <ol id="moves" class="moves" aria-label="Analyzed moves"></ol>
+      <div id="moves-undo" class="moves-undo" hidden>
+        <span id="moves-undo-text" role="status"></span>
+        <button id="moves-undo-btn" class="link-btn accent" type="button" title="Undo (Ctrl+Z)">Undo</button>
+      </div>
       <p id="moves-empty" class="moves-empty">Play any move on the board, paste a PGN, or edit a custom position.</p>
       <div id="counts" class="counts"></div>
       <div id="move-detail" class="detail">Select a move to see its analysis.</div>
@@ -268,6 +272,7 @@
   </div>
 </div>
 
+<div id="move-menu" class="move-menu" role="menu" hidden></div>
 <footer class="foot"><p id="elo-estimate-note">Estimated Elo is always a rough estimate for this single match only.</p><a id="source-link" href="https://github.com/plsgivemeachane/sharpfish">Source code</a> · Stockfish analysis runs locally in your browser. Sounds: <a href="https://kenney.nl/assets/casino-audio">Kenney</a> (<a href="sounds/License.txt">CC0</a>).</footer>
 <script src="opening-book.js"></script>
 <script src="analysis-core.js"></script>

@@ -128,7 +128,7 @@
     activeNodeId: null, lastActiveNodeId: null,
     varSelectedSq: null, varPromoPending: null, varPending: false, varAnalyzer: null,
     varGradeAnalyzer: null, varGradeToken: 0,
-    drag: null,
+    drag: null, undo: null, menuTarget: null,
     editor: null,
     guideStyle: "all", guideCat: "all", guideSearch: "", guideLastFocus: null,
     resumeGradingOnRestore: false
@@ -275,7 +275,12 @@
     return state[slot];
   }
   function isSupported(record) { return !!SFAnalysis.engineForRecord(record) && SFAnalysis.supportsRecord(record); }
-  function displayTitle(record) { var h = record.headers || {}; return h.White || h.Black ? (h.White || "White") + " — " + (h.Black || "Black") : (record.result && record.result !== "*" ? record.result : "Saved game"); }
+  // A name the user set wins over the PGN's.
+  function playerName(record, color) {
+    if (window.SFPlayerMeta) return SFPlayerMeta.declared(record, color).name;
+    return (record && record.headers || {})[color === "w" ? "White" : "Black"] || "";
+  }
+  function displayTitle(record) { var w = playerName(record, "w"), b = playerName(record, "b"); return w || b ? (w || "White") + " — " + (b || "Black") : (record.result && record.result !== "*" ? record.result : "Saved game"); }
   function resultText(record) { return record.result && record.result !== "*" ? " · " + record.result : " · in progress"; }
   function setError(message) { $("error").hidden = !message; $("error").textContent = message || ""; }
   function reduceMotion() { return !!(motionQuery && motionQuery.matches); }
@@ -1007,7 +1012,7 @@
       clearBtn.title = "Delete this branch";
       clearBtn.setAttribute("aria-label", "Delete branch");
       clearBtn.textContent = "×";
-      clearBtn.onclick = function () { deleteBranchNode(rootNode.id); };
+      clearBtn.onclick = function () { deleteFrom({ nodeId: rootNode.id }); };
 
       lineEl.append(wrap, clearBtn);
       block.appendChild(lineEl);
@@ -1256,12 +1261,11 @@
       openBadge.textContent = "";
     }
 
-    var h = rec && rec.headers || {};
     [["tag-top", state.flipped ? "w" : "b"], ["tag-bottom", state.flipped ? "b" : "w"]].forEach(function (t) {
       var tag = $(t[0]), white = t[1] === "w";
       tag.querySelector(".tag-side").className = "tag-side " + t[1];
-      tag.querySelector(".tag-name").textContent = (white ? h.White : h.Black) || (white ? "White" : "Black");
-      if (window.SFPlayerMeta) SFPlayerMeta.render(tag, rec, t[1], render);
+      tag.querySelector(".tag-name").textContent = playerName(rec, t[1]) || (white ? "White" : "Black");
+      if (window.SFPlayerMeta) SFPlayerMeta.render(tag, rec, t[1], function () { render(); refreshHistory(); });
     });
     var varLabel = "";
     if (cur) {
@@ -1328,10 +1332,10 @@
     $("performance").hidden = !rec || !isSupported(rec);
     if (!rec || !isSupported(rec)) return;
     var grades = rec.moves.map(function (_, i) { var grade = rec.grades && rec.grades[i]; return validGrade(rec, i, grade) ? grade : null; });
-    var summary = SFAnalysis.performanceSummary(rec, grades), headers = rec.headers || {};
+    var summary = SFAnalysis.performanceSummary(rec, grades);
     [["w", "white", "White"], ["b", "black", "Black"]].forEach(function (row) {
       var player = summary[row[0]], prefix = "performance-" + row[1];
-      var name = headers[row[2]] || "";
+      var name = playerName(rec, row[0]);
       $(prefix + "-name").textContent = name; $(prefix + "-name").hidden = !name || name === row[2];
       $(prefix + "-accuracy").textContent = player.accuracy == null ? "—" : player.accuracy.toFixed(1) + "%";
       $(prefix + "-accuracy").title = player.analyzed + " / " + player.total + " moves analyzed";
@@ -2010,6 +2014,7 @@
     state.lastActiveNodeId = null;
     state.varSelectedSq = null;
     state.varPromoPending = null;
+    dismissUndo(); closeMoveMenu();
     endPieceDrag();
   }
   function removeSubtreeFromIndex(node) {
@@ -2046,6 +2051,7 @@
       state.lastActiveNodeId = fallback ? fallback.id : null;
     }
     if (wasInside) {
+      state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
       if (parentType === "node" && state.nodeById[parentId]) {
         state.activeNodeId = parentId;
         state.lastActiveNodeId = parentId;
@@ -2059,6 +2065,201 @@
       renderMoves();
       renderControls();
     }
+  }
+  // Cut the main line before move `index` (0-based). Branches that started from a
+  // removed position go too; alternatives to the removed move itself stay.
+  function truncateMainLine(index) {
+    var rec = state.record, moved = state.ply > index;
+    var preview = !!(state.alternative || state.alternativePending || state.trapPreview || state.trapPending);
+    stopGrading(state.paused); clearAlternative(); clearTrapPreview();
+    function before(map) {
+      if (Array.isArray(map)) return map.slice(0, index);
+      var out = {};
+      Object.keys(map || {}).forEach(function (k) { if (Number(k) < index) out[k] = map[k]; });
+      return out;
+    }
+    rec.moves = rec.moves.slice(0, index);
+    rec.san = (rec.san || []).slice(0, index);
+    rec.boards = rec.boards.slice(0, index + 1);
+    rec.grades = before(rec.grades);
+    rec.moveMeta = before(rec.moveMeta);
+    // The game no longer reaches its recorded ending.
+    rec.result = "*";
+    rec.headers = Object.assign({}, rec.headers);
+    if (rec.headers.Result) rec.headers.Result = "*";
+    delete rec.headers.Termination;
+    Object.keys(state.mainBranches).forEach(function (ply) {
+      if (Number(ply) <= index) return;
+      state.mainBranches[ply].forEach(removeSubtreeFromIndex);
+      delete state.mainBranches[ply];
+    });
+    if (state.lastActiveNodeId != null && !state.nodeById[state.lastActiveNodeId]) {
+      var fallback = firstTreeNode();
+      state.lastActiveNodeId = fallback ? fallback.id : null;
+    }
+    if (moved) {
+      state.activeNodeId = null; state.ply = index;
+      state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
+    }
+    afterTreeChange(moved || preview);
+  }
+  function afterTreeChange(reevaluate) {
+    recomputeDisplayGrades();
+    render(reevaluate);
+    if (reevaluate) { scrollMoveIntoView(); scheduleEval(); }
+    if (!state.record.moves.length) $("progress").textContent = "";
+    else if (!state.paused) gradeAll();
+  }
+
+  // Everything a deletion can change, so one Undo puts it all back.
+  function captureTree() {
+    var rec = state.record, branches = Object.create(null);
+    Object.keys(state.mainBranches).forEach(function (ply) { branches[ply] = state.mainBranches[ply].slice(); });
+    return {
+      record: rec,
+      fields: { moves: rec.moves, san: rec.san, boards: rec.boards, moveMeta: rec.moveMeta, result: rec.result, headers: rec.headers },
+      grades: Object.assign({}, rec.grades),
+      branches: branches,
+      nodes: Object.keys(state.nodeById).map(function (id) { var n = state.nodeById[id]; return { node: n, children: n.children.slice() }; }),
+      ply: state.ply, activeNodeId: state.activeNodeId, lastActiveNodeId: state.lastActiveNodeId
+    };
+  }
+  function undoDelete() {
+    var saved = state.undo;
+    if (!saved || saved.record !== state.record || !canEditMoves()) return;
+    var rec = state.record;
+    dismissUndo(); closeMoveMenu();
+    stopGrading(state.paused); clearAlternative(); clearTrapPreview();
+    Object.assign(rec, saved.fields);
+    rec.grades = Object.assign({}, saved.grades, rec.grades);
+    state.mainBranches = saved.branches;
+    state.nodeById = Object.create(null);
+    saved.nodes.forEach(function (entry) { entry.node.children = entry.children; state.nodeById[entry.node.id] = entry.node; });
+    state.ply = saved.ply; state.activeNodeId = saved.activeNodeId; state.lastActiveNodeId = saved.lastActiveNodeId;
+    state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
+    afterTreeChange(true);
+    gradeVariation();
+  }
+  function dismissUndo() { state.undo = null; $("moves-undo").hidden = true; }
+
+  function canEditMoves() { return !!state.record && !state.editor && !state.puzzle && !state.varPending; }
+  // A move is { nodeId } inside a variation or { ply } on the main line.
+  function currentMoveTarget() {
+    if (state.alternative || state.trapPreview) return null;
+    return inVariation() ? { nodeId: state.activeNodeId } : state.ply > 0 ? { ply: state.ply } : null;
+  }
+  function moveTargetOf(el) {
+    var hit = el && el.closest && el.closest("#moves .var-move, #moves li.move-cell");
+    return !hit ? null : hit.dataset.nodeId ? { nodeId: Number(hit.dataset.nodeId) } : { ply: Number(hit.dataset.ply) };
+  }
+  function moveTargetElement(target) {
+    return $("moves").querySelector(target.nodeId ? '.var-move[data-node-id="' + target.nodeId + '"]' : 'li.move-cell[data-ply="' + target.ply + '"]');
+  }
+  // Name and size of what deleting from this move removes; null if it is gone.
+  function describeMove(target) {
+    var rec = state.record, node = target.nodeId ? state.nodeById[target.nodeId] : null;
+    if (!rec || (target.nodeId ? !node : !(target.ply >= 1 && target.ply <= rec.moves.length))) return null;
+    var start = SFAnalysis.startOf(rec), at = (node ? node.absPly : target.ply) - 1 + (start.turn === "b" ? 1 : 0);
+    function size(n) { return n.children.reduce(function (sum, c) { return sum + size(c); }, 1); }
+    return {
+      label: (start.fullmove + Math.floor(at / 2)) + (at % 2 ? "… " : ". ") + (node ? node.san || node.uci : rec.san[target.ply - 1] || rec.moves[target.ply - 1]),
+      after: (node ? size(node) : rec.moves.length - target.ply + 1) - 1
+    };
+  }
+  // Delete a move and everything that follows it.
+  function deleteFrom(target) {
+    if (!target || !canEditMoves()) return;
+    var info = describeMove(target);
+    if (!info) return;
+    var saved = captureTree();
+    closeMoveMenu();
+    if (target.nodeId) deleteBranchNode(target.nodeId); else truncateMainLine(target.ply - 1);
+    state.undo = saved;
+    $("moves-undo-text").textContent = "Deleted " + info.label +
+      (info.after ? " and the " + (info.after === 1 ? "move" : info.after + " moves") + " after it." : ".") +
+      (!target.nodeId && !state.record.isScratch ? " Your saved game keeps every move." : "");
+    $("moves-undo").hidden = false;
+  }
+  // First move of the block a variation move is listed in.
+  function branchStart(node) {
+    var parent = node.parentType === "node" ? state.nodeById[node.parentId] : null;
+    return parent && parent.children[0] === node ? branchStart(parent) : node;
+  }
+
+  function closeMoveMenu(refocus) {
+    var menu = $("move-menu"), target = menu.hidden ? null : state.menuTarget;
+    // A hidden item keeps focus until the next frame and would swallow keys.
+    if (menu.contains(document.activeElement)) document.activeElement.blur();
+    menu.hidden = true; state.menuTarget = null;
+    var el = refocus && target && moveTargetElement(target);
+    if (el) el.focus({ preventScroll: true });
+  }
+  function openMoveMenu(target, x, y) {
+    closeMoveMenu();
+    var info = canEditMoves() && describeMove(target);
+    if (!info) return;
+    var menu = $("move-menu");
+    menu.textContent = "";
+    var head = document.createElement("div");
+    head.className = "move-menu-head"; head.textContent = info.label; head.setAttribute("role", "presentation");
+    menu.appendChild(head);
+    menu.setAttribute("aria-label", "Actions for " + info.label);
+    function item(text, note, action) {
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "move-menu-item"; b.setAttribute("role", "menuitem"); b.tabIndex = -1;
+      var label = document.createElement("span"); label.textContent = text;
+      var hint = document.createElement("span"); hint.className = "move-menu-note"; hint.textContent = note;
+      b.append(label, hint);
+      b.onclick = action;
+      menu.appendChild(b);
+    }
+    item("Delete from here", info.after ? "+ " + info.after + " after" : "", function () { deleteFrom(target); });
+    var node = target.nodeId ? state.nodeById[target.nodeId] : null, first = node && branchStart(node);
+    if (first && first !== node) item("Delete whole variation", "", function () { deleteFrom({ nodeId: first.id }); });
+    state.menuTarget = target;
+    menu.hidden = false;
+    menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + "px";
+    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + "px";
+    menu.querySelector(".move-menu-item").focus({ preventScroll: true });
+  }
+  function bindMoveMenu() {
+    var list = $("moves"), menu = $("move-menu"), press = null, swallowClick = false;
+    list.addEventListener("contextmenu", function (e) {
+      var target = moveTargetOf(e.target);
+      if (!target || !canEditMoves()) return;
+      e.preventDefault();
+      var box = e.target.getBoundingClientRect(), keyboard = !e.clientX && !e.clientY;
+      openMoveMenu(target, keyboard ? box.left : e.clientX, keyboard ? box.bottom : e.clientY);
+    });
+    // iOS sends no contextmenu event, so a long press is timed here.
+    function endPress() { if (press) clearTimeout(press.timer); press = null; }
+    list.addEventListener("pointerdown", function (e) {
+      swallowClick = false; endPress();
+      var target = e.pointerType === "touch" && moveTargetOf(e.target);
+      if (!target) return;
+      press = { x: e.clientX, y: e.clientY, timer: setTimeout(function () {
+        press = null; swallowClick = true; openMoveMenu(target, e.clientX, e.clientY);
+      }, 500) };
+    });
+    list.addEventListener("pointermove", function (e) { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) endPress(); });
+    ["pointerup", "pointercancel"].forEach(function (type) { window.addEventListener(type, endPress); });
+    list.addEventListener("click", function (e) {
+      if (!swallowClick) return;
+      swallowClick = false; e.preventDefault(); e.stopPropagation();
+    }, true);
+
+    document.addEventListener("pointerdown", function (e) { if (!menu.hidden && !menu.contains(e.target)) closeMoveMenu(); }, true);
+    ["wheel", "resize", "blur"].forEach(function (type) { window.addEventListener(type, function () { closeMoveMenu(); }, { passive: true }); });
+    menu.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    menu.addEventListener("keydown", function (e) {
+      var items = Array.from(menu.querySelectorAll(".move-menu-item")), at = items.indexOf(document.activeElement);
+      if (e.key === "Escape" || e.key === "Tab") closeMoveMenu(true);
+      else if (e.key === "ArrowDown") items[(at + 1) % items.length].focus();
+      else if (e.key === "ArrowUp") items[(at + items.length - 1) % items.length].focus();
+      else if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); return; }
+      e.preventDefault(); e.stopPropagation();
+    });
+    $("moves-undo-btn").onclick = undoDelete;
   }
   function updateVarHighlights() {
     var board = $("board");
@@ -2167,6 +2368,7 @@
       displayGrade: null,
       children: []
     };
+    dismissUndo();
     state.nodeById[node.id] = node;
     if (parentType === "main") {
       if (!state.mainBranches[parentPly]) state.mainBranches[parentPly] = [];
@@ -2216,6 +2418,7 @@
         if (!afterMain) { renderBoard(); return; }
       }
       if (afterMain) {
+        dismissUndo();
         rec.moves.push(uci);
         rec.san.push(afterMain.san);
         rec.boards.push(afterMain);
@@ -3148,7 +3351,7 @@
     if (SFAnalysis.snapshotAnalysis(rec)) headers.Variant = rec.variant.slug;
     if (rulesOf(rec)) headers.Variant = rulesOf(rec).title;
     if (rec.startFen) { headers.SetUp = "1"; headers.FEN = rec.startFen; }
-    Object.keys(headers).forEach(function (key) { out += "[" + key + " " + JSON.stringify(String(headers[key])) + "]\n"; });
+    Object.keys(headers).forEach(function (key) { if (headers[key] != null) out += "[" + key + " " + JSON.stringify(String(headers[key])) + "]\n"; });
     if (out) out += "\n";
     var initial = SFAnalysis.startOf(rec), offset = initial.turn === "b" ? 1 : 0;
     if (hasBranchesAt(0)) {
@@ -3368,15 +3571,22 @@
     });
   });
 
+  bindMoveMenu();
   $("refresh-history").onclick = refreshHistory;
   $("copy").onclick = function () { navigator.clipboard && navigator.clipboard.writeText(pgnText()); };
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && !$("grades-guide-modal").hidden) { e.preventDefault(); closeGradesGuide(); return; }
     if (!$("grades-guide-modal").hidden) return;
     if (e.key === "Escape" && state.editor) { e.preventDefault(); exitEditorMode(); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && state.undo && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); undoDelete(); return; }
     if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.key === "f" || e.key === "F") { $("flip").click(); return; }
     if (state.puzzle || state.editor) return;
+    if ((e.key === "Delete" || e.key === "Backspace") && !e.repeat) {
+      var doomed = currentMoveTarget();
+      if (doomed) { e.preventDefault(); deleteFrom(doomed); }
+      return;
+    }
     var step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -Infinity, ArrowDown: Infinity, Home: -Infinity, End: Infinity }[e.key];
     if (step === undefined || !state.record) return;
     e.preventDefault();
