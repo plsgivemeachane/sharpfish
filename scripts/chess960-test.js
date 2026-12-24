@@ -6,7 +6,8 @@ const ranks = new Set();
 for (let id = 0; id < 960; id++) {
   const fen = chess.start(id), rank = fen.split('/')[7].split(' ')[0];
   ranks.add(rank);
-  assert.equal(analysis.parseBoard(fen).chess960, true);
+  analysis.parseBoard(fen);
+  assert.equal(analysis.chess960Start(id), fen, 'the analysis page deals the same positions');
   assert.equal([...rank].sort().join(''), 'BBKNNQRR');
   const bishops = [...rank].flatMap((p, i) => p === 'B' ? [i] : []);
   assert.notEqual(bishops[0] % 2, bishops[1] % 2);

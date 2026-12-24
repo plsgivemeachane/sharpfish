@@ -37,6 +37,7 @@ const names = [
   "runPremove", "clearPremoves"
 ];
 const context = {
+  window: {},
   console,
   SF960: require("../site/chess960.js"),
   FILES: "abcdefgh",
