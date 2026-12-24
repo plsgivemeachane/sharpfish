@@ -10,6 +10,7 @@
   var ELO_KEY = "sharpfish.targetElo";
   var FX_KEY = "sharpfish.gradeFx";
   var ARROWS_KEY = "sharpfish.tacticalArrows";
+  var LINES_KEY = "sharpfish.engineLines";
 
   var $ = function (id) { return document.getElementById(id); };
   var FILES = "abcdefgh";
@@ -116,6 +117,7 @@
     displayGrades: {}, insights: null,
     gradeAnalyzer: null, gradeToken: 0, grading: false, paused: false,
     evalAnalyzer: null, evalToken: 0, evalTimer: 0, evalBusy: false,
+    lines: null, linesHover: null, linesPressed: false, quiet: false,
     shownKey: null, shownBoard: null, shownRecordId: null, shownFlipped: false, lastNav: 0,
     noAnimSq: null, snapAnim: null,
     shapes: [], drawing: null,
@@ -633,6 +635,8 @@
     var svg = $("shapes"); if (!svg) return;
     var list = state.drawing ? state.shapes.concat(Object.assign({ preview: true }, state.drawing)) : state.shapes;
     if (state.alternative) list = list.concat({ from: originOf(state.alternative.move), to: state.alternative.move.slice(2, 4), color: "green" });
+    var hovered = linesOn() && state.lines && state.lines.rows[state.linesHover], first = hovered && hovered.moves[0];
+    if (first) list = list.concat({ from: originOf(first.uci), to: first.uci.slice(2, 4), color: "cyan", kind: "line" });
     svg.innerHTML = list.map(shapeSvg).join("");
   }
   function clearShapes() { state.shapes = []; state.drawing = null; drawShapes(); }
@@ -1234,6 +1238,7 @@
 
   // ------------------------------------------------------------ Controls, Performance & Insights
   function renderControls() {
+    renderLines();
     var rec = state.record, n = moveCount(), cur = activeNode();
     $("game-title").textContent = !rec ? "Play on the board, paste a PGN, or open a saved game" :
       rec.isScratch ? ((rec.headers && rec.headers.Event) || (rec.startFen ? "From position" : "Analysis board")) + (n ? " · " + n + (n === 1 ? " ply" : " plies") : " · play both sides") :
@@ -1461,8 +1466,8 @@
     clearTrapPreview();
     state.ply = ply; state.shapes = []; state.drawing = null;
     render(true); scrollMoveIntoView(); scheduleEval();
-    if (window.SFSound && previous === -1) SFSound.play("move");
-    else if (window.SFSound && ply !== previous) {
+    if (!state.quiet && window.SFSound && previous === -1) SFSound.play("move");
+    else if (!state.quiet && window.SFSound && ply !== previous) {
       if (ply > previous) SFSound.move(state.record.boards[ply - 1], state.record.moves[ply - 1], state.record.boards[ply], ply === moveCount() && ["1-0", "0-1", "1/2-1/2"].includes(state.record.result));
       else SFSound.play("move");
       var g = shownGrade(ply - 1);
@@ -2114,7 +2119,7 @@
     state.ply = root ? root.parentPly : state.ply;
     state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
     render(true); scrollMoveIntoView(); scheduleEval();
-    if (window.SFSound && (!prev || prev.id !== node.id)) {
+    if (!state.quiet && window.SFSound && (!prev || prev.id !== node.id)) {
       var beforeSnap = node.parentType === "node" && state.nodeById[node.parentId]
         ? state.nodeById[node.parentId].boardSnap
         : (node.baseSnap || (state.record && state.record.boards[node.parentPly]));
@@ -2218,7 +2223,7 @@
         state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
         recomputeDisplayGrades();
         render(true); scrollMoveIntoView(); scheduleEval(true);
-        if (window.SFSound) SFSound.move(beforeMain, uci, afterMain, afterMain.legal.length === 0);
+        if (!state.quiet && window.SFSound) SFSound.move(beforeMain, uci, afterMain, afterMain.legal.length === 0);
         if ($("grade-toggle").checked && !state.grading) gradeAll();
         return;
       }
@@ -2242,7 +2247,7 @@
         state.ply = rootOfNode(newNode).parentPly;
         state.varSelectedSq = null; state.varPromoPending = null; state.shapes = []; state.drawing = null;
         render(true); scrollMoveIntoView(); scheduleEval(true);
-        if (window.SFSound) SFSound.move(beforeSync, uci, afterSync);
+        if (!state.quiet && window.SFSound) SFSound.move(beforeSync, uci, afterSync);
         gradeVariation();
         return;
       }
@@ -2290,7 +2295,7 @@
       state.varSelectedSq = null; state.shapes = []; state.drawing = null;
       state.varPending = false;
       render(true); scrollMoveIntoView(); scheduleEval(true);
-      if (window.SFSound && shownBefore) SFSound.move(shownBefore, uci, parentNode.boardSnap);
+      if (!state.quiet && window.SFSound && shownBefore) SFSound.move(shownBefore, uci, parentNode.boardSnap);
       gradeVariation();
     } catch (err) {
       if (err.name !== "AbortError") setError("Could not play that move: " + (err.message || err));
@@ -2796,6 +2801,7 @@
   }
   function scheduleEval(immediate) {
     stopEval();
+    state.lines = null; state.linesPressed = false; drawShapes();
     if (!evalOn()) { showEval(false); renderControls(); return; }
     showEval(true);
     $("eval-readout").classList.add("pending"); $("eval-label").textContent = "…"; $("eval-detail").textContent = "Evaluating";
@@ -2823,21 +2829,125 @@
     var evalAnalyzer = sharedAnalyzer("evalAnalyzer", state.record);
     state.evalBusy = true; renderControls();
     try {
-      var live = function (e) { if (token === state.evalToken && epoch === state.epoch) showEvaluation(e, true); };
-      var e = await evalAnalyzer.evaluate(target, ply, { movetime: analysisTime(), onProgress: live });
+      var base = SFAnalysis.snapshotAnalysis(target) ? await evalAnalyzer.recordPosition(target, ply) : target.boards[ply];
       if (token !== state.evalToken || epoch !== state.epoch) return;
-      showEvaluation(e, false);
+      var live = function (e) {
+        if (token !== state.evalToken || epoch !== state.epoch) return;
+        showEvaluation(e, true);
+        if (e.complete) showLines(e, base);
+      };
+      var e = await evalAnalyzer.evaluate(target, ply, { movetime: analysisTime(), multiPV: Math.max(1, lineCount()), onProgress: live });
+      if (token !== state.evalToken || epoch !== state.epoch) return;
+      showEvaluation(e, false); showLines(e, base);
     } catch (err) {
       if (token === state.evalToken && epoch === state.epoch && err.name !== "AbortError") {
         $("eval-label").textContent = "—"; $("eval-detail").textContent = "Unavailable";
         $("eval-readout").classList.remove("pending"); $("eval-readout").title = err.message;
         $("evalbar").classList.add("off");
+        state.lines = { rows: [], note: "Unavailable for this position" }; renderLines();
         if (err.name !== "AnalysisUnavailableError") setError("Evaluation could not finish: " + err.message);
       }
     } finally {
       if (token === state.evalToken) { state.evalBusy = false; renderControls(); }
     }
   }
+
+  // ------------------------------------------------------------ Engine lines
+  // The eval bar's own search, shown as its best few moves with their
+  // continuations. Clicking a move plays the line up to it as a variation.
+  var LINE_PLIES = 12;
+  function lineCount() { return Number($("lines-count").value); }
+  function linesOn() { return evalOn() && !state.trapPreview && !state.trapPending; }
+  function lineMoves(base, pv) {
+    var rules = rulesOf(state.record), pos = base, out = [], fen = String(base.fen || "").split(" "), number = +fen[5] || 1;
+    for (var i = 0; i < Math.min(LINE_PLIES, pv.length) && isValidUci(pv[i]); i++) {
+      var san, next;
+      try {
+        if (!rules) { next = SFAnalysis.stepPosition(pos, pv[i]); san = next.san; }
+        else {
+          san = SFAnalysis.formatSan(pos, pv[i]);
+          var turn = pos.turn === "w" ? "b" : "w", board = SFAnalysis.applyBoard(pos.board, pv[i], pos.turn);
+          if (!board) break;
+          // Only used to tell apart two pieces that reach the same square.
+          next = { board: board, turn: turn, rules: pos.rules, legal: SFAnalysis.generateLegalMoves(board, turn, "-", "-") };
+        }
+      } catch (_) { break; }
+      out.push({ uci: pv[i], san: san, number: pos.turn === "w" ? number + "." : i ? "" : number + "…" });
+      if (pos.turn === "b") number++;
+      pos = next;
+    }
+    return out;
+  }
+  function showLines(e, base) {
+    state.lines = {
+      depth: e.depth, note: e.alternatives.length ? "" : e.scoreText,
+      rows: e.alternatives.slice(0, lineCount()).map(function (line) {
+        var black = line.mate != null ? line.mateWinner === "b" : line.cp < 0;
+        return { black: black, moves: lineMoves(base, line.pv),
+          score: line.mate != null ? (black ? "−M" : "M") + Math.abs(line.mate) : (line.cp >= 0 ? "+" : "") + (line.cp / 100).toFixed(2) };
+      }).filter(function (row) { return row.moves.length; })
+    };
+    renderLines(); drawShapes();
+  }
+  function renderLines() {
+    var card = $("engine-lines"), list = $("lines-list"), count = lineCount(), shown = state.lines;
+    card.hidden = !linesOn();
+    card.dataset.count = count;
+    list.style.setProperty("--rows", count);
+    if (state.linesPressed) return; // replacing a pressed button would lose its click
+    $("lines-depth").textContent = count && shown && shown.depth ? "depth " + shown.depth : "";
+    if (card.hidden || !count) { list.textContent = ""; list.dataset.key = ""; return; }
+    var html = shown && shown.rows.length ? shown.rows.map(function (row, r) {
+      return '<li class="line-row" data-line="' + r + '"><span class="line-score' + (row.black ? " black" : "") + '">' + row.score + '</span><span class="line-moves">' +
+        row.moves.map(function (m, i) {
+          return '<button type="button" class="line-move" data-move="' + i + '" title="Play the line up to here">' + (m.number ? '<span class="line-num">' + m.number + "</span>" : "") + escapeAttr(m.san) + "</button>";
+        }).join("") + "</span></li>";
+    }).join("") : '<li class="lines-empty">' + escapeAttr(shown ? shown.note : "Thinking…") + "</li>";
+    if (list.dataset.key === html) return;
+    var focus = document.activeElement, at = list.contains(focus) && focus.closest(".line-row") ? [focus.closest(".line-row").dataset.line, focus.dataset.move] : null;
+    list.innerHTML = html; list.dataset.key = html;
+    // Each line keeps to one row: drop the moves that wrapped out of sight.
+    list.querySelectorAll(".line-moves").forEach(function (el) {
+      Array.from(el.children).filter(function (b) { return b.offsetTop > el.children[0].offsetTop; }).forEach(function (b) { b.remove(); });
+    });
+    var again = at && list.querySelector('[data-line="' + at[0] + '"] [data-move="' + at[1] + '"]');
+    if (again) again.focus({ preventScroll: true });
+  }
+  async function playLine(row, last) {
+    var line = state.lines && state.lines.rows[row], epoch = state.epoch;
+    if (!line || !canInteractiveMove()) return;
+    var moves = line.moves.slice(0, last + 1);
+    try {
+      for (var i = 0; i < moves.length; i++) {
+        var before = interactiveSnap();
+        state.quiet = i < moves.length - 1; // one sound for the whole line
+        await playVarMove(moves[i].uci);
+        if (epoch !== state.epoch || interactiveSnap() === before) return;
+      }
+    } finally { state.quiet = false; }
+  }
+  (function () {
+    var list = $("lines-list");
+    function hover(row) { if (row !== state.linesHover) { state.linesHover = row; drawShapes(); } }
+    function rowOf(e) { var el = e.target.closest(".line-row"); return el ? Number(el.dataset.line) : null; }
+    list.addEventListener("pointerover", function (e) { hover(rowOf(e)); });
+    list.addEventListener("pointerleave", function () { hover(null); });
+    list.addEventListener("focusin", function (e) { hover(rowOf(e)); });
+    list.addEventListener("focusout", function (e) { if (!list.contains(e.relatedTarget)) hover(null); });
+    list.addEventListener("pointerdown", function () { state.linesPressed = true; });
+    ["pointerup", "pointercancel"].forEach(function (type) {
+      window.addEventListener(type, function () {
+        if (state.linesPressed) setTimeout(function () { state.linesPressed = false; renderLines(); }, 0); // after the click
+      });
+    });
+    list.addEventListener("click", function (e) {
+      var move = e.target.closest(".line-move");
+      if (move) playLine(rowOf(e), Number(move.dataset.move));
+    });
+    var saved = readStorage(LINES_KEY, "3");
+    if (["0", "1", "2", "3"].includes(saved)) $("lines-count").value = saved;
+    $("lines-count").onchange = function () { writeStorage(LINES_KEY, this.value); scheduleEval(true); };
+  })();
 
   // ------------------------------------------------------------ Grading
   function stopGrading(paused) {
@@ -3138,6 +3248,7 @@
   $("cancel").onclick = function () {
     if (state.grading || state.evalBusy || state.evalTimer) {
       var wasGrading = state.grading; stopEval(); $("eval-label").textContent = "–"; $("eval-detail").textContent = "Stopped";
+      if (!state.lines) state.lines = { rows: [], note: "Stopped" };
       if (wasGrading) { stopGrading(true); $("progress").textContent = "Grading stopped."; }
       renderControls();
     } else gradeAll();

@@ -2634,10 +2634,18 @@
       commands.push("setoption name MultiPV value " + count, positionCommand(record, ply),
         "go " + limit + (forced ? " searchmoves " + forced.join(" ") : ""));
       var onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
+      var depthLines = [];
       var lines = await request(commands, function (line) {
         if (onProgress && /^info depth\b/.test(line) && generation === token) {
-          var partial = null;
-          try { partial = parseInfo([line], pos.turn, 1); } catch (_) {}
+          // The main line is reported at once; `complete` marks a report holding
+          // every requested line, all from the same depth.
+          var partial = null, nth = +(line.match(/\bmultipv (\d+)/) || [0, 1])[1];
+          if (nth === 1) depthLines = [];
+          depthLines.push(line);
+          try {
+            partial = parseInfo(nth === count ? depthLines : [line], pos.turn, nth === count ? count : 1);
+            partial.complete = nth === count;
+          } catch (_) {}
           if (partial) onProgress(rules ? calibrate(partial, rules) : partial);
         }
         return /^bestmove\b/.test(line);
