@@ -1550,10 +1550,18 @@ function renderHallucinations(p) {
 
   var live = game.view === null && canMove();
   var mine = live ? pos.tokens[pos.turn] : 0;
+  var cramped = false;
   $("llm-book").querySelectorAll(".spell").forEach(function (btn) {
     var kind = btn.dataset.kind;
     var usable = live && LLMRules.KINDS[kind].cost <= mine && spellMoves(kind).length > 0;
     btn.disabled = !usable;
+    var info = LLMRules.KINDS[kind];
+    // Stock analysis needs a FEN any real game could reach, so extra pieces
+    // only fit once you have lost something.
+    btn.title = info.name + " · " + info.cost + (info.cost === 1 ? " token" : " tokens") + " — " + info.text +
+      (!live || usable ? "" : info.cost > mine ? " Not enough tokens."
+        : kind !== "pass" && kind !== "jet" ? (cramped = true, " No room yet: a side can only hold pieces its promotions could explain, so lose a pawn or piece first.")
+        : " No target right now.");
     btn.classList.toggle("active", spellMode === kind);
     btn.setAttribute("aria-pressed", spellMode === kind);
   });
@@ -1579,7 +1587,8 @@ function renderHallucinations(p) {
     var info = LLMRules.KINDS[spellMode];
     hint.textContent = info.name + ": " + (spellMode === "jet" ? "pick a piece, then where it lands." : "click a highlighted square.") + " Esc cancels.";
   } else if (game.view === null && !game.over && mine > 0) {
-    hint.textContent = "Numbered targets cost tokens. Spells conjure moves from nowhere.";
+    hint.textContent = "Numbered targets cost tokens. Spells conjure moves from nowhere." +
+      (cramped ? " Piece-making spells wake up once you lose a pawn or piece." : "");
   } else hint.textContent = "";
 }
 

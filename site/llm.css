@@ -5,7 +5,7 @@
 }
 
 /* ---- Card */
-.llm-card { display: flex; flex-direction: column; gap: 10px; }
+.llm-card { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .llm-start { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .llm-start input {
   width: 5.5em; padding: 4px 6px; border-radius: var(--radius-sm);

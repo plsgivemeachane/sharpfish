@@ -65,7 +65,12 @@
   }
   function run(e, frames, ms, delay) {
     var a = e.animate(frames, { duration: ms, delay: delay || 0, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)", fill: "both" });
-    a.onfinish = a.oncancel = function () { e.remove(); };
+    // Drop the layer once idle: its pixel size would outlive a resize.
+    a.onfinish = a.oncancel = function () {
+      var l = e.parentElement;
+      e.remove();
+      if (l && !l.childElementCount) l.remove();
+    };
     return a;
   }
   function line(l, a, b, color, cls) {
