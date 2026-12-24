@@ -10,8 +10,8 @@ const slugs = process.argv.length > 4 ? process.argv.slice(4) : ["antichess", "c
 const TITLE = { antichess: "Antichess", crazyhouse: "Crazyhouse" };
 const OBJECTIVE = ["best", "excellent", "good", "ok", "inaccuracy", "mistake", "blunder", "disaster", "catastrophe"];
 const PGN = {
-  // The king is captured on move 5 and the game goes on.
-  antichess: '[Variant "Antichess"]\n[White "Alice"]\n[Black "Bob"]\n\n1. e3 b6 2. Ba6 Bxa6 3. Nh3 Bf1 4. Kxf1 *',
+  // White takes the king on move 3 and the game goes on.
+  antichess: '[Variant "Antichess"]\n[White "Alice"]\n[Black "Bob"]\n\n1. e3 d6 2. Bb5 a6 3. Bxe8 Qxe8 4. Nh3 *',
   crazyhouse: '[Variant "Crazyhouse"]\n[White "Alice"]\n[Black "Bob"]\n\n1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. @e4 Nf6 *'
 };
 async function check(browser, slug) {
@@ -50,7 +50,7 @@ async function check(browser, slug) {
   await allGraded(plies);
   assert((await keys(plies)).every(k => OBJECTIVE.includes(k)), "only Objective grades: " + await keys(plies));
   assert.match(await page.locator("#progress").textContent(), /All \d moves graded/);
-  assert.equal(await page.locator("#special-toggle").isVisible(), false);
+  assert.equal(await page.locator("#special-toggle").evaluate(el => el.closest("label").hidden), true);
   await page.locator("#next").click(); await page.locator("#last").click();
   if (slug === "crazyhouse") {
     await page.waitForFunction(() => document.querySelector('#tag-bottom .pocket-piece') === null);
@@ -70,7 +70,9 @@ async function check(browser, slug) {
     await page.waitForFunction(() => { const v = SFReviewHooks.state().variation; return v && v.moves.join(" ") === "P@d4 P@e6"; });
     await page.waitForFunction(() => SFReviewHooks.state().variation.grades.every(Boolean), null, { timeout: 30000 });
   } else {
-    assert.equal(await page.locator('#board img[alt="black king"], #board img[alt="black bishop"]').count() > 0, true);
+    assert.equal(await page.locator('#board img[src*="bQ.svg"]').count(), 1);
+    // Play continues without a king (its capture fades out first).
+    await page.waitForFunction(() => !document.querySelector('#board img[src*="bK.svg"]'), null, { timeout: 5000 });
     assert.equal(await page.evaluate(() => document.querySelectorAll(".sq.check").length), 0, "no check in Antichess");
   }
   await ownEngineOnly("analysis page");
@@ -92,9 +94,9 @@ async function check(browser, slug) {
   assert.equal(await page.locator("#error").isVisible(), false, await page.locator("#error").textContent());
   // Ordinary PGNs still use stock Stockfish here.
   await page.locator("#pgn-input").fill("1. e4 e5 2. Nf3 *"); await page.locator("#analyze").click();
-  await page.waitForFunction(() => __workers.some(f => f.includes("stock-engine/")));
+  await page.waitForFunction(() => SFReviewHooks.state().moveCount === 3 && __workers.some(f => f.includes("stock-engine/")));
   await allGraded(3);
-  assert.equal(await page.locator("#special-toggle").isVisible(), true);
+  assert.equal(await page.locator("#special-toggle").evaluate(el => el.closest("label").hidden), false);
   assert.deepEqual(errors, []);
   await context.close();
   console.log("PASS " + slug + " play grades, review, pockets/exploration, new board, PGN import with its own engine");
