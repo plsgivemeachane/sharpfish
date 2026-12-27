@@ -34,14 +34,14 @@ global.Worker = class EngineWorker {
 // Snapshot variants analyze the ordinary-chess projection of the pre-move
 // board. Reconstruct it from the room seed, never from a player's supplied FEN.
 async function snapshot() {
-  // LLM Chess keeps its rules in JavaScript; replay them with the room's tokens.
+  // ExoChess keeps its rules in JavaScript; replay them with the room's tokens.
   if (variant === "llm-chess") {
     const rules = require(path.join(dir, "llm-rules.js"));
     const start = rules.start(0);
     start.tok = { w: rules.clampTokens(tokens), b: rules.clampTokens(tokens) };
     let state = start;
     for (const move of moves.slice(0, -1)) {
-      if (!rules.legal(state).includes(move)) throw Error("Illegal LLM Chess move " + move);
+      if (!rules.legal(state).includes(move)) throw Error("Illegal ExoChess move " + move);
       state = rules.play(state, move);
     }
     return { fen: rules.fen(state) };

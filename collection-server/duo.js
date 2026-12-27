@@ -599,7 +599,7 @@
       var key = "sharpfish.duo." + joinId;
       var seat = (joinId && sessionStorage.getItem(key)) || seatToken();
       if (joinId) sessionStorage.setItem(key, seat);
-      // A variant may add room settings at creation (LLM Chess: starting tokens).
+      // A variant may add room settings at creation (ExoChess: starting tokens).
       var options = !joinId && typeof window.SFDuoCreateOptions === "function" ? window.SFDuoCreateOptions() : {};
       var state = await request(joinId ? "/" + joinId + "/join" : "", seat, options);
       roomId = state.room;

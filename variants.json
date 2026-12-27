@@ -81,8 +81,8 @@
     {
       "branch": "llm-chess",
       "slug": "llm-chess",
-      "title": "LLM Chess",
-      "description": "Chess as a language model plays it: spend hallucination tokens on X-ray captures, kangaroo hops, private jets and pieces from nowhere. Best with a friend in Duo.",
+      "title": "ExoChess",
+      "description": "Exotic chess: spend tokens to break the rules with X-ray captures, kangaroo hops, private jets and pieces from nowhere. Best with a friend in Duo.",
       "rules": "bot"
     }
   ]

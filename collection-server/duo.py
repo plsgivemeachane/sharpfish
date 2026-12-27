@@ -23,7 +23,7 @@ ROOM_CODE_LEN = 6
 ROOM_PATH = re.compile(r"/api/duo/([A-Za-z0-9]{6})(?:/(join|move|info|rematch|profile|tokens|image/[0-9a-f]{16}))?")
 SHORT_DUO = re.compile(r"/d/([A-Za-z0-9]{6})/?")
 # UCI moves, plus Antichess king promotions (e7e8k) and Crazyhouse drops (N@f3).
-# "!kind" marks an LLM Chess hallucination and "0000" its skipped turn.
+# "!kind" marks an ExoChess exotic move and "0000" its skipped turn.
 MOVE = re.compile(r"[a-h][1-8][a-h][1-8][qrbnk]?(?:![a-z]{2,8})?|[PNBRQ]@[a-h][1-8]|0000")
 MAX_TOKENS, DEFAULT_TOKENS = 1000, 3
 SEAT = re.compile(r"[a-f0-9]{32}")
@@ -181,7 +181,7 @@ class DuoRooms:
                     "expires": now + ROOM_TTL,
                     "variant": variant,
                     "seed": secrets.randbits(32),
-                    # Hallucination tokens per side (LLM Chess); kept across rematches.
+                    # Tokens per side (ExoChess); kept across rematches.
                     "tokens": max(0, min(MAX_TOKENS, tokens)),
                     "round": 1,
                     "rematch": set(),
@@ -279,7 +279,7 @@ class DuoRooms:
                     room["profiles"].pop(seat, None)
 
             elif action == "tokens":
-                # LLM Chess: either player may change the starting tokens until
+                # ExoChess: either player may change the starting tokens until
                 # the round's first move, e.g. while waiting for a friend.
                 if color not in ("w", "b"):
                     return 403, {"error": "Only players can change the tokens."}
