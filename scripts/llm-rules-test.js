@@ -1,4 +1,4 @@
-// LLM Chess rules: random games full of hallucinations. Every position must
+// ExoChess rules: random games full of exotic moves. Every position must
 // load in stock Stockfish with the same ordinary legal moves and check state.
 //   node scripts/llm-rules-test.js [games] [plies]
 "use strict";
@@ -51,6 +51,21 @@ function rand(n) { seed = (seed * 1103515245 + 12345) >>> 0; return seed % n; }
   assert.ok(R.legal(s).includes("P@e4") && R.legal(s).includes("N@e4"), "one missing pawn buys one extra piece");
   assert.ok(R.representable(R.play(s, "N@e4").b) && !R.legal(R.play(R.play(s, "N@e4"), "0000")).some(m => /^N@/.test(m)));
 
+  // Advice: every trick is ready or says why not, and following it works.
+  const why = (fen, kind, tokens = 1000) => R.powers(R.parse(fen, tokens))[kind];
+  const START = R.START_FEN;
+  assert.equal(R.powers(R.start(1000)).knook.count > 0, true, "a trick is ready on move one");
+  for (const k of ["demote", "drop", "shift", "evolve", "swap"]) assert.equal(why(START, k).why, "room", k);
+  assert.equal(why(START, "reborn").why, "shape");
+  assert.equal(why(START, "rook").why, "shape");
+  assert.equal(why(START, "jet", 1).why, "tokens");
+  assert.equal(why("4k3/8/8/8/8/8/1q6/K7 w - - 0 1", "pass").why, "shape");
+  const without = (row1, row2 = "PPPPPPPP") => `rnbqkbnr/pppppppp/8/8/8/8/${row2}/${row1} w kq - 0 1`;
+  for (const k of ["demote", "drop", "shift", "evolve", "swap"]) assert.ok(why(without("RNBQKBNR", "PPPPPPP1"), k).count, k + " wakes after losing a pawn");
+  for (const k of ["demote", "drop"]) assert.ok(why(without("RNBQKB1R"), k).count, k + " wakes after losing a knight");
+  assert.ok(why(without("RNBQKBN1"), "shift").count && why(without("RNBQKBN1"), "rook").count && why(without("RNB1KBNR"), "evolve").count);
+  assert.equal(why(without("RNBQKB1R"), "rook").short, "Lose a pawn or a rook");
+
   let positions = 0;
   for (let g = 0; g < games; g++) {
     s = R.start(rand(2) ? 1000 : 6);
@@ -66,6 +81,12 @@ function rand(n) { seed = (seed * 1103515245 + 12345) >>> 0; return seed % n; }
       assert.equal(engineFen.split(" ").slice(0, 3).join(" "), fen.split(" ").slice(0, 3).join(" "), "engine reads FEN " + fen);
       assert.deepEqual(ours, theirs, "ordinary moves differ at " + fen);
       assert.equal(R.inCheck(s), checkers.length > 0, "check state at " + fen);
+      const advice = R.powers(s);
+      for (const k of Object.keys(R.KINDS)) {
+        const n = all.filter(m => R.kindOf(m) === k).length, a = advice[k];
+        assert.equal(a.count, n, k + " count at " + fen);
+        assert.equal(!n, !!(a.why && a.short && a.unlock), k + " advice at " + fen);
+      }
       positions++;
       if (!all.length) break;
       const tokenMoves = all.filter(m => R.kindOf(m));
@@ -81,6 +102,6 @@ function rand(n) { seed = (seed * 1103515245 + 12345) >>> 0; return seed % n; }
       if (s.half >= 100 || R.insufficient(s)) break;
     }
   }
-  console.log("llm rules ok: " + positions + " positions matched stock Stockfish");
+  console.log("exochess rules ok: " + positions + " positions matched stock Stockfish");
   engine.kill();
 })().catch(error => { console.error(error); engine.kill(); process.exit(1); });

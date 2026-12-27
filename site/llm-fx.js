@@ -1,4 +1,4 @@
-/* LLM Chess effects: one quiet visual and one soft tone per hallucination.
+/* ExoChess effects: one quiet visual and one soft tone per exotic move.
    Everything is drawn on a layer beside the board, so redraws of the board
    never restart an effect. Reduced motion keeps only a short fade. */
 (function () {

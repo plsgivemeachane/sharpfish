@@ -1,4 +1,5 @@
-/* LLM Chess rules: ordinary chess plus Hallucination Tokens.
+/* ExoChess (exotic chess) rules: ordinary chess plus moves bought with tokens.
+ * The files and the published slug keep the variant's first name, "llm".
  *
  * Shared by the play page, Duo and the Node grader, so all three agree on the
  * legal moves. Stock Stockfish only ever sees the ordinary six-field FEN this
@@ -427,6 +428,74 @@
     return out;
   }
 
+  // ------------------------------------------------------------ Advice
+  // Why each trick or spell can or cannot be played right now, for the side to
+  // move. Derived from the same generators and filters as legal(), so the
+  // advice cannot disagree with the rules.
+  //   { hop: { count: 2, squares: ["a1"], why: null, short: "", unlock: "" }, ... }
+  // why: "tokens" | "shape" | "room" | "king" | "cheaper"
+  function powers(s) {
+    var c = s.turn, budget = s.tok[c], checked = inCheck(s), out = {}, tally = {};
+    Object.keys(KINDS).forEach(function (k) {
+      out[k] = { count: 0, squares: [], why: null, short: "", unlock: "" };
+      tally[k] = { any: 0, room: 0 };
+    });
+    legal(s).forEach(function (m) {
+      var k = kindOf(m);
+      if (!k) return;
+      out[k].count++;
+      var sq = m === "0000" ? null : m[1] === "@" ? m.slice(2, 4) : m.slice(0, 2);
+      if (sq && out[k].squares.indexOf(sq) < 0) out[k].squares.push(sq);
+    });
+    glitches(s).concat(spells(s)).forEach(function (m) {
+      var k = kindOf(m);
+      if (out[k].count) return;
+      tally[k].any++;
+      if (!representable(play(s, m).b)) tally[k].room++;
+      else if (!inCheck(play(s, m), c)) tally[k].cheaper = true;
+    });
+    Object.keys(KINDS).forEach(function (k) {
+      var o = out[k], t = tally[k], price = KINDS[k].cost;
+      if (o.count) return;
+      function set(why, short, unlock) { o.why = why; o.short = short; o.unlock = unlock; }
+      if (price > budget) set("tokens", "Needs " + price + (price === 1 ? " token" : " tokens"),
+        "It costs " + price + " and you have " + budget + ". Spent tokens don't come back, so start the next game with more.");
+      else if (!t.any) set.apply(null, ["shape"].concat(shapeAdvice(s, k)));
+      else if (t.cheaper) set("cheaper", "Cheaper trick fits", "A cheaper trick already reaches those squares.");
+      else if (t.room === t.any) set("room", ROOM[k],
+ROOM[k] + " first" + (budget > price ? ", or Self-Capture one (1 token)" : "") + ". Your army is full, so there's no room for an extra piece until then.");
+      else if (checked) set("king", "Stops no check", "You're in check, and this wouldn't stop it.");
+      else set("king", "Exposes your king", "It would leave your king in check.");
+    });
+    return out;
+  }
+  // What frees a slot for one more piece of the kind being made.
+  var ROOM = {
+    demote: "Lose a pawn or a knight", drop: "Lose a pawn or a knight", shift: "Lose a pawn or a rook",
+    evolve: "Lose a pawn or your queen", rook: "Lose a pawn or a rook", swap: "Lose a pawn"
+  };
+  function shapeAdvice(s, k) {
+    var white = s.turn === "w", r = white ? "1" : "8";
+    function own(types) { return s.b.some(function (p) { return p && colorOf(p) === s.turn && types.indexOf(typeOf(p)) >= 0; }); }
+    if (k === "air") return own("P") ? ["No free diagonal", "Get a pawn that has an empty square diagonally ahead of it."] : ["Needs a pawn", "You have no pawns left."];
+    if (k === "self") return ["Nothing in reach", "Put one of your pieces where another can capture it. Kings can't be captured."];
+    if (k === "castle") return ["Set up castling", "Keep your king on e" + r + " and rook on h" + r + " unmoved and your bishop on f" + r + ", then clear g" + r + ". You can't castle out of, through or into check."];
+    if (k === "hop") return own("QRB") ? ["Nothing to jump", "Line up your queen, rook or bishop with one piece, with a free square or an enemy right behind it."] : ["Needs Q, R or B", "You have no queen, rook or bishop."];
+    if (k === "fig") return own("B") ? ["Touch an enemy", "Put a bishop directly beside, above or below an enemy piece."] : ["Needs a bishop", "You have no bishop."];
+    if (k === "diag") return own("R") ? ["Touch an enemy", "Put a rook on a square that touches an enemy piece corner to corner."] : ["Needs a rook", "You have no rook."];
+    if (k === "knook") return own("R") ? ["No free landing", "Your rooks need a knight's jump to a free or enemy square."] : ["Needs a rook", "You have no rook."];
+    if (k === "xray") return own("BR") ? ["Line up a target", "Line up a bishop or rook with an enemy piece hidden behind one or two others."] : ["Needs B or R", "You have no bishop or rook."];
+    if (k === "pass") return ["Not in check", "Get out of check first. You can't skip a turn while in check."];
+    if (k === "demote") return ["Needs your queen", "You have no queen."];
+    if (k === "jet") return ["Needs a piece", "Only your king is left, and kings don't fly."];
+    if (k === "shift" || k === "evolve") return ["Needs a bishop", "You have no bishop."];
+    if (k === "reborn") return ["Lose Q or R", "Your queen or a rook must be captured first. Then you can bring it back."];
+    if (k === "swap") return ["No one to turn", "Your opponent has no pawn, knight, bishop or rook left."];
+    if (k === "rook") return s.b.filter(function (p) { return p === ofColor("r", s.turn); }).length >= 3 ?
+      ["You have three", "You already have three rooks."] : ["Clear back rank", "Move a piece off your back rank, so the rook has an empty square to appear on."];
+    return ["No empty square", "There is no empty square on the board."];
+  }
+
   // ------------------------------------------------------------ Notation
   function san(s, move, legalMoves) {
     var kind = kindOf(move), info = kind && KINDS[kind];
@@ -470,7 +539,7 @@
     var s = start(tokens);
     var states = [s];
     (moves || []).forEach(function (m) {
-      if (legal(s).indexOf(m) < 0) throw new Error("Illegal LLM Chess move " + m + " at ply " + states.length);
+      if (legal(s).indexOf(m) < 0) throw new Error("Illegal ExoChess move " + m + " at ply " + states.length);
       s = play(s, m);
       states.push(s);
     });
@@ -480,7 +549,7 @@
   return {
     START_FEN: START_FEN, MAX_TOKENS: MAX_TOKENS, DEFAULT_TOKENS: DEFAULT_TOKENS, KINDS: KINDS,
     clampTokens: clampTokens, kindOf: kindOf, cost: cost, isSpell: isSpell,
-    parse: parse, start: start, play: play, legal: legal, ordinary: function (s) {
+    parse: parse, start: start, play: play, legal: legal, powers: powers, ordinary: function (s) {
       return legal(s).filter(function (m) { return !kindOf(m); });
     },
     fen: fen, xfen: xfen, repKey: repKey, boardMap: boardMap, inCheck: inCheck,
