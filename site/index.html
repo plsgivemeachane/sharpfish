@@ -52,6 +52,22 @@
       </div>
     </div>
 
+    <section class="card moves-panel" aria-label="Moves">
+      <div class="moves-card">
+        <table class="moves" aria-label="Moves">
+          <thead><tr><th>#</th><th>White</th><th>Black</th></tr></thead>
+          <tbody id="moves"></tbody>
+        </table>
+        <div id="moves-empty" class="moves-empty">No moves yet. You play White — make the first move.</div>
+      </div>
+      <div class="row nav" aria-label="Review moves">
+        <button id="btn-first" class="btn icon" title="First position (Home / &uarr;)" aria-label="First position"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM13 3v10L6 8z" fill="currentColor"/></svg></button>
+        <button id="btn-prev" class="btn icon" title="Previous move (&larr;)" aria-label="Previous move"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3v10L4 8z" fill="currentColor"/></svg></button>
+        <button id="btn-next" class="btn icon" title="Next move (&rarr;)" aria-label="Next move"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10l7-5z" fill="currentColor"/></svg></button>
+        <button id="btn-last" class="btn icon" title="Back to the game (End / &darr;)" aria-label="Back to the game"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2zM3 3v10l7-5z" fill="currentColor"/></svg></button>
+      </div>
+    </section>
+
     <section id="llm-card" class="card llm-card" aria-labelledby="llm-heading">
       <div class="card-head">
         <h2 id="llm-heading" class="card-title">Exotic moves</h2>
@@ -69,22 +85,6 @@
       <h3 class="llm-group">Spells <span>change the board itself</span></h3>
       <div id="llm-spells" class="llm-powers" role="group" aria-label="Spells"></div>
       <div id="llm-start-note" class="hint"></div>
-    </section>
-
-    <section class="card moves-panel" aria-label="Moves">
-      <div class="moves-card">
-        <table class="moves" aria-label="Moves">
-          <thead><tr><th>#</th><th>White</th><th>Black</th></tr></thead>
-          <tbody id="moves"></tbody>
-        </table>
-        <div id="moves-empty" class="moves-empty">No moves yet. You play White — make the first move.</div>
-      </div>
-      <div class="row nav" aria-label="Review moves">
-        <button id="btn-first" class="btn icon" title="First position (Home / &uarr;)" aria-label="First position"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM13 3v10L6 8z" fill="currentColor"/></svg></button>
-        <button id="btn-prev" class="btn icon" title="Previous move (&larr;)" aria-label="Previous move"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3v10L4 8z" fill="currentColor"/></svg></button>
-        <button id="btn-next" class="btn icon" title="Next move (&rarr;)" aria-label="Next move"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10l7-5z" fill="currentColor"/></svg></button>
-        <button id="btn-last" class="btn icon" title="Back to the game (End / &darr;)" aria-label="Back to the game"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2zM3 3v10l7-5z" fill="currentColor"/></svg></button>
-      </div>
     </section>
 
     <section class="card controls" aria-labelledby="game-heading">
