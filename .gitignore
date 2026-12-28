@@ -43,3 +43,8 @@ site/engine-file.js
 # Generated multi-variant deployment and temporary build snapshots
 /deploy/
 /.collection-*/
+
+# Local tool state and settings
+/package-lock.json
+/.claude/launch.json
+/.omx-state-locks.identity.json
