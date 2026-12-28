@@ -293,7 +293,7 @@ body.grabbing, body.grabbing * { cursor: grabbing !important; }
 .settings { padding: 16px; display: flex; flex-direction: column; gap: 6px; }
 .settings .card-title { margin-bottom: 6px; }
 .settings .setting { margin-bottom: 6px; }
-.row[hidden], #bot-match-options[hidden] { display: none; }
+.row[hidden], .row.split > .btn[hidden], #bot-match-options[hidden] { display: none; }
 #bot-match-options:not([hidden]) { display: grid; gap: 10px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .row.split > .btn, .row.tools > .btn, .row.history-actions > .btn { flex: 1 1 0; min-width: 0; }

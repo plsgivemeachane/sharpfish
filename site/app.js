@@ -808,8 +808,11 @@ function startGame(color) {
   var profile = rankedMode() ? SFProfiles.active() : null;
   if (!profile) newGame(color);
   else if (profile.pending) resumeRanked(profile);
-  else newGame(color, false, false, { profile: profile, bot: drawOpponent(profile) });
+  else newGame(randomColor(), false, false, { profile: profile, bot: drawOpponent(profile) });
 }
+
+// Ranked games never let you pick a side.
+function randomColor() { return Math.random() < 0.5 ? "w" : "b"; }
 
 function drawOpponent(profile) {
   var measured = BOT_CALIBRATION.supportedRange;
@@ -922,6 +925,8 @@ function renderRanked() {
   document.body.classList.toggle("ranked-live", live);
   document.body.classList.toggle("ranked-mode", mode);
   $("btn-resign").hidden = !live;
+  $("btn-new-white").hidden = $("btn-new-black").hidden = mode;
+  $("btn-new-ranked").hidden = !mode;
   if (!live && resignTimer) cancelResign();
   if (!mode) return;
 
@@ -931,12 +936,12 @@ function renderRanked() {
   link.textContent = profile ? "Profile" : "Create profile";
   $("ranked-info").textContent = !profile ? "Create a profile to play for a rating. It stays in this browser." :
     live ? "The opponent, evaluation and grades are shown after the game." :
-    "Your opponent has a random rating near yours, hidden until the game ends. " +
-      (rankedLive() ? "Counts from your first move. No take-backs." : "Press Play White or Play Black to start.");
+    "Your color is random. So is your opponent's rating: near yours, and hidden until the game ends. " +
+      (rankedLive() ? "Counts from your first move. No take-backs." : "Press Play to start.");
   $("ranked-result").textContent = r && r.note ? r.note :
     r && r.closed && r.change !== undefined ? "Rating " + signed(r.change) + ": " + r.before + " → " + r.rating +
       ". Your opponent was rated " + r.opponentElo + "." : "";
-  $("btn-new-white").disabled = $("btn-new-black").disabled = !profile;
+  $("btn-new-ranked").disabled = !profile;
 }
 
 function untouchedBoard() { return !game.botMatch && !game.duo && !playerMoveCount() && !game.over; }
@@ -1622,6 +1627,7 @@ $("black-bot").value = "stockfish";
 $("btn-bot-match").onclick = function () { newGame("w", true); };
 $("btn-new-white").onclick = function () { startGame("w"); };
 $("btn-new-black").onclick = function () { startGame("b"); };
+$("btn-new-ranked").onclick = function () { startGame(); };
 $("btn-undo").onclick = takeBack;
 // A new time control applies at once until you have moved, otherwise next game.
 $("sel-clock").onchange = function () { if (!playerMoveCount() && !game.over) { resetClock(); render(); } };
@@ -1860,6 +1866,6 @@ if ($("grades-guide-modal")) {
     syncGameMode();
   }
   setStrength();
-  if (profile && rankedMode()) newGame("w", false, true, { profile: profile, bot: drawOpponent(profile) });
+  if (profile && rankedMode()) newGame(randomColor(), false, true, { profile: profile, bot: drawOpponent(profile) });
   else newGame("w", false, true);
 })();

@@ -173,7 +173,7 @@ are cached with the settings that produced them, so revisiting a game is instant
 Classic has local player profiles (`site/profile.html`) and a **Bot Ranked** game mode. Each result updates a [Glicko-2](https://www.glicko.net/glicko/glicko2.pdf) rating. Its deviation (how unsure the rating is) starts at 250, shrinks to no less than 60 as you play, and grows while you are away: from 60 to 110 in a year. A larger deviation means bigger rating changes. The profile page shows the likely range (two deviations either way) and marks a rating above 110 as still settling. The bots' ratings are fixed, so they count as exact. Profiles from before Glicko-2 keep their rating; their saved games set the deviation. You can reset to any rating from 100 to 3200 at any time; the old run is kept as a summary.
 
 - A ranked game counts from your first move. Reloading resumes it; resigning or running out of time is a loss.
-- Each game draws a random opponent rating within 200 Elo of you, in steps of 50 from 250 to 3100 (the measured range). It stays hidden until the game ends.
+- Your color is random. Each game also draws a random opponent rating within 200 Elo of you, in steps of 50 from 250 to 3100 (the measured range). It stays hidden until the game ends.
 - No take-backs, evaluation or grades until the game ends. The bot always gets at least 2 s to think, so its rating holds.
 - Duo games are practice and never ranked.
 - Full strength is not ranked because it has no measured rating. Ratings use the bots' engine scale, not Chess.com or FIDE.

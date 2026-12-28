@@ -16,6 +16,16 @@ const shots = process.argv[4];
       const ready = n => page.waitForFunction(n => typeof pos !== "undefined" && pos && !pos.pending && !thinking && game.moves.length === n, n, { timeout: 20000 });
       const move = async (from, to) => { await page.locator(`[data-sq="${from}"]`).click(); await page.locator(`[data-sq="${to}"]`).click(); };
       const follow = async (link, url) => { await page.locator(link).first().click(); await page.waitForURL(url, { waitUntil: "load" }); };
+      // Press Play until the random color is the one wanted; ends with that player to move.
+      const playAs = async color => {
+        for (let i = 0; ; i++) {
+          const got = await page.evaluate(() => game.playerColor);
+          await ready(got === "w" ? 0 : 1);
+          if (got === color) return;
+          assert(i < 40, "color is not random");
+          await page.locator("#btn-new-ranked").click();
+        }
+      };
       const profile = () => page.evaluate(() => SFProfiles.active());
       const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, `${name}-${width}.png`), fullPage: true }); };
       const fits = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, "horizontal overflow");
@@ -24,9 +34,12 @@ const shots = process.argv[4];
       await page.goto(base + "/");
       await ready(0);
       assert.equal(await page.evaluate(() => game.ranked), null);
+      assert(await page.locator("#btn-new-white").isVisible() && await page.locator("#btn-new-black").isVisible());
+      assert.equal(await page.locator("#btn-new-ranked").isVisible(), false);
       assert.equal(await page.locator("#ranked-panel").isVisible(), false);
       await page.locator("#game-mode").selectOption("ranked");
-      assert(await page.locator("#btn-new-white").isDisabled());
+      assert(await page.locator("#btn-new-ranked").isDisabled());
+      assert.equal(await page.locator("#btn-new-white").isVisible() || await page.locator("#btn-new-black").isVisible(), false);
       await follow("#ranked-profile-link", /profile\.html/);
       await page.locator("#create-name").fill("<b>Ann</b>");
       await page.locator("#create-form button").click();
@@ -34,7 +47,8 @@ const shots = process.argv[4];
       assert.equal(await page.locator("#profile-rating").textContent(), "800");
       assert.equal(await page.locator("#profile-settling").textContent(), "likely 300–1300, still settling");
       await follow("#play-link", /mode=ranked/);
-      await ready(0);
+      await playAs("b");
+      await playAs("w");
       assert.equal((await profile()).pending, null, "nothing counts before your first move");
 
       // The opponent is drawn near the rating and hidden; the casual choice is kept.
@@ -65,7 +79,7 @@ const shots = process.argv[4];
       assert(await page.locator("#btn-undo").isDisabled());
       assert(await page.locator("#game-mode").isDisabled());
       assert(await page.locator("#evalbar").evaluate(e => e.classList.contains("off")), "no evaluation during ranked");
-      assert.equal(await page.locator("#btn-new-white").isVisible(), false);
+      assert.equal(await page.locator("#btn-new-ranked").isVisible(), false);
       await page.evaluate(() => chooseBot(findBot("pebble")));
       assert.equal(await page.evaluate(() => game.ranked.bot.elo), drawn.elo);
       await fits();
@@ -98,9 +112,9 @@ const shots = process.argv[4];
       await shot("resigned");
 
       // A real checkmate as Black, with the bot's replies scripted.
-      await page.evaluate(() => { const script = ["f2f3", "g2g4"]; engineMove = () => playMove(script.shift()); });
-      await page.locator("#btn-new-black").click();
-      await ready(1);
+      await page.evaluate(() => { const script = ["f2f3", "g2g4"]; engineMove = () => playMove(script[game.moves.length / 2]); });
+      await page.locator("#btn-new-ranked").click();
+      await playAs("b");
       assert.equal((await profile()).pending, null);
       await move("e7", "e5"); await ready(3);
       await move("d8", "h4"); await ready(4);
