@@ -32,6 +32,7 @@ const shots = process.argv[4];
       await page.locator("#create-form button").click();
       assert.equal(await page.locator("#profile-name").textContent(), "<b>Ann</b>");
       assert.equal(await page.locator("#profile-rating").textContent(), "800");
+      assert.equal(await page.locator("#profile-settling").textContent(), "likely 300–1300, still settling");
       await follow("#play-link", /mode=ranked/);
       await ready(0);
       assert.equal((await profile()).pending, null, "nothing counts before your first move");

@@ -170,7 +170,7 @@ are cached with the settings that produced them, so revisiting a game is instant
 
 ## Profiles and Bot Ranked
 
-Classic has local player profiles (`site/profile.html`) and a **Bot Ranked** game mode. A win, draw or loss moves your rating by the Elo formula against the bot's rating: K is 60 for the first 10 games, 40 up to 30, then 20. You can reset to any rating from 100 to 3200 at any time; the old run is kept as a summary.
+Classic has local player profiles (`site/profile.html`) and a **Bot Ranked** game mode. Each result updates a [Glicko-2](https://www.glicko.net/glicko/glicko2.pdf) rating. Its deviation (how unsure the rating is) starts at 250, shrinks to no less than 60 as you play, and grows while you are away: from 60 to 110 in a year. A larger deviation means bigger rating changes. The profile page shows the likely range (two deviations either way) and marks a rating above 110 as still settling. The bots' ratings are fixed, so they count as exact. Profiles from before Glicko-2 keep their rating; their saved games set the deviation. You can reset to any rating from 100 to 3200 at any time; the old run is kept as a summary.
 
 - A ranked game counts from your first move. Reloading resumes it; resigning or running out of time is a loss.
 - Each game draws a random opponent rating within 200 Elo of you, in steps of 50 from 250 to 3100 (the measured range). It stays hidden until the game ends.

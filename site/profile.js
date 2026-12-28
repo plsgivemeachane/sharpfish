@@ -127,8 +127,8 @@
     if (!p) return;
     $("profile-name").textContent = p.name;
     $("profile-rating").textContent = p.rating;
-    var played = P.gamesPlayed(p);
-    $("profile-settling").textContent = played < 10 ? "still settling, " + played + " of 10 games" : "";
+    var played = P.gamesPlayed(p), likely = P.likelyRange(p);
+    $("profile-settling").textContent = "likely " + likely[0] + "–" + likely[1] + (P.settling(p) ? ", still settling" : "");
     $("switch-field").hidden = all.length < 2;
     $("profile-select").replaceChildren.apply($("profile-select"), all.map(function (x) {
       return new Option(x.name + " (" + x.rating + ")", x.id, false, x.id === p.id);

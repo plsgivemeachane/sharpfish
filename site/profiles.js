@@ -1,4 +1,4 @@
-/* Local player profiles and the Elo they earn in ranked games against bots.
+/* Local player profiles and the Glicko-2 rating they earn in ranked games against bots.
    Everything stays in this browser. Bot ratings are the engine-scale estimates
    in bots.js, so a profile's rating is on that scale too (not Chess.com/FIDE). */
 (function (root, factory) {
@@ -9,18 +9,77 @@
   var KEY = "sharpfish.profiles.v1";
   var RATING_MIN = 100, RATING_MAX = 3200, MAX_NAME = 24;
   var MATCH_RANGE = 200, MATCH_STEP = 50;
+  var SCALE = 400 / Math.LN10; // rating points per Glicko-2 unit
+  var TAU = 0.5, VOLATILITY_START = 0.06;
+  // The floor keeps an even game worth about 10 points, so progress always shows.
+  var DEVIATION_START = 250, DEVIATION_MIN = 60, SETTLED = 110;
+  // Scaled so a settled rating (60) is unsettled again (110) after a year away.
+  var DAY = 86400000, PERIODS_PER_DAY = 0.21436;
   var GAME_LIMIT = 500, RUN_LIMIT = 100; // totals are counted separately, so trimming loses no stats
   var memory = null; // used when the browser blocks or has no room for storage
 
   // ---------------------------------------------------------------- Rating
-  function expectedScore(rating, opponent) {
-    return 1 / (1 + Math.pow(10, (opponent - rating) / 400));
-  }
-  // Move fast while the rating is still a guess, then settle down.
-  function kFactor(games) { return games < 10 ? 60 : games < 30 ? 40 : 20; }
   function clampRating(value) { return Math.max(RATING_MIN, Math.min(RATING_MAX, Math.round(value))); }
-  function ratingAfter(rating, opponent, score, games) {
-    return clampRating(rating + kFactor(games) * (score - expectedScore(rating, opponent)));
+  // Glicko-2 (glicko.net/glicko/glicko2.pdf). Besides the rating, a player has a
+  // deviation (how unsure the rating is) and a volatility (how erratic results are).
+  // results: [{ rating, deviation, score }]; periods: rating periods since the last update.
+  function glicko2(player, results, periods) {
+    var phi = player.deviation / SCALE, sigma = player.volatility, a = Math.log(sigma * sigma);
+    var inverseV = 0, sum = 0;
+    results.forEach(function (r) {
+      var other = (r.deviation || 0) / SCALE;
+      var g = 1 / Math.sqrt(1 + 3 * other * other / (Math.PI * Math.PI));
+      var expected = 1 / (1 + Math.exp(-g * (player.rating - r.rating) / SCALE));
+      inverseV += g * g * expected * (1 - expected);
+      sum += g * (r.score - expected);
+    });
+    var v = 1 / inverseV, delta = v * sum;
+    function f(x) {
+      var e = Math.exp(x), d = phi * phi + v + e;
+      return e * (delta * delta - d) / (2 * d * d) - (x - a) / (TAU * TAU);
+    }
+    var A = a, B, n = 1;
+    if (delta * delta > phi * phi + v) B = Math.log(delta * delta - phi * phi - v);
+    else { while (f(a - n * TAU) < 0) n++; B = a - n * TAU; }
+    var fA = f(A), fB = f(B);
+    while (Math.abs(B - A) > 1e-6) {
+      var C = A + (A - B) * fA / (fB - fA), fC = f(C);
+      if (fC * fB <= 0) { A = B; fA = fB; } else fA /= 2;
+      B = C; fB = fC;
+    }
+    sigma = Math.exp(A / 2);
+    var after = 1 / Math.sqrt(1 / (phi * phi + sigma * sigma * periods) + inverseV);
+    return { rating: player.rating + SCALE * after * after * sum, deviation: SCALE * after, volatility: sigma };
+  }
+  function periodsSince(at, now) { return Math.max(0, now - at) / DAY * PERIODS_PER_DAY; }
+  function limitDeviation(value) { return Math.max(DEVIATION_MIN, Math.min(DEVIATION_START, value)); }
+  // One ranked game. The bots never change, so their ratings are taken as exact.
+  function rateGame(player, opponent, score, now) {
+    var next = glicko2(player, [{ rating: opponent, score: score }], periodsSince(player.ratedAt, now));
+    return { rating: clampRating(next.rating), deviation: limitDeviation(next.deviation), volatility: next.volatility, ratedAt: now };
+  }
+  // The deviation right now: it grows while you are away.
+  function deviation(p, now) {
+    var phi = p.deviation / SCALE;
+    return limitDeviation(SCALE * Math.sqrt(phi * phi +
+      p.volatility * p.volatility * periodsSince(p.ratedAt, now === undefined ? Date.now() : now)));
+  }
+  // The rating is probably (95%) between these two.
+  function likelyRange(p, now) {
+    var spread = 2 * deviation(p, now);
+    return [clampRating(p.rating - spread), clampRating(p.rating + spread)];
+  }
+  function settling(p, now) { return deviation(p, now) > SETTLED; }
+  function unsure(at) { return { deviation: DEVIATION_START, volatility: VOLATILITY_START, ratedAt: at }; }
+  // Profiles from before Glicko-2 keep their rating; their games tell how sure it is.
+  function upgrade(p) {
+    if ([p.deviation, p.volatility, p.ratedAt].every(Number.isFinite)) return;
+    var state = unsure(p.runStartedAt || p.createdAt || Date.now());
+    p.games.forEach(function (g) {
+      state.rating = g.before;
+      state = rateGame(state, g.opponentElo, g.score, g.at);
+    });
+    p.deviation = state.deviation; p.volatility = state.volatility; p.ratedAt = state.ratedAt;
   }
   function gamesPlayed(p) { return p.wins + p.draws + p.losses; }
   // A random opponent rating within MATCH_RANGE, on the 50-point grid the bots are
@@ -47,6 +106,7 @@
     try {
       var data = JSON.parse(raw);
       if (!Array.isArray(data.profiles) || !data.profiles.every(usable)) throw new Error("Unreadable profiles");
+      data.profiles.forEach(upgrade);
       if (!data.profiles.some(function (p) { return p.id === data.active; }))
         data.active = data.profiles.length ? data.profiles[0].id : null;
       return data;
@@ -87,6 +147,7 @@
     p.rating = p.startRating = p.peak = rating;
     p.wins = p.draws = p.losses = 0;
     p.games = []; p.pending = null; p.runStartedAt = Date.now();
+    Object.assign(p, unsure(p.runStartedAt));
   }
   function create(name, rating) {
     name = cleanName(name); rating = validRating(rating);
@@ -158,11 +219,11 @@
     return change(id, function (p) {
       var g = p.pending;
       if (!g || g.id !== gameId) return null;
-      var before = p.rating, after = ratingAfter(before, g.opponentElo, score, gamesPlayed(p));
-      var entry = { id: gameId, at: Date.now(), historyId: g.historyId || null, bot: g.bot, opponentElo: g.opponentElo,
+      var now = Date.now(), before = p.rating, next = rateGame(p, g.opponentElo, score, now), after = next.rating;
+      var entry = { id: gameId, at: now, historyId: g.historyId || null, bot: g.bot, opponentElo: g.opponentElo,
         color: g.color, score: score, reason: String(reason || ""), moves: (g.moves || []).length,
         before: before, after: after };
-      p.rating = after;
+      Object.assign(p, next);
       p.peak = Math.max(p.peak, after);
       p[score === 1 ? "wins" : score === 0 ? "losses" : "draws"]++;
       p.games.push(entry);
@@ -173,7 +234,7 @@
   }
 
   return { KEY: KEY, RATING_MIN: RATING_MIN, RATING_MAX: RATING_MAX, MAX_NAME: MAX_NAME, GAME_LIMIT: GAME_LIMIT,
-    expectedScore: expectedScore, kFactor: kFactor, ratingAfter: ratingAfter, matchElo: matchElo,
+    glicko2: glicko2, rateGame: rateGame, deviation: deviation, likelyRange: likelyRange, settling: settling, matchElo: matchElo,
     gamesPlayed: gamesPlayed, cleanName: cleanName, validRating: validRating, newId: newId, durable: durable,
     create: create, list: list, get: get, active: active, select: select, rename: rename, remove: remove, reset: reset,
     begin: begin, progress: progress, discard: discard, settle: settle };
