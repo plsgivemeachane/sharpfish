@@ -19,6 +19,8 @@ Players learning from their own games need accessible replay, independent gradin
 Root: introduction, Game analysis and variant cards, credits. Analysis is the first full-size card in the same grid as the variants, with equal prominence. /variants/<slug>/: independent playable sites with a return link.
 Each integrated branch has analysis.html for PGN import and saved-game review; ?game=<id> opens one saved record. Classic is standard chess with the full bot selector. The homepage links to Classic's analysis page. Other variants retain their own rules and saved replay state.
 
+Classic also has profile.html: local profiles, rating graph, results by bot, ranked games and reset. Play links to it from the header chip and the Bot Ranked panel.
+
 ## Design principles
 Clear choices, short descriptions, no account or setup before play. Each card is one generous link.
 Save games automatically. Keep grading and evaluation independent and optional. Grade objective advantage loss with logarithmic compression of large winning advantages, at full strength within one shared thinking budget (two seconds by default), then apply discoverability/naturalness with asymmetric forgiveness; display one final label rather than combined difficulty badges. Preserve recorded games when reviewing them.

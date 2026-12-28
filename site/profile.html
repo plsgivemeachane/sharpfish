@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Your profile — Sharpfish</title>
+<meta name="description" content="Your local Sharpfish profiles, bot ratings and ranked game history.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="profile.css">
+<script src="engine-file.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand profile-brand" href="./" title="Back to play">
+    <img src="favicon.svg" alt="" width="30" height="30">
+    <span class="site-name">Sharpfish</span>
+  </a>
+  <a class="btn btn-sm profile-back" href="./">Play</a>
+</header>
+
+<main class="profile-page">
+  <div id="message" class="hint" role="status"></div>
+
+  <section id="overview" class="card profile-card" aria-labelledby="profile-name" hidden>
+    <div class="profile-head">
+      <div>
+        <h1 id="profile-name" class="profile-name"></h1>
+        <div class="profile-rating"><span id="profile-rating"></span> <span id="profile-settling" class="hint"></span></div>
+      </div>
+      <label class="profile-switch" id="switch-field"><span class="hint">Profile</span> <select id="profile-select" autocomplete="off"></select></label>
+    </div>
+    <dl class="profile-stats">
+      <div><dt>Games</dt><dd id="stat-games"></dd></div>
+      <div><dt>Won / drawn / lost</dt><dd id="stat-record"></dd></div>
+      <div><dt>Best</dt><dd id="stat-peak"></dd></div>
+      <div><dt>Started at</dt><dd id="stat-start"></dd></div>
+    </dl>
+    <a id="play-link" class="btn primary" href="./?mode=ranked"></a>
+  </section>
+
+  <section id="chart-card" class="card profile-card" aria-labelledby="chart-title" hidden>
+    <h2 id="chart-title" class="card-title">Rating over time</h2>
+    <div id="chart" class="rating-chart"></div>
+  </section>
+
+  <section id="bots-card" class="card profile-card" aria-labelledby="bots-title" hidden>
+    <h2 id="bots-title" class="card-title">Results by bot</h2>
+    <div class="table-wrap"><table class="profile-table">
+      <thead><tr><th>Bot</th><th>Won</th><th>Drawn</th><th>Lost</th><th>Score</th></tr></thead>
+      <tbody id="bot-rows"></tbody>
+    </table></div>
+  </section>
+
+  <section id="games-card" class="card profile-card" aria-labelledby="games-title" hidden>
+    <h2 id="games-title" class="card-title">Ranked games</h2>
+    <div class="table-wrap"><table class="profile-table">
+      <thead><tr><th>Opponent</th><th>Rating</th><th>Review</th><th>Result</th><th>Date</th></tr></thead>
+      <tbody id="game-rows"></tbody>
+    </table></div>
+    <button id="btn-more" class="btn quiet" type="button" hidden>Show more</button>
+    <div class="hint">Lists your last 500 ranked games. Review works while a game is among your last 50 saved games.</div>
+  </section>
+
+  <section id="runs-card" class="card profile-card" aria-labelledby="runs-title" hidden>
+    <h2 id="runs-title" class="card-title">Before resets</h2>
+    <div class="table-wrap"><table class="profile-table">
+      <thead><tr><th>Ended</th><th>Start</th><th>Final</th><th>Best</th><th>W / D / L</th></tr></thead>
+      <tbody id="run-rows"></tbody>
+    </table></div>
+  </section>
+
+  <section id="manage" class="card profile-card" aria-labelledby="manage-title" hidden>
+    <h2 id="manage-title" class="card-title">Manage profile</h2>
+    <form id="rename-form" class="profile-form" autocomplete="off">
+      <label for="rename-input">Name</label>
+      <input id="rename-input" class="profile-input" type="text" maxlength="24" required>
+      <button class="btn" type="submit">Rename</button>
+    </form>
+    <form id="reset-form" class="profile-form" autocomplete="off">
+      <label for="reset-input">Reset rating to</label>
+      <input id="reset-input" class="profile-input" type="number" min="100" max="3200" step="1" required>
+      <button id="btn-reset" class="btn" type="submit">Reset rating</button>
+    </form>
+    <div class="hint">A reset clears the graph, record and game list, and keeps a one-line summary of the old run.</div>
+    <button id="btn-delete" class="btn quiet profile-delete" type="button">Delete profile</button>
+  </section>
+
+  <section class="card profile-card" aria-labelledby="create-title">
+    <h2 id="create-title" class="card-title">New profile</h2>
+    <form id="create-form" class="profile-create" autocomplete="off">
+      <label for="create-name">Name</label>
+      <input id="create-name" class="profile-input" type="text" maxlength="24" required>
+      <label for="create-level">Starting level</label>
+      <select id="create-level">
+        <option value="400">New to chess (400)</option>
+        <option value="800" selected>Casual player (800)</option>
+        <option value="1200">Regular player (1200)</option>
+        <option value="1600">Club player (1600)</option>
+        <option value="custom">Choose a rating</option>
+      </select>
+      <label for="create-rating" id="create-rating-label" hidden>Rating</label>
+      <input id="create-rating" class="profile-input" type="number" min="100" max="3200" step="1" value="1000" hidden>
+      <button class="btn primary" type="submit">Create profile</button>
+    </form>
+    <div class="hint">A rough guess is fine: the rating moves quickly over your first 10 games. It uses the bots' own scale, not Chess.com or FIDE.</div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>Profiles are stored only in this browser; clearing its site data deletes them. <a id="source-link" href="https://github.com/nmrugg/stockfish.js">Source code</a></p>
+</footer>
+<script src="game-history.js"></script>
+<script src="profiles.js"></script>
+<script src="profile.js"></script>
+</body>
+</html>

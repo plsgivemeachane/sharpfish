@@ -18,6 +18,7 @@
     <span class="site-name">Sharpfish</span>
     <span class="tagline">It knows. It adapts.</span>
   </div>
+  <a id="profile-chip" class="btn btn-sm profile-chip" href="profile.html" title="Your profile and rating">Create profile</a>
 </header>
 
 <main class="layout">
@@ -71,8 +72,18 @@
       <div class="card-head">
         <h2 id="game-heading" class="card-title">New game</h2>
         <label class="mode-select"><span class="visually-hidden">Game mode</span>
-          <select id="game-mode"><option value="human">Play a bot</option><option value="bots">Bot vs bot</option></select>
+          <select id="game-mode" autocomplete="off"><option value="human">Play a bot</option><option value="ranked">Bot Ranked</option><option value="bots">Bot vs bot</option></select>
         </label>
+      </div>
+      <div id="ranked-panel" class="ranked-panel" hidden>
+        <div class="ranked-head">
+          <span id="ranked-name" class="ranked-name"></span>
+          <span id="ranked-rating" class="ranked-rating"></span>
+          <a id="ranked-profile-link" class="btn btn-sm quiet" href="profile.html">Profile</a>
+        </div>
+        <div id="ranked-result" class="ranked-result" role="status"></div>
+        <div id="ranked-info" class="hint"></div>
+        <button id="btn-resign" class="btn" type="button" hidden>Resign</button>
       </div>
       <div class="row split">
         <button id="btn-new-white" class="btn primary"><span class="side-dot w" aria-hidden="true"></span>Play White</button>
@@ -234,6 +245,7 @@
 <script src="game-history.js"></script>
 <script src="live-analysis.js"></script>
 <script src="sound.js"></script>
+<script src="profiles.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

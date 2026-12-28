@@ -168,6 +168,19 @@ Each grade has a time budget (2 s by default, adjustable from 1 to 30 s). Grades
 are cached with the settings that produced them, so revisiting a game is instant.
 [ANALYSIS.md](ANALYSIS.md) documents the policy in full.
 
+## Profiles and Bot Ranked
+
+Classic has local player profiles (`site/profile.html`) and a **Bot Ranked** game mode. A win, draw or loss moves your rating by the Elo formula against the bot's rating: K is 60 for the first 10 games, 40 up to 30, then 20. You can reset to any rating from 100 to 3200 at any time; the old run is kept as a summary.
+
+- A ranked game counts from your first move. Reloading resumes it; resigning or running out of time is a loss.
+- Each game draws a random bot within 200 Elo of you (or one of the three closest where few are that near), never the same one twice in a row. Its name, rating and picture stay hidden until the game ends.
+- No take-backs, evaluation or grades until the game ends. The bot always gets at least 2 s to think, so its rating holds.
+- Duo games are practice and never ranked.
+- Full strength is not ranked because it has no measured rating. Ratings use the bots' engine scale, not Chess.com or FIDE.
+- Profiles live in this browser's `localStorage` only.
+
+Tests: `node scripts/profiles-test.js` and `node scripts/ranked-browser-test.js /path/to/playwright-tools http://localhost:PORT`.
+
 ## Analysis page and history
 
 - Every game is saved to your browser's local game history as you play.

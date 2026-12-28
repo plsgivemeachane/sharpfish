@@ -668,3 +668,19 @@ option { background: #24283b; color: var(--text); }
   .modal-backdrop { padding: 10px; }
   .modal-head, .modal-body { padding-left: 14px; padding-right: 14px; }
 }
+
+/* ---------------------------------------------------------------- Profiles and ranked games */
+.profile-chip { margin-left: auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
+.ranked-panel { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--inset); }
+.ranked-panel[hidden], .ranked-panel [hidden] { display: none; }
+.ranked-head { display: flex; align-items: center; gap: 10px; }
+.ranked-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.ranked-rating { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent-hi); }
+.ranked-head .btn { margin-left: auto; }
+.ranked-result { font-weight: 650; font-variant-numeric: tabular-nums; }
+.ranked-result:empty { display: none; }
+/* Ranked picks the opponent for you and hides it, so there is nothing to choose. */
+.ranked-mode .bots-card { display: none; }
+/* A ranked game in progress must be finished or resigned before anything else starts. */
+.ranked-live .controls .row.split, .ranked-live .controls .history-actions, .ranked-live #duo-controls,
+body.duo-mode .ranked-panel, body.duo-mode .profile-chip { display: none; }

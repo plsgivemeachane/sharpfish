@@ -58,11 +58,17 @@ function writeGradeFx(value) {
 var YOU_AVATAR = '<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#2f7fd8"/>' +
        '<circle cx="16" cy="12.5" r="5.5" fill="#e8f2ff"/>' +
        '<path d="M6 27.5c1.6-5.2 5.4-8 10-8s8.4 2.8 10 8a16 16 0 0 1-20 0z" fill="#e8f2ff"/></svg>';
+// The ranked opponent until the game ends: no name, rating or face.
+var HIDDEN_BOT = { id: "hidden", name: "Hidden opponent" };
+var HIDDEN_AVATAR = '<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#6b7280"/>' +
+       '<text x="16" y="22" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">?</text></svg>';
 var tagState = new WeakMap();
 function setTag(el, who, engineName, selectedBot) {
-  var displayBot = selectedBot || bot;
-  var name = who === "you" ? "You" : displayBot.id === "stockfish" ? engineName : displayBot.name;
-  var rating = who === "you" ? "" : botRating(displayBot);
+  var displayBot = selectedBot || (rankedLive() ? HIDDEN_BOT : game.ranked ? game.ranked.bot : bot);
+  var hidden = displayBot === HIDDEN_BOT;
+  var me = who === "you" && game.ranked;
+  var name = me ? me.name : who === "you" ? "You" : displayBot.id === "stockfish" ? engineName : displayBot.name;
+  var rating = me ? String(me.rating) : who === "you" || hidden ? "" : botRating(displayBot);
   var key = who + name + rating + displayBot.avatar;
   if (tagState.get(el) === key) return; // skip rebuilding on every render
   tagState.set(el, key);
@@ -70,6 +76,7 @@ function setTag(el, who, engineName, selectedBot) {
   el.innerHTML = '<span class="avatar ' + avatarClass + '"></span><span class="tag-name"></span>' +
     '<span class="tag-rating"></span><span class="tag-material"></span>';
   if (who === "you") el.firstChild.innerHTML = YOU_AVATAR;
+  else if (hidden) el.firstChild.innerHTML = HIDDEN_AVATAR;
   else el.firstChild.appendChild(avatarImg(displayBot));
   el.children[1].textContent = name;
   el.children[2].textContent = rating ? "(" + rating + ")" : "";
@@ -224,7 +231,8 @@ var game = {
   token: 0,         // bumped on new game / take back to ignore stale engine replies
   historyId: null,
   historyRevision: 0,
-  grades: {}
+  grades: {},
+  ranked: null      // set for a ranked game; see "Ranked games"
 };
 var pos = null;     // { fen, board, turn, legal: [uci], inCheck }
 var selected = null;
@@ -247,19 +255,26 @@ function variantInfo() {
 function analysisRules() { return window.SFAnalysis ? SFAnalysis.variantRules({ variant: variantInfo() }) : null; }
 function historyRecord() {
   if (!game.historyId) return null;
+  // The saved game names a ranked opponent only once it is over.
+  var ranked = game.ranked, hidden = rankedLive(), opponent = hidden ? HIDDEN_BOT : ranked ? ranked.bot : bot, you = ranked ? ranked.name : "You";
+  var headers = {
+    White: game.botMatch ? game.matchBots.w.name : game.playerColor === "w" ? you : opponent.name,
+    Black: game.botMatch ? game.matchBots.b.name : game.playerColor === "b" ? you : opponent.name,
+    Event: variantInfo().title + (ranked ? " ranked" : "")
+  };
+  if (ranked) {
+    headers[game.playerColor === "w" ? "WhiteElo" : "BlackElo"] = String(ranked.before);
+    if (!hidden) headers[game.playerColor === "w" ? "BlackElo" : "WhiteElo"] = String(ranked.opponentElo);
+  }
   return {
     id: game.historyId, createdAt: game.historyCreatedAt, updatedAt: Date.now(), revision: game.historyRevision,
     variant: variantInfo(), startFen: null, moves: game.moves.slice(), san: game.san.slice(),
     moveMeta: (game.moveMeta || []).map(function (m) { return m ? Object.assign({}, m) : null; }),
     boards: game.boards.map(function (b) {
       return Object.assign({}, b);
-    }), headers: {
-      White: game.botMatch ? game.matchBots.w.name : game.playerColor === "w" ? "You" : bot.name,
-      Black: game.botMatch ? game.matchBots.b.name : game.playerColor === "b" ? "You" : bot.name,
-      Event: variantInfo().title
-    }, result: game.over ? (/White wins/.test(game.over) ? "1-0" : /Black wins/.test(game.over) ? "0-1" : "1/2-1/2") : "*",
+    }), headers: headers, result: game.over ? (/White wins/.test(game.over) ? "1-0" : /Black wins/.test(game.over) ? "0-1" : "1/2-1/2") : "*",
     grades: game.grades || {}, meta: { playerColor: game.playerColor, botMatch: !!game.botMatch,
-      bot: botMetadata(bot), botProfiles: (game.botProfiles || []).slice(),
+      ranked: !!ranked, bot: hidden ? null : botMetadata(opponent), botProfiles: hidden ? [] : (game.botProfiles || []).slice(),
       matchBots: game.matchBots ? { w: botMetadata(game.matchBots.w), b: botMetadata(game.matchBots.b) } : null }
   };
 }
@@ -267,10 +282,11 @@ function persistGame() {
   if (!window.SFHistory || (!game.historyId && !game.moves.length)) return Promise.resolve(null);
   if (!game.historyId) { game.historyId = window.SFHistory.newId(); game.historyCreatedAt = Date.now(); game.historyRevision = 0; game.grades = {}; }
   game.historyRevision++;
+  syncRanked();
   var record = historyRecord();
   return window.SFHistory.save(record).then(function (saved) {
     if (saved && saved._durable === false) $("history-status").textContent = "History is session-only — browser storage unavailable";
-    if (saved && game.historyId === record.id && game.historyRevision === record.revision && window.SFLive) window.SFLive.schedule(saved);
+    if (saved && game.historyId === record.id && game.historyRevision === record.revision && window.SFLive && !rankedLive()) window.SFLive.schedule(saved);
     updateHistoryLinks();
     return saved;
   }).catch(function () { $("history-status").textContent = "Local history could not be saved. Play can continue."; return null; });
@@ -363,16 +379,19 @@ function engineMove() {
   thinking = true;
   render();
 
-  var activeBot = game.botMatch ? game.matchBots[turn] : bot;
-  var search = botSearchConfig(activeBot, $("sel-time").value);
+  var activeBot = game.botMatch ? game.matchBots[turn] : game.ranked ? game.ranked.bot : bot;
+  // Bot ratings assume a full search, so ranked games never cut it short.
+  var movetime = game.ranked ? Math.max(RANKED_MIN_THINK_MS, Number($("sel-time").value) || 0) : $("sel-time").value;
+  var search = botSearchConfig(activeBot, movetime);
   engine.request(search.commands.concat([positionCmd(), search.go]),
     function (l) { return l.indexOf("bestmove") === 0; },
     function (l) {
       if (token !== game.token || l.indexOf("info depth") !== 0) return;
       if (/ multipv (?!1 )\d+/.test(l)) return; // weak bots score every move; show the main line
       var depth = (l.match(/ depth (\d+)/) || [])[1];
-      // Show search progress only; the bot's own score would hint at its plan.
-      if (depth && formatScore(l, turn)) $("engine-line").textContent = "Depth " + depth;
+      // Show search progress only; the bot's own score would hint at its plan,
+      // and in ranked games the depth would hint at its strength.
+      if (depth && !game.ranked && formatScore(l, turn)) $("engine-line").textContent = "Depth " + depth;
     }
   ).then(async function (lines) {
     if (token !== game.token) return;
@@ -419,6 +438,12 @@ function setEvalBar(share, text, title) {
 }
 
 function analyse() {
+  if (rankedLive()) { // no engine help until the ranked game is over
+    if (evalRunning) evalEngine.stop();
+    evalRunning = false; evalKey = null;
+    $("evalbar").classList.add("off");
+    return;
+  }
   if (!evalEngine || !pos || pos.pending || !$("chk-eval").checked) return;
   var viewed = game.view === null ? pos : game.boards[game.view], variant = variantInfo(), key;
   try {
@@ -609,7 +634,9 @@ function maybeEngineTurn() {
   if (pos && !pos.pending && !thinking && !game.over && (game.botMatch || pos.turn !== game.playerColor)) engineMove();
 }
 
-function newGame(color, botMatch, silent) {
+// ranked: { profile, bot, resume } starts (or resumes) a rated game; see "Ranked games".
+function newGame(color, botMatch, silent, ranked) {
+  if (game.duo) ranked = null; // Duo is practice and never rated
   clearPremoves();
   if (window.SFSound) SFSound.stop();
   var token = ++game.token;
@@ -628,9 +655,11 @@ function newGame(color, botMatch, silent) {
   game.boards = []; game.view = null;
   game.botMatch = !!botMatch;
   game.matchBots = botMatch ? { w: findBot($("white-bot").value), b: findBot($("black-bot").value) } : null;
+  game.ranked = ranked ? rankedState(ranked) : null;
   game.playerColor = color;
   game.flipped = color === "b";
   resetClock();
+  renderRanked();
   selected = null;
   $("engine-line").innerHTML = "&nbsp;";
   engine.request(["ucinewgame", "isready"], function (l) { return l === "readyok"; });
@@ -639,6 +668,7 @@ function newGame(color, botMatch, silent) {
     pos = p;
     game.repKeys = [p.repKey];
     game.boards = [snapshot(p, null)];
+    if (ranked && ranked.resume) return restoreRanked(ranked.resume, p, token);
     turnStartedAt = performance.now();
     render();
     if (window.SFSound && !silent) SFSound.play("start");
@@ -647,7 +677,7 @@ function newGame(color, botMatch, silent) {
 }
 
 function takeBack() {
-  if (game.botMatch || clock.flagged) return; // a lost-on-time game stays lost
+  if (game.botMatch || game.ranked || clock.flagged) return; // a lost-on-time game stays lost
   clearPremoves();
   if (!game.moves.length) return;
   if (window.SFSound) SFSound.stop();
@@ -697,12 +727,14 @@ function loadBot() {
 }
 
 function chooseBot(b) {
+  if (rankedMode()) return; // ranked opponents are drawn, not chosen
   bot = b;
   try {
     localStorage.setItem("sharpfish-bot", JSON.stringify({ id: b.id, elo: b.elo }));
   } catch (e) { /* storage blocked: fine, just not remembered */ }
   setStrength();
   renderBots();
+  renderRanked();
   render();
 }
 
@@ -748,6 +780,172 @@ function renderBots() {
 function sliderBot() {
   var v = Number($("rng-elo").value);
   return customBot(v > ELO_MAX ? FULL : v);
+}
+
+// ---------------------------------------------------------------- Ranked games
+// Rated games between the active local profile (profiles.js) and a random bot
+// near its rating. The game counts from your first move; until it ends the bot
+// stays hidden and there are no take-backs, evaluation or grades. `bot` keeps
+// the casual choice throughout: the ranked opponent is game.ranked.bot.
+var RANKED_MIN_THINK_MS = 2000;
+var resignTimer = 0;
+
+function rankedElo(b) { // null at full strength, which has no measured rating
+  return b.elo === FULL ? null : ratingProfile(b.elo, null, b.engineElo).nearestRatedTarget;
+}
+function rankedLive() { return !!game.ranked && !game.over; }
+function rankedStarted() { return rankedLive() && !!game.ranked.started; }
+function rankedMode() { return !game.duo && $("game-mode").value === "ranked"; }
+
+function rankedState(start) {
+  var profile = start.profile, resume = start.resume;
+  return { id: resume ? resume.id : SFProfiles.newId("ranked"), profileId: profile.id, name: profile.name,
+    before: profile.rating, rating: profile.rating, bot: start.bot,
+    opponentElo: resume ? resume.opponentElo : rankedElo(start.bot), started: !!resume, note: "" };
+}
+
+function startGame(color) {
+  var profile = rankedMode() ? SFProfiles.active() : null;
+  if (!profile) newGame(color);
+  else if (profile.pending) resumeRanked(profile);
+  else newGame(color, false, false, { profile: profile, bot: drawOpponent(profile) });
+}
+
+function drawOpponent(profile) {
+  var last = profile.games[profile.games.length - 1];
+  return SFProfiles.match(profile.rating, BOT_GROUPS.reduce(function (all, g) { return all.concat(g.bots); }, []), last && last.bot.id);
+}
+
+function resumeRanked(profile) {
+  var p = profile.pending, saved = p.bot || {};
+  var opponent = (saved.id !== "custom" && findBot(saved.id)) || customBot(p.opponentElo);
+  $("game-mode").value = "ranked";
+  syncGameMode();
+  newGame(p.color, false, true, { profile: profile, bot: opponent, resume: p });
+}
+
+// Replay the saved moves through the engine, then hand the position back.
+async function restoreRanked(saved, p, token) {
+  var moves = Array.isArray(saved.moves) ? saved.moves : [];
+  for (var i = 0; i < moves.length; i++) {
+    if (p.legal.indexOf(moves[i]) < 0) { // damaged save: never rate a different game
+      SFProfiles.discard(game.ranked.profileId, game.ranked.id);
+      newGame("w", false, true);
+      $("ranked-result").textContent = "The unfinished ranked game could not be restored, so it was not counted.";
+      return;
+    }
+    game.san.push(toSan(p, moves[i]));
+    game.moves.push(moves[i]);
+    p = await refreshPosition();
+    if (token !== game.token) return;
+    p.lastMove = moves[i];
+    if (p.inCheck) game.san[i] += p.legal.length ? "+" : "#";
+    game.repKeys.push(p.repKey);
+    game.boards.push(snapshot(p, moves[i]));
+    game.moveMeta.push((saved.moveMeta || [])[i] || null);
+  }
+  pos = p;
+  game.historyId = saved.historyId || null;
+  game.historyCreatedAt = saved.startedAt;
+  game.historyRevision = saved.historyRevision || 0;
+  if (saved.clock) { clock.base = saved.clock.base; clock.inc = saved.clock.inc; clock.left = saved.clock.left; }
+  updateHistoryLinks();
+  checkGameOver();
+  if (game.over) persistGame();
+  turnStartedAt = performance.now();
+  renderRanked();
+  render();
+  maybeEngineTurn();
+}
+
+// Called on every completed move and result: record, then settle once.
+function syncRanked() {
+  var r = game.ranked;
+  if (!r || r.closed) return;
+  var state = { moves: game.moves.slice(), moveMeta: game.moveMeta.slice(), historyId: game.historyId,
+    historyRevision: game.historyRevision, clock: { base: clock.base, inc: clock.inc, left: clockLeft() } };
+  var kept = true;
+  if (!r.started) {
+    if (!playerMoveCount()) return;
+    r.started = true;
+    kept = SFProfiles.begin(r.profileId, Object.assign(state, { id: r.id, color: game.playerColor,
+      opponentElo: r.opponentElo, bot: { id: r.bot.id, name: r.bot.name } }));
+  } else kept = SFProfiles.progress(r.profileId, r.id, state);
+  if (kept && game.over) {
+    var winner = /White wins/.test(game.over) ? "w" : /Black wins/.test(game.over) ? "b" : null;
+    var entry = SFProfiles.settle(r.profileId, r.id, winner ? (winner === game.playerColor ? 1 : 0) : 0.5, game.over);
+    if (entry) { r.before = entry.before; r.rating = entry.after; r.change = entry.after - entry.before; }
+    r.closed = true;
+  }
+  if (!kept) { // reset, deleted, or already played out in another tab
+    r.closed = true;
+    r.note = "This game is no longer rated: the profile was changed in another tab.";
+  }
+  renderRanked();
+}
+
+function resign() {
+  var btn = $("btn-resign");
+  if (!rankedStarted() || !pos || pos.pending) return;
+  if (!resignTimer) { // second press confirms
+    btn.textContent = "Press again to resign";
+    resignTimer = setTimeout(cancelResign, 4000);
+    return;
+  }
+  cancelResign();
+  game.token++; // drop the bot's reply
+  if (thinking) engine.stop();
+  thinking = false;
+  stopClock();
+  if (drag) endDrag();
+  selected = null; $("promo").hidden = true;
+  clearPremoves();
+  game.over = "You resigned — " + (game.playerColor === "w" ? "Black" : "White") + " wins";
+  if (window.SFSound) SFSound.play("end");
+  persistGame();
+  render();
+}
+function cancelResign() {
+  clearTimeout(resignTimer); resignTimer = 0;
+  $("btn-resign").textContent = "Resign";
+}
+
+function signed(n) { return n > 0 ? "+" + n : n < 0 ? "−" + -n : "0"; }
+
+function renderRanked() {
+  if (!window.SFProfiles) return;
+  var r = game.ranked, live = rankedStarted(), mode = rankedMode();
+  var profile = r && !game.over ? SFProfiles.get(r.profileId) : SFProfiles.active();
+  $("profile-chip").textContent = profile ? profile.name + " · " + profile.rating : "Create profile";
+  $("ranked-panel").hidden = !mode || !!game.duo;
+  $("game-mode").disabled = live;
+  document.body.classList.toggle("ranked-live", live);
+  document.body.classList.toggle("ranked-mode", mode);
+  $("btn-resign").hidden = !live;
+  if (!live && resignTimer) cancelResign();
+  if (!mode) return;
+
+  $("ranked-name").textContent = profile ? profile.name : "No profile yet";
+  $("ranked-rating").textContent = profile ? profile.rating : "";
+  var link = $("ranked-profile-link");
+  link.textContent = profile ? "Profile" : "Create profile";
+  $("ranked-info").textContent = !profile ? "Create a profile to play for a rating. It stays in this browser." :
+    live ? "The opponent, evaluation and grades are shown after the game." :
+    "You get a random bot near your rating, hidden until the game ends. " +
+      (rankedLive() ? "Counts from your first move. No take-backs." : "Press Play White or Play Black to start.");
+  $("ranked-result").textContent = r && r.note ? r.note :
+    r && r.closed && r.change !== undefined ? "Rating " + signed(r.change) + ": " + r.before + " → " + r.rating +
+      ". You played " + r.bot.name + " (" + r.opponentElo + ")." : "";
+  $("btn-new-white").disabled = $("btn-new-black").disabled = !profile;
+}
+
+function untouchedBoard() { return !game.botMatch && !game.duo && !playerMoveCount() && !game.over; }
+
+// Choosing a mode on an untouched board switches that board to it.
+function changeGameMode() {
+  syncGameMode();
+  if (!window.SFProfiles || !untouchedBoard()) return;
+  if (rankedMode() !== !!game.ranked && (!rankedMode() || SFProfiles.active())) startGame(game.playerColor);
 }
 
 // ---------------------------------------------------------------- Input
@@ -1279,7 +1477,7 @@ function render() {
 
   renderMoves();
   renderStreaks(flipped, liveRecord, liveSpecial);
-  $("btn-undo").disabled = game.botMatch || clock.flagged || !game.moves.length;
+  $("btn-undo").disabled = game.botMatch || !!game.ranked || clock.flagged || !game.moves.length;
   var ply = shownPly(), live = game.boards.length - 1;
   $("btn-first").disabled = $("btn-prev").disabled = ply <= 0;
   $("btn-next").disabled = $("btn-last").disabled = ply >= live;
@@ -1395,8 +1593,18 @@ function syncGameMode() {
   var bots = $("game-mode").value === "bots";
   $("bot-match-options").hidden = !bots;
   $("btn-new-white").parentElement.hidden = bots;
+  $("btn-new-white").disabled = $("btn-new-black").disabled = false;
+  renderRanked();
 }
-$("game-mode").onchange = syncGameMode;
+$("game-mode").onchange = changeGameMode;
+if (window.SFProfiles) {
+  $("btn-resign").onclick = resign;
+  window.addEventListener("storage", function (e) { if (e.key === SFProfiles.KEY) renderRanked(); });
+  window.addEventListener("pagehide", function () { // a reload must not refund thinking time
+    if (rankedStarted() && !game.ranked.closed && clock.base > 0)
+      SFProfiles.progress(game.ranked.profileId, game.ranked.id, { clock: { base: clock.base, inc: clock.inc, left: clockLeft() } });
+  });
+}
 window.addEventListener("pageshow", syncGameMode);
 syncGameMode();
 ["white-bot", "black-bot"].forEach(function (id) {
@@ -1412,8 +1620,8 @@ syncGameMode();
 $("white-bot").value = "stockfish";
 $("black-bot").value = "stockfish";
 $("btn-bot-match").onclick = function () { newGame("w", true); };
-$("btn-new-white").onclick = function () { newGame("w"); };
-$("btn-new-black").onclick = function () { newGame("b"); };
+$("btn-new-white").onclick = function () { startGame("w"); };
+$("btn-new-black").onclick = function () { startGame("b"); };
 $("btn-undo").onclick = takeBack;
 // A new time control applies at once until you have moved, otherwise next game.
 $("sel-clock").onchange = function () { if (!playerMoveCount() && !game.over) { resetClock(); render(); } };
@@ -1644,6 +1852,14 @@ if ($("grades-guide-modal")) {
     document.title = "Sharpfish · " + name.replace(/ \(based on.*\)/, "");
     render();
   });
+  var profile = window.SFProfiles && !/^#d=/.test(location.hash) ? SFProfiles.active() : null;
+  if (profile && profile.pending) { resumeRanked(profile); return; }
+  var params = new URLSearchParams(location.search);
+  if (window.SFProfiles && params.get("mode") === "ranked") {
+    $("game-mode").value = "ranked";
+    syncGameMode();
+  }
   setStrength();
-  newGame("w", false, true);
+  if (profile && rankedMode()) newGame("w", false, true, { profile: profile, bot: drawOpponent(profile) });
+  else newGame("w", false, true);
 })();

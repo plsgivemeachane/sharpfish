@@ -207,7 +207,7 @@ def build():
                     analysisMode='standard-snapshot' if entry['rules'] == 'both' or entry['slug'] in SNAPSHOT_ANALYSIS else 'standard-line',
                     revision=entry['commit'])) + ';\n'
                 selector.write_text(content)
-            for page_name in ('index.html', 'analysis.html', 'guide.html'):
+            for page_name in ('index.html', 'analysis.html', 'guide.html', 'profile.html'):
                 if (target / page_name).exists():
                     export_page(target / page_name, entry['title'],
                                 data['source_url'] + '/tree/' + entry['commit'], entry['commit'])
