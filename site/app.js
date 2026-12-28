@@ -783,8 +783,8 @@ function sliderBot() {
 }
 
 // ---------------------------------------------------------------- Ranked games
-// Rated games between the active local profile (profiles.js) and a random bot
-// near its rating. The game counts from your first move; until it ends the bot
+// Rated games between the active local profile (profiles.js) and a bot of
+// random strength near its rating. The game counts from your first move; until it ends the bot
 // stays hidden and there are no take-backs, evaluation or grades. `bot` keeps
 // the casual choice throughout: the ranked opponent is game.ranked.bot.
 var RANKED_MIN_THINK_MS = 2000;
@@ -812,8 +812,8 @@ function startGame(color) {
 }
 
 function drawOpponent(profile) {
-  var last = profile.games[profile.games.length - 1];
-  return SFProfiles.match(profile.rating, BOT_GROUPS.reduce(function (all, g) { return all.concat(g.bots); }, []), last && last.bot.id);
+  var measured = BOT_CALIBRATION.supportedRange;
+  return customBot(SFProfiles.matchElo(profile.rating, measured[0], measured[1]));
 }
 
 function resumeRanked(profile) {
@@ -931,11 +931,11 @@ function renderRanked() {
   link.textContent = profile ? "Profile" : "Create profile";
   $("ranked-info").textContent = !profile ? "Create a profile to play for a rating. It stays in this browser." :
     live ? "The opponent, evaluation and grades are shown after the game." :
-    "You get a random bot near your rating, hidden until the game ends. " +
+    "Your opponent has a random rating near yours, hidden until the game ends. " +
       (rankedLive() ? "Counts from your first move. No take-backs." : "Press Play White or Play Black to start.");
   $("ranked-result").textContent = r && r.note ? r.note :
     r && r.closed && r.change !== undefined ? "Rating " + signed(r.change) + ": " + r.before + " → " + r.rating +
-      ". You played " + r.bot.name + " (" + r.opponentElo + ")." : "";
+      ". Your opponent was rated " + r.opponentElo + "." : "";
   $("btn-new-white").disabled = $("btn-new-black").disabled = !profile;
 }
 

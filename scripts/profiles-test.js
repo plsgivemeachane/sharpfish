@@ -9,8 +9,7 @@ globalThis.localStorage = {
   setItem: (k, v) => { if (full) throw new Error("quota"); store.set(k, String(v)); }
 };
 const P = require(path.resolve(__dirname, "../site/profiles.js"));
-const { BOT_GROUPS } = require(path.resolve(__dirname, "../site/bots.js"));
-const bots = BOT_GROUPS.flatMap(g => g.bots);
+const { BOT_CALIBRATION } = require(path.resolve(__dirname, "../site/bots.js"));
 const game = (id, elo) => ({ id, opponentElo: elo, bot: { id: "martin", name: "Martin" }, color: "w", moves: ["e2e4"] });
 const play = (p, id, elo, score) => { assert(P.begin(p.id, game(id, elo))); return P.settle(p.id, id, score, "test"); };
 
@@ -24,12 +23,12 @@ assert(P.ratingAfter(1200, 1600, 1, 50) > P.ratingAfter(1200, 1200, 1, 50));
 assert.equal(P.ratingAfter(2500, 250, 1, 50), 2500);
 assert.equal(P.ratingAfter(P.RATING_MIN, 250, 0, 0), P.RATING_MIN, "rating floor");
 
-// Matchmaking: every bot in range comes up, none outside it, never one twice in a row.
-const drawn = (rating, last) => new Set(Array.from({ length: 2000 }, () => P.match(rating, bots, last).id));
-assert.deepEqual([...drawn(800)].sort(), ["juno", "milo", "sunny", "tobi"]);
-assert.deepEqual([...drawn(800, "juno")].sort(), ["milo", "sunny", "tobi"]);
-assert.deepEqual([...drawn(100)].sort(), ["martin", "noodle", "pebble"], "thin roster: the closest three");
-assert.deepEqual([...drawn(3200)].sort(), ["dario", "mei", "sasha"], "Full strength is never drawn");
+// Matchmaking: every step in range comes up and nothing outside the measured range.
+const drawn = rating => [...new Set(Array.from({ length: 3000 }, () => P.matchElo(rating, ...BOT_CALIBRATION.supportedRange)))].sort((a, b) => a - b);
+assert.deepEqual(drawn(800), [600, 650, 700, 750, 800, 850, 900, 950, 1000]);
+assert.deepEqual(drawn(823), [650, 700, 750, 800, 850, 900, 950, 1000]);
+assert.deepEqual(drawn(P.RATING_MIN), [250, 300]);
+assert.deepEqual(drawn(P.RATING_MAX), [3000, 3050, 3100]);
 
 // Profiles and validation.
 assert.equal(P.active(), null);

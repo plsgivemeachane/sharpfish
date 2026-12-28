@@ -8,7 +8,7 @@
   "use strict";
   var KEY = "sharpfish.profiles.v1";
   var RATING_MIN = 100, RATING_MAX = 3200, MAX_NAME = 24;
-  var MATCH_RANGE = 200, MATCH_MIN = 3;
+  var MATCH_RANGE = 200, MATCH_STEP = 50;
   var GAME_LIMIT = 500, RUN_LIMIT = 100; // totals are counted separately, so trimming loses no stats
   var memory = null; // used when the browser blocks or has no room for storage
 
@@ -23,14 +23,13 @@
     return clampRating(rating + kFactor(games) * (score - expectedScore(rating, opponent)));
   }
   function gamesPlayed(p) { return p.wins + p.draws + p.losses; }
-  // A random opponent within MATCH_RANGE of the rating, or one of the closest few
-  // where the roster is thin. Not the same one twice in a row.
-  function match(rating, bots, lastId) {
-    var near = bots.filter(function (b) { return Number.isFinite(b.elo); }).sort(function (a, b) {
-      return Math.abs(a.elo - rating) - Math.abs(b.elo - rating);
-    }).filter(function (b, i) { return i < MATCH_MIN || Math.abs(b.elo - rating) <= MATCH_RANGE; })
-      .filter(function (b) { return b.id !== lastId; });
-    return near[Math.floor(Math.random() * near.length)];
+  // A random opponent rating within MATCH_RANGE, on the 50-point grid the bots are
+  // calibrated on. low..high is the measured range; it always overlaps, because
+  // ratings stop at RATING_MIN and RATING_MAX.
+  function matchElo(rating, low, high) {
+    var first = Math.ceil(Math.max(low, rating - MATCH_RANGE) / MATCH_STEP);
+    var last = Math.floor(Math.min(high, rating + MATCH_RANGE) / MATCH_STEP);
+    return MATCH_STEP * (first + Math.floor(Math.random() * (last - first + 1)));
   }
 
   // ---------------------------------------------------------------- Storage
@@ -174,7 +173,7 @@
   }
 
   return { KEY: KEY, RATING_MIN: RATING_MIN, RATING_MAX: RATING_MAX, MAX_NAME: MAX_NAME, GAME_LIMIT: GAME_LIMIT,
-    expectedScore: expectedScore, kFactor: kFactor, ratingAfter: ratingAfter, match: match, MATCH_RANGE: MATCH_RANGE,
+    expectedScore: expectedScore, kFactor: kFactor, ratingAfter: ratingAfter, matchElo: matchElo,
     gamesPlayed: gamesPlayed, cleanName: cleanName, validRating: validRating, newId: newId, durable: durable,
     create: create, list: list, get: get, active: active, select: select, rename: rename, remove: remove, reset: reset,
     begin: begin, progress: progress, discard: discard, settle: settle };

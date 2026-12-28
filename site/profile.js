@@ -39,14 +39,13 @@
   function renderBots(p) {
     var by = {};
     p.games.forEach(function (g) {
-      // Custom opponents share an id, so tell them apart by rating.
-      var key = g.bot.id + "|" + g.opponentElo;
-      var b = by[key] || (by[key] = { name: g.bot.name, elo: g.opponentElo, w: 0, d: 0, l: 0 });
+      var band = Math.floor(g.opponentElo / 100) * 100;
+      var b = by[band] || (by[band] = { elo: band, w: 0, d: 0, l: 0 });
       b[g.score === 1 ? "w" : g.score === 0 ? "l" : "d"]++;
     });
     $("bot-rows").replaceChildren.apply($("bot-rows"), Object.keys(by).map(function (k) { return by[k]; })
       .sort(function (a, b) { return b.elo - a.elo; }).map(function (b) {
-        return row([b.name + " (" + b.elo + ")", b.w, b.d, b.l, Math.round(100 * (b.w + b.d / 2) / (b.w + b.d + b.l)) + "%"]);
+        return row([b.elo + "–" + (b.elo + 99), b.w, b.d, b.l, Math.round(100 * (b.w + b.d / 2) / (b.w + b.d + b.l)) + "%"]);
       }));
   }
 
